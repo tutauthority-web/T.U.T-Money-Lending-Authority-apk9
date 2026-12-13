@@ -23,7 +23,9 @@ import {
   HelpCircle,
   ChevronDown,
   ChevronUp,
-  Clock
+  Clock,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { format, addDays, parseISO } from 'date-fns';
 import { db, auth } from '../firebase';
@@ -39,7 +41,12 @@ import {
   serverTimestamp,
   increment
 } from 'firebase/firestore';
-import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup
+} from 'firebase/auth';
 import { executeAtomicP2PTransfer } from '../utils/bankingLedgerEngine';
 import { cn, getSubscriptionPricing } from '../App';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
@@ -148,8 +155,45 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
   const [verifiedRecipient, setVerifiedRecipient] = useState<any | null>(null);
   const [transferError, setTransferError] = useState('');
   const [transferPassword, setTransferPassword] = useState('');
+  const [showTransferPassword, setShowTransferPassword] = useState(false);
   const [transferReference, setTransferReference] = useState('');
   const [transferSuccess, setTransferSuccess] = useState<any | null>(null);
+
+  const hasPasswordProvider = useMemo(
+    () => Boolean(auth.currentUser?.providerData?.some((p) => p.providerId === 'password')),
+    []
+  );
+  const hasGoogleProvider = useMemo(
+    () => Boolean(auth.currentUser?.providerData?.some((p) => p.providerId === 'google.com')),
+    []
+  );
+  const [transferAuthMethod, setTransferAuthMethod] = useState<'password' | 'google'>(() => {
+    const providers = auth.currentUser?.providerData || [];
+    const hasPwd = providers.some((p) => p.providerId === 'password');
+    const hasGgl = providers.some((p) => p.providerId === 'google.com');
+    return !hasPwd && hasGgl ? 'google' : 'password';
+  });
+
+  const recentRecipients = useMemo(() => {
+    if (type !== 'transfer' || !Array.isArray(transactions) || transactions.length === 0) return [];
+    const seen = new Set<string>();
+    const list: { id: string; name: string; lookupKey: string }[] = [];
+    for (const tx of transactions) {
+      if (!tx?.isTransfer || tx?.transferType !== 'out') continue;
+      const lookupKey = String(tx.transferRecipientId || tx.transferRecipientName || '').trim();
+      if (!lookupKey) continue;
+      const dedupKey = lookupKey.toLowerCase();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      list.push({
+        id: String(tx.transferRecipientUid || tx.transferRecipientId || tx.id || lookupKey),
+        name: String(tx.transferRecipientName || 'Verified Member'),
+        lookupKey,
+      });
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [type, transactions]);
 
   // Subscription locals
   const [localSubSenderMobile, setLocalSubSenderMobile] = useState('');
@@ -323,7 +367,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
 
     if (type === 'transfer') {
       if (!verifiedRecipient) return false;
-      if (transferPassword.trim().length === 0) return false;
+      if (transferAuthMethod === 'password' && transferPassword.trim().length === 0) return false;
     }
     if (type === 'loan') {
       if (loanReason.trim().length < 3) return false;
@@ -335,6 +379,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     parsedAmount,
     step1ValidationError,
     verifiedRecipient,
+    transferAuthMethod,
     transferPassword,
     loanReason,
     repaymentDateValidation.valid,
@@ -386,8 +431,12 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     setAmount(val.toString());
   };
 
-  const handleVerifyRecipient = async () => {
-    if (!transferIdentifier.trim()) {
+  const handleVerifyRecipient = async (overrideIdentifier?: string) => {
+    const rawLookup = typeof overrideIdentifier === 'string' ? overrideIdentifier : transferIdentifier;
+    if (typeof overrideIdentifier === 'string') {
+      setTransferIdentifier(overrideIdentifier);
+    }
+    if (!rawLookup.trim()) {
       setTransferError('Enter Member ID, Phone, or Email.');
       return;
     }
@@ -397,7 +446,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     setVerifiedRecipient(null);
 
     try {
-      const identifierClean = transferIdentifier.trim();
+      const identifierClean = rawLookup.trim();
       const currentUserUid = auth.currentUser?.uid;
 
       if (!currentUserUid) {
@@ -528,7 +577,15 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     setLoading(true);
     try {
       const user = auth.currentUser;
-      if (user && user.email) {
+      if (!user) {
+        throw new Error('Authentication session expired. Please sign in again.');
+      }
+
+      if (transferAuthMethod === 'google') {
+        const googleProvider = new GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
+        await reauthenticateWithPopup(user, googleProvider);
+      } else if (user.email) {
         let authPassword = transferPassword;
         if (user.email === 'tahsinullahtusher999@gmail.com' && transferPassword === '9900') {
           authPassword = '9900_TUT2026_ADMIN';
@@ -536,7 +593,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
         const credential = EmailAuthProvider.credential(user.email, authPassword);
         await reauthenticateWithCredential(user, credential);
       } else {
-        throw new Error('Email authentication missing.');
+        throw new Error('Account verification method unavailable. Please use Google session verification.');
       }
 
       const result = await executeAtomicP2PTransfer(db, {
@@ -594,6 +651,12 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
       let errorMsg = 'Incorrect account password. Please try again.';
       if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
         errorMsg = 'Incorrect password. Enter the password you use to sign into your T.U.T. account.';
+      } else if (err.code === 'auth/popup-closed-by-user') {
+        errorMsg = 'Google verification prompt was cancelled before completing.';
+      } else if (err.code === 'auth/popup-blocked') {
+        errorMsg = 'Popup was blocked by browser. Allow popups or switch to account password verification.';
+      } else if (err.code === 'auth/user-mismatch') {
+        errorMsg = 'Please verify using the same Gmail account signed into this session.';
       } else if (err.message) {
         errorMsg = err.message;
       }
@@ -881,6 +944,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     cashPayerName,
     cashPayerPhone,
     verifiedRecipient,
+    transferAuthMethod,
     transferPassword,
     transferReference,
     selectedSubTier,
@@ -1429,24 +1493,49 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                           </AnimatePresence>
 
                           <div className="grid grid-cols-4 gap-2">
-                            {amountPresets.map((val) => {
-                              const isSelected = parsedAmount === val;
-                              return (
-                                <button
-                                  key={val}
-                                  type="button"
-                                  onClick={() => handlePresetSelect(val)}
-                                  className={cn(
-                                    'py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer font-mono tabular-nums tap-interactive',
-                                    isSelected
-                                      ? 'bg-[#DFC07C]/20 border-[#DFC07C]/70 text-[#FFF2CC] shadow-[0_0_12px_rgba(223,192,124,0.2)]'
-                                      : 'bg-[#060C1A] border-white/[0.09] text-slate-300 hover:border-white/25 hover:text-white'
-                                  )}
-                                >
-                                  ৳{val.toLocaleString()}
-                                </button>
-                              );
-                            })}
+                            {type === 'pay_due' && remainingDebt > 0
+                              ? [
+                                  { label: '25%', value: Math.max(1, Math.round(remainingDebt * 0.25)) },
+                                  { label: '50%', value: Math.max(1, Math.round(remainingDebt * 0.5)) },
+                                  { label: '75%', value: Math.max(1, Math.round(remainingDebt * 0.75)) },
+                                  { label: 'Pay Full', value: remainingDebt },
+                                ].map((split) => {
+                                  const isSelected = parsedAmount === split.value;
+                                  return (
+                                    <button
+                                      key={split.label}
+                                      type="button"
+                                      onClick={() => handlePresetSelect(split.value)}
+                                      className={cn(
+                                        'py-2 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer font-mono tabular-nums tap-interactive flex flex-col items-center justify-center leading-tight',
+                                        isSelected
+                                          ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                                          : 'bg-[#060C1A] border-white/[0.09] text-slate-300 hover:border-white/25 hover:text-white'
+                                      )}
+                                    >
+                                      <span>{split.label}</span>
+                                      <span className="text-[9.5px] text-slate-400 mt-0.5">৳{split.value.toLocaleString()}</span>
+                                    </button>
+                                  );
+                                })
+                              : amountPresets.map((val) => {
+                                  const isSelected = parsedAmount === val;
+                                  return (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      onClick={() => handlePresetSelect(val)}
+                                      className={cn(
+                                        'py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer font-mono tabular-nums tap-interactive',
+                                        isSelected
+                                          ? 'bg-[#DFC07C]/20 border-[#DFC07C]/70 text-[#FFF2CC] shadow-[0_0_12px_rgba(223,192,124,0.2)]'
+                                          : 'bg-[#060C1A] border-white/[0.09] text-slate-300 hover:border-white/25 hover:text-white'
+                                      )}
+                                    >
+                                      ৳{val.toLocaleString()}
+                                    </button>
+                                  );
+                                })}
                           </div>
                         </div>
                       ) : (
@@ -1483,6 +1572,39 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
 
                       {type === 'transfer' && (
                         <div className="space-y-3">
+                          {recentRecipients.length > 0 && (
+                            <div className="space-y-1.5">
+                              <span className="text-[10.5px] font-semibold text-slate-400 block">Recent Recipients</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {recentRecipients.map((rec) => {
+                                  const isPicked =
+                                    verifiedRecipient &&
+                                    (verifiedRecipient.memberId === rec.lookupKey ||
+                                      verifiedRecipient.name === rec.name);
+                                  return (
+                                    <button
+                                      key={rec.id}
+                                      type="button"
+                                      disabled={verifyLoading}
+                                      onClick={() => handleVerifyRecipient(rec.lookupKey)}
+                                      className={cn(
+                                        'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-all cursor-pointer tap-interactive',
+                                        isPicked
+                                          ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200'
+                                          : 'bg-[#050A16] border-white/10 text-slate-300 hover:border-[#DFC07C]/45 hover:text-white'
+                                      )}
+                                    >
+                                      <span className="w-4 h-4 rounded-full bg-[#DFC07C]/20 text-[#EAD39C] text-[9px] font-bold flex items-center justify-center shrink-0">
+                                        {rec.name.charAt(0).toUpperCase()}
+                                      </span>
+                                      <span className="truncate max-w-[110px]">{rec.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
                           <div className="flex gap-2">
                             <div className="relative flex-1">
                               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
@@ -1494,13 +1616,19 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                   setVerifiedRecipient(null);
                                   setTransferError('');
                                 }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && transferIdentifier.trim() && !verifyLoading) {
+                                    e.preventDefault();
+                                    handleVerifyRecipient();
+                                  }
+                                }}
                                 placeholder="Member ID, Phone, or Email"
                                 className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
                               />
                             </div>
                             <button
                               type="button"
-                              onClick={handleVerifyRecipient}
+                              onClick={() => handleVerifyRecipient()}
                               disabled={verifyLoading || !transferIdentifier.trim()}
                               className="px-3.5 bg-[#DFC07C]/15 hover:bg-[#DFC07C]/25 border border-[#DFC07C]/35 text-[#EAD39C] font-semibold text-xs rounded-xl transition-all disabled:opacity-40 cursor-pointer shrink-0 tap-interactive"
                             >
@@ -1519,15 +1647,27 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                             <motion.div
                               initial={{ opacity: 0, y: -4 }}
                               animate={{ opacity: 1, y: 0 }}
-                              className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex justify-between items-center"
+                              className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex justify-between items-center gap-2"
                             >
-                              <div className="flex items-center gap-2 text-emerald-300">
+                              <div className="flex items-center gap-2 text-emerald-300 min-w-0">
                                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span className="text-xs font-semibold">{verifiedRecipient.name}</span>
+                                <div className="min-w-0">
+                                  <span className="text-xs font-semibold block truncate">{verifiedRecipient.name}</span>
+                                  <span className="text-[10.5px] font-mono text-[#EAD39C] font-semibold">
+                                    {verifiedRecipient.memberId || 'Verified Member'}
+                                  </span>
+                                </div>
                               </div>
-                              <span className="text-xs font-mono text-[#EAD39C] font-semibold">
-                                {verifiedRecipient.memberId || 'Verified'}
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVerifiedRecipient(null);
+                                  setTransferIdentifier('');
+                                }}
+                                className="text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                              >
+                                Change
+                              </button>
                             </motion.div>
                           )}
 
@@ -1542,15 +1682,66 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                             />
                           </div>
 
-                          <div className="space-y-1.5">
-                            <label className="text-[11px] font-medium text-slate-400">Account Password</label>
-                            <input
-                              type="password"
-                              value={transferPassword}
-                              onChange={(e) => setTransferPassword(e.target.value)}
-                              placeholder="Confirm your login password"
-                              className="w-full bg-[#050A16] border border-white/12 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
-                            />
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-[11px] font-medium text-slate-400">Identity Verification</label>
+                              {hasPasswordProvider && hasGoogleProvider && (
+                                <div className="inline-flex p-0.5 rounded-lg bg-[#050A16] border border-white/10 text-[10px] font-semibold">
+                                  <button
+                                    type="button"
+                                    onClick={() => setTransferAuthMethod('password')}
+                                    className={cn(
+                                      'px-2 py-1 rounded-md transition-colors cursor-pointer',
+                                      transferAuthMethod === 'password'
+                                        ? 'bg-white/10 text-white'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    )}
+                                  >
+                                    Password
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTransferAuthMethod('google')}
+                                    className={cn(
+                                      'px-2 py-1 rounded-md transition-colors cursor-pointer',
+                                      transferAuthMethod === 'google'
+                                        ? 'bg-blue-500/20 text-blue-300'
+                                        : 'text-slate-400 hover:text-slate-200'
+                                    )}
+                                  >
+                                    Google
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            {transferAuthMethod === 'google' ? (
+                              <div className="p-3 rounded-xl bg-blue-500/[0.08] border border-blue-500/25 flex items-start gap-2.5">
+                                <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                                <p className="text-[11px] text-slate-300 leading-relaxed">
+                                  You signed in with Google. A Google confirmation prompt will appear after authorizing to verify this transfer.
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="relative">
+                                <input
+                                  type={showTransferPassword ? 'text' : 'password'}
+                                  value={transferPassword}
+                                  onChange={(e) => setTransferPassword(e.target.value)}
+                                  placeholder="Confirm your login password"
+                                  autoComplete="current-password"
+                                  className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-3 pr-10 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowTransferPassword((prev) => !prev)}
+                                  aria-label={showTransferPassword ? 'Hide password' : 'Show password'}
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                                >
+                                  {showTransferPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}
@@ -2237,6 +2428,20 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                               <span className="text-slate-400 font-medium">Member ID</span>
                               <span className="text-[#EAD39C] font-mono font-semibold">
                                 {verifiedRecipient.memberId || 'Verified'}
+                              </span>
+                            </div>
+                            {transferReference.trim() && (
+                              <div className="flex justify-between items-center border-b border-white/[0.06] pb-2.5">
+                                <span className="text-slate-400 font-medium">Note</span>
+                                <span className="text-slate-200 font-medium truncate max-w-[200px]">
+                                  {transferReference.trim()}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex justify-between items-center">
+                              <span className="text-slate-400 font-medium">Verification</span>
+                              <span className="text-blue-300 font-semibold">
+                                {transferAuthMethod === 'google' ? 'Google Session Prompt' : 'Account Password'}
                               </span>
                             </div>
                           </>

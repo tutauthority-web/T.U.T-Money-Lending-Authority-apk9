@@ -1209,10 +1209,24 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
                 <span>{smtpState.error || 'Gmail SMTP Gateway needs a valid 16-character App Password'}</span>
               </div>
               <p className="text-[11px] text-slate-300 leading-relaxed">
-                Generate a fresh App Password under{' '}
-                <span className="text-white font-semibold">Google Account → Security → 2-Step Verification → App Passwords</span> and update{' '}
-                <code className="text-amber-300 font-mono">TUT_AUTHORITY_GMAIL_APP_PASSWORD</code> (or <code className="text-amber-300 font-mono">GMAIL_APP_PASSWORD</code>) in AI Studio Secrets or Vercel Environment Variables (or configure{' '}
-                <code className="text-amber-300 font-mono">RESEND_API_KEY</code> fallback). Once saved, click <span className="font-semibold text-white">Verify SMTP</span> and retry failed logs.
+                {!smtpState.gmailUserSet || !smtpState.gmailAppPasswordSet ? (
+                  <>
+                    Server environment variables are not configured on this host (e.g., Vercel does not inherit AI Studio Secrets). Add{' '}
+                    <code className="text-amber-300 font-mono">TUT_AUTHORITY_GMAIL_USER</code>,{' '}
+                    <code className="text-amber-300 font-mono">TUT_AUTHORITY_GMAIL_APP_PASSWORD</code> (16-char App Password),{' '}
+                    <code className="text-amber-300 font-mono">GEMINI_API_KEY</code>, and{' '}
+                    <code className="text-amber-300 font-mono">TUT_GATEWAY_SIGNING_SECRET</code> in{' '}
+                    <span className="text-white font-semibold">Vercel Dashboard → Settings → Environment Variables</span>, redeploy, then click{' '}
+                    <span className="font-semibold text-white">Verify SMTP</span>.
+                  </>
+                ) : (
+                  <>
+                    Generate a fresh App Password under{' '}
+                    <span className="text-white font-semibold">Google Account → Security → 2-Step Verification → App Passwords</span> and update{' '}
+                    <code className="text-amber-300 font-mono">TUT_AUTHORITY_GMAIL_APP_PASSWORD</code> (or <code className="text-amber-300 font-mono">GMAIL_APP_PASSWORD</code>) in AI Studio Secrets or Vercel Environment Variables (or configure{' '}
+                    <code className="text-amber-300 font-mono">RESEND_API_KEY</code> fallback). Once saved, click <span className="font-semibold text-white">Verify SMTP</span> and retry failed logs.
+                  </>
+                )}
               </p>
             </div>
             <button

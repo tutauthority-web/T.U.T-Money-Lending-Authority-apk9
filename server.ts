@@ -52,18 +52,26 @@ async function startServer() {
   mountBaseSecurityMiddleware(app);
   mountApiRoutes(app, { serverless: false });
 
-  if (process.env.NODE_ENV !== "production") {
+  const distPath = resolveDistDir();
+  const hasBuiltIndex = fs.existsSync(path.join(distPath, "index.html"));
+  const runningCompiledServer =
+    (typeof __filename === "string" && __filename.endsWith("server.cjs")) ||
+    Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));
+  const useStaticProduction =
+    hasBuiltIndex && (process.env.NODE_ENV === "production" || runningCompiledServer);
+
+  if (!useStaticProduction) {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: false
+        hmr: false,
+        allowedHosts: true
       },
       appType: "spa"
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = resolveDistDir();
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { index: "index.html" }));
     app.get("*", (_req, res) => {
       const indexFile = path.join(distPath, "index.html");
       if (fs.existsSync(indexFile)) {

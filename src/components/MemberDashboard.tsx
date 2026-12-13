@@ -58,7 +58,7 @@ import {
   ChevronLeft,
   KeyRound
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { 
   cn, 
@@ -334,8 +334,9 @@ const SpendChart = ({ transactions, profile }: { transactions: Transaction[]; pr
             <span>Lending Flow (৳ {profile.totalLoan.toLocaleString()})</span>
           </div>
         </div>
-        <span className="text-emerald-400 font-bold uppercase tracking-widest text-[8px] animate-pulse">
-          AUDITED STATUS: OK
+        <span className="text-emerald-400 font-semibold tracking-wide text-[9.5px] flex items-center gap-1">
+          <ShieldCheck className="w-3 h-3" />
+          Audited · Verified
         </span>
       </div>
     </div>
@@ -768,10 +769,13 @@ export function MemberDashboard({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [cardMode, setCardMode] = useState<'debit' | 'credit'>('debit');
 
-  // Vaultspecific states
+  // Vault specific & pending inspection states
   const [docSearch, setDocSearch] = useState('');
-  const [docFilter, setDocFilter] = useState<'all' | 'vouchers' | 'receipts' | 'loans' | 'deposits' | 'certificates' | 'subscriptions'>('all');
+  const [docFilter, setDocFilter] = useState<'all' | 'vouchers' | 'receipts' | 'loans' | 'deposits' | 'transfers' | 'certificates' | 'subscriptions'>('all');
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
+  const [selectedPendingTx, setSelectedPendingTx] = useState<Transaction | null>(null);
+  const [confirmCancelPending, setConfirmCancelPending] = useState(false);
+  const [cancellingPendingId, setCancellingPendingId] = useState<string | null>(null);
   const [showCert, setShowCert] = useState(false);
   const [showCreditModal, setShowCreditModal] = useState(false);
   const [vaultModalType, setVaultModalType] = useState<'credit_score' | 'total_loan' | 'total_deposits' | 'upcoming_repayment' | 'available_limit' | 'total_repaid' | 'reserve_fund' | 'total_documents' | null>(null);
@@ -1045,7 +1049,8 @@ export function MemberDashboard({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (selectedDealMemo) setSelectedDealMemo(null);
+        if (selectedPendingTx) { setSelectedPendingTx(null); setConfirmCancelPending(false); }
+        else if (selectedDealMemo) setSelectedDealMemo(null);
         else if (activeStoryModal) setActiveStoryModal(null);
         else if (activePromoVideoModal) setActivePromoVideoModal(null);
         else if (selectedDoc) setSelectedDoc(null);
@@ -1064,7 +1069,7 @@ export function MemberDashboard({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    selectedDealMemo, activeStoryModal, activePromoVideoModal, selectedDoc,
+    selectedPendingTx, selectedDealMemo, activeStoryModal, activePromoVideoModal, selectedDoc,
     vaultModalType, showTransferModal, showQrModal, showPinModal,
     showAddWalletModal, showEditWalletModal, showAddCardModal, showOtpModal,
     showCancelConfirmModal, lockedSheenTier
@@ -1127,6 +1132,275 @@ export function MemberDashboard({
       });
   }, [transactions]);
   const totalDocsCount = userConfirmedTxs.length + (profile?.status === 'approved' ? 1 : 0);
+
+  const formatTxDate = useCallback((tx: any, fallback = 'Recent') => {
+    try {
+      const ts = tx?.timestamp;
+      if (ts && typeof ts.toDate === 'function') {
+        return format(ts.toDate(), 'dd MMM yyyy, HH:mm');
+      }
+      if (ts?.seconds) {
+        return format(new Date(ts.seconds * 1000), 'dd MMM yyyy, HH:mm');
+      }
+      const raw = tx?.createdAt || tx?.date;
+      if (raw) {
+        const d = new Date(raw);
+        if (!isNaN(d.getTime())) return format(d, 'dd MMM yyyy');
+      }
+    } catch {
+      // ignore date format fallback
+    }
+    return fallback;
+  }, []);
+
+  const repaymentDueMeta = useMemo(() => {
+    if (remainingDebtVal <= 0) {
+      return {
+        label: 'Zero Debt',
+        dateDisplay: 'No Outstanding Debt',
+        tone: 'emerald' as const,
+      };
+    }
+    const rawDue = activeAllocatedLoan?.dueDateStr || activeLoan?.estimatedRepaymentDate || '';
+    if (!rawDue) {
+      return {
+        label: 'Active Due',
+        dateDisplay: 'Pending Schedule',
+        tone: 'purple' as const,
+      };
+    }
+    let parsedDate: Date | null = null;
+    try {
+      const isoTry = parseISO(rawDue);
+      if (!isNaN(isoTry.getTime())) parsedDate = isoTry;
+      else {
+        const fallbackTry = new Date(rawDue);
+        if (!isNaN(fallbackTry.getTime())) parsedDate = fallbackTry;
+      }
+    } catch {
+      parsedDate = null;
+    }
+
+    if (!parsedDate) {
+      return {
+        label: 'Scheduled',
+        dateDisplay: rawDue,
+        tone: 'purple' as const,
+      };
+    }
+
+    const daysDiff = differenceInCalendarDays(parsedDate, new Date());
+    const dateDisplay = format(parsedDate, 'dd MMM yyyy');
+    if (daysDiff < 0) {
+      const absDays = Math.abs(daysDiff);
+      return {
+        label: `${absDays} day${absDays === 1 ? '' : 's'} overdue`,
+        dateDisplay,
+        tone: 'rose' as const,
+      };
+    }
+    if (daysDiff === 0) {
+      return {
+        label: 'Due Today',
+        dateDisplay,
+        tone: 'amber' as const,
+      };
+    }
+    if (daysDiff <= 5) {
+      return {
+        label: `Due in ${daysDiff} day${daysDiff === 1 ? '' : 's'}`,
+        dateDisplay,
+        tone: 'amber' as const,
+      };
+    }
+    return {
+      label: `Due in ${daysDiff} days`,
+      dateDisplay,
+      tone: 'purple' as const,
+    };
+  }, [remainingDebtVal, activeAllocatedLoan?.dueDateStr, activeLoan?.estimatedRepaymentDate]);
+
+  const vaultLedgerData = useMemo(() => {
+    const combinedLedger: any[] = [];
+
+    combinedLedger.push({
+      id: `CERT-${profile.memberId || 'MEMB-2026'}`,
+      title: 'Membership Certificate',
+      subtitle: `CERT-${profile.memberId || 'N/A'} · T.U.T OFFICIAL`,
+      category: 'certificates',
+      type: 'certificate',
+      avatarType: 'crown',
+      isBadge: true,
+      badgeText: 'SECURED',
+      amountVal: 0,
+      dateText: formatTxDate({ createdAt: profile.createdAt }, '2026'),
+      timestamp: profile.createdAt || new Date(),
+      memoId: `CERT-${profile.memberId || 'MEMB-2026'}`,
+      method: 'T.U.T Official',
+    });
+
+    userConfirmedTxs.forEach((tx) => {
+      let title = 'Deposit Entry';
+      let category = 'deposits';
+      let avatarType = 'letter_D';
+      let sign = '+';
+      let colorClass = 'text-emerald-400';
+
+      if (tx.isTransfer) {
+        category = 'transfers';
+        if (tx.transferType === 'out') {
+          title = `Transfer to ${tx.transferRecipientName || 'Member'}`;
+          avatarType = 'transfer_out';
+          sign = '-';
+          colorClass = 'text-rose-400';
+        } else {
+          title = `Transfer from ${tx.transferSenderName || 'Member'}`;
+          avatarType = 'transfer_in';
+          sign = '+';
+          colorClass = 'text-emerald-400';
+        }
+      } else if (tx.type === 'loan') {
+        title = 'Loan Disbursement';
+        category = 'loans';
+        avatarType = 'letter_L';
+        sign = '+';
+        colorClass = 'text-emerald-400';
+      } else if (tx.type === 'pay_due') {
+        title = 'Repayment Voucher';
+        category = 'vouchers';
+        avatarType = 'letter_P';
+        sign = '-';
+        colorClass = 'text-rose-400';
+      } else if (tx.type === 'refund') {
+        title = 'Refund Settlement';
+        category = 'vouchers';
+        avatarType = 'letter_R';
+        sign = '+';
+        colorClass = 'text-emerald-400';
+      } else if (tx.type === 'subscription') {
+        title = 'Membership Subscription';
+        category = 'vouchers';
+        avatarType = 'letter_S';
+        sign = '-';
+        colorClass = 'text-rose-400';
+      } else if (tx.type === 'merchant_payment' || tx.type === 'card_payment' || tx.type === 'wallet_payment') {
+        title = tx.merchantName ? `Payment — ${tx.merchantName}` : 'Connected App Payment';
+        category = 'vouchers';
+        avatarType = 'letter_P';
+        sign = '-';
+        colorClass = 'text-amber-300';
+      }
+
+      const txDateStr = tx.timestamp?.toDate ? format(tx.timestamp.toDate(), 'dd MMM, HH:mm') : formatTxDate(tx, 'Recent');
+      const memoCode = (tx.memoId || tx.id).substring(0, 10).toUpperCase();
+
+      combinedLedger.push({
+        id: tx.id,
+        title,
+        subtitle: `${txDateStr.toUpperCase()} · DOC-TUT-MEMO-${memoCode}`,
+        category,
+        type: tx.type,
+        avatarType,
+        isBadge: false,
+        sign,
+        colorClass,
+        amountVal: tx.amount,
+        amountFormatted: `${sign}৳${tx.amount.toLocaleString()}`,
+        dateText: txDateStr,
+        memoId: tx.memoId || tx.id,
+        method: tx.method || (tx.isTransfer ? 'T.U.T. P2P' : 'Ledger'),
+        timestamp: tx.timestamp,
+        rawTx: tx,
+      });
+    });
+
+    const filteredLedger = combinedLedger.filter((item) => {
+      if (docFilter !== 'all') {
+        if (docFilter === 'vouchers' && item.category !== 'vouchers') return false;
+        if (docFilter === 'loans' && item.category !== 'loans') return false;
+        if (docFilter === 'deposits' && item.category !== 'deposits') return false;
+        if (docFilter === 'transfers' && item.category !== 'transfers') return false;
+        if (docFilter === 'certificates' && item.category !== 'certificates') return false;
+      }
+
+      if (docSearch.trim()) {
+        const q = docSearch.toLowerCase().trim();
+        const matchTitle = item.title.toLowerCase().includes(q);
+        const matchSubtitle = item.subtitle.toLowerCase().includes(q);
+        const matchId = item.id.toLowerCase().includes(q);
+        const matchAmount = item.amountFormatted?.toLowerCase().includes(q) || item.amountVal?.toString().includes(q);
+        return matchTitle || matchSubtitle || matchId || matchAmount;
+      }
+
+      return true;
+    });
+
+    return { combinedLedger, filteredLedger };
+  }, [profile.memberId, profile.createdAt, userConfirmedTxs, docFilter, docSearch, formatTxDate]);
+
+  const handleExportLedgerCsv = useCallback(() => {
+    try {
+      const rows = vaultLedgerData.filteredLedger;
+      const escapeCsv = (val: any) => {
+        const str = String(val ?? '');
+        return `"${str.replace(/"/g, '""')}"`;
+      };
+      const header = ['Entry Title', 'Category', 'Memo / ID', 'Channel / Method', 'Date', 'Amount (BDT)', 'Status'];
+      const lines = [
+        header.map(escapeCsv).join(','),
+        ...rows.map((item) => {
+          const signedAmount = item.isBadge
+            ? '0'
+            : `${item.sign || ''}${Number(item.amountVal || 0).toFixed(2)}`;
+          const status = item.rawTx?.status || 'confirmed';
+          return [
+            item.title,
+            item.category.toUpperCase(),
+            item.memoId || item.id,
+            item.method || 'Ledger',
+            item.dateText || '',
+            signedAmount,
+            status.toUpperCase(),
+          ]
+            .map(escapeCsv)
+            .join(',');
+        }),
+      ];
+      const csvContent = '\uFEFF' + lines.join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `TUT-Statement-${format(new Date(), 'yyyy-MM-dd')}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      addToast?.('Statement Exported', `Downloaded ${rows.length} verified ledger entries as CSV.`, 'success');
+    } catch (err) {
+      console.error('CSV export error:', err);
+      addToast?.('Export Failed', 'Unable to download statement CSV.', 'danger');
+    }
+  }, [vaultLedgerData.filteredLedger, addToast]);
+
+  const handleCancelPendingRequest = useCallback(async (tx: Transaction) => {
+    if (!tx?.id || tx.status !== 'pending') return;
+    setCancellingPendingId(tx.id);
+    try {
+      await updateDoc(doc(db, 'transactions', tx.id), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
+      setSelectedPendingTx(null);
+      setConfirmCancelPending(false);
+      addToast?.('Request Cancelled', 'Your pending transaction request was cancelled cleanly.', 'info');
+    } catch (err: any) {
+      console.error('Failed to cancel pending request:', err);
+      addToast?.('Cancellation Failed', err?.message || 'Unable to cancel this request right now.', 'danger');
+    } finally {
+      setCancellingPendingId(null);
+    }
+  }, [addToast]);
 
   useEffect(() => {
     if (!showOtpModal || otpTimer <= 0) return;
@@ -2094,8 +2368,61 @@ export function MemberDashboard({
             </a>
             </div>
 
-            {/* Right Operations Column: Pending Queue & Activity Ledger */}
+            {/* Right Operations Column: Financial Snapshot, Pending Queue & Activity Ledger */}
             <div className="lg:col-span-7 space-y-4">
+            {/* Compact Financial Position Strip */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onRequestAction('deposit')}
+                className="p-3 rounded-2xl bg-[#0B1222] border border-white/[0.07] hover:border-emerald-500/35 text-left transition-colors cursor-pointer group tap-interactive"
+              >
+                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Vault Balance</span>
+                <p className="text-sm sm:text-base font-extrabold text-emerald-400 font-mono tabular-nums mt-0.5 truncate">
+                  {hideBalances ? '৳ •••••' : `৳${totalDepositsVal.toLocaleString()}`}
+                </p>
+                <span className="text-[10px] text-slate-400 group-hover:text-emerald-300 transition-colors inline-flex items-center gap-0.5 mt-0.5">
+                  Add funds <ChevronRight className="w-2.5 h-2.5" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onRequestAction(remainingDebtVal > 0 ? 'pay_due' : 'loan')}
+                className={cn(
+                  "p-3 rounded-2xl bg-[#0B1222] border text-left transition-colors cursor-pointer group tap-interactive",
+                  remainingDebtVal > 0
+                    ? "border-amber-500/25 hover:border-amber-400/50"
+                    : "border-white/[0.07] hover:border-blue-500/35"
+                )}
+              >
+                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Active Debt</span>
+                <p className={cn(
+                  "text-sm sm:text-base font-extrabold font-mono tabular-nums mt-0.5 truncate",
+                  remainingDebtVal > 0 ? "text-amber-300" : "text-slate-200"
+                )}>
+                  {hideBalances ? '৳ •••••' : `৳${remainingDebtVal.toLocaleString()}`}
+                </p>
+                <span className="text-[10px] text-slate-400 group-hover:text-white transition-colors inline-flex items-center gap-0.5 mt-0.5 truncate max-w-full">
+                  {remainingDebtVal > 0 ? repaymentDueMeta.label : 'Clear · Zero due'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onRequestAction('loan')}
+                className="p-3 rounded-2xl bg-[#0B1222] border border-white/[0.07] hover:border-blue-500/35 text-left transition-colors cursor-pointer group tap-interactive"
+              >
+                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Borrow Limit</span>
+                <p className="text-sm sm:text-base font-extrabold text-blue-400 font-mono tabular-nums mt-0.5 truncate">
+                  {hideBalances ? '৳ •••••' : `৳${availableLimitVal.toLocaleString()}`}
+                </p>
+                <span className="text-[10px] text-slate-400 group-hover:text-blue-300 transition-colors inline-flex items-center gap-0.5 mt-0.5">
+                  Request loan <ChevronRight className="w-2.5 h-2.5" />
+                </span>
+              </button>
+            </div>
+
             {/* Awaiting Pending Verification Queue */}
             {pendingTransactions.length > 0 && (
               <div className="space-y-2">
@@ -2110,7 +2437,15 @@ export function MemberDashboard({
                 </div>
                 <div className="space-y-2">
                   {pendingTransactions.map(tx => (
-                    <div key={tx.id} className="bg-[#0B1222] border border-amber-500/25 rounded-2xl p-3.5 flex justify-between items-center group hover:border-amber-400/45 transition-colors">
+                    <button
+                      type="button"
+                      key={tx.id}
+                      onClick={() => {
+                        setConfirmCancelPending(false);
+                        setSelectedPendingTx(tx);
+                      }}
+                      className="w-full text-left bg-[#0B1222] border border-amber-500/25 rounded-2xl p-3.5 flex justify-between items-center group hover:border-amber-400/55 hover:bg-slate-900/80 transition-colors cursor-pointer tap-interactive"
+                    >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className={cn("w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border", 
                           tx.type === 'loan' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" : 
@@ -2124,24 +2459,26 @@ export function MemberDashboard({
                            <ArrowDownLeft className="w-4 h-4" />}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold capitalize text-white truncate">
+                          <p className="text-xs font-semibold capitalize text-white truncate group-hover:text-amber-200 transition-colors">
                             {tx.type === 'loan' ? 'Loan Request' : tx.type === 'deposit' ? 'Security Deposit' : tx.type === 'refund' ? 'Refund Request' : tx.type === 'pay_due' ? 'Due Repayment' : tx.type}
                           </p>
                           <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {tx.method ? `Via ${tx.method}` : 'Processing'} · {tx.timestamp?.toDate ? format(tx.timestamp.toDate(), 'dd MMM, HH:mm') : 'Just now'}
+                            {tx.method ? `Via ${tx.method}` : 'Processing'} · {formatTxDate(tx, 'Just now')}
                           </p>
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0 ml-2">
-                        <p className="text-sm font-bold text-amber-300 font-mono tabular-nums">
-                          {hideBalances ? '৳ •••••' : `৳${tx.amount.toLocaleString()}`}
-                        </p>
-                        <span className="text-[10.5px] font-semibold text-amber-400/85 block mt-0.5">
-                          Pending
-                        </span>
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
+                        <div className="text-right">
+                          <p className="text-sm font-bold text-amber-300 font-mono tabular-nums">
+                            {hideBalances ? '৳ •••••' : `৳${tx.amount.toLocaleString()}`}
+                          </p>
+                          <span className="text-[10.5px] font-semibold text-amber-400/85 block mt-0.5">
+                            Manage →
+                          </span>
+                        </div>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -2308,7 +2645,7 @@ export function MemberDashboard({
           <div className="space-y-3 pb-12 select-none font-sans text-left w-full max-w-6xl xl:max-w-7xl mx-auto">
               
               {/* Clean Editorial Header */}
-              <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
@@ -2322,17 +2659,57 @@ export function MemberDashboard({
                     <p className="text-xs text-slate-400 leading-tight">Financial ledger, balances, and verified statements</p>
                   </div>
                 </div>
-                <button 
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={togglePrivacyMode}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 border border-white/10 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    title={hideBalances ? 'Show balances' : 'Hide balances'}
+                    aria-label={hideBalances ? 'Show balances' : 'Hide balances'}
+                  >
+                    {hideBalances ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportLedgerCsv}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    title="Download filtered ledger entries as CSV"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline">Export CSV</span>
+                  </button>
+                  <button 
+                    type="button"
+                    onClick={() => {
+                      setDocFilter('all');
+                      setDocSearch('');
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5 text-blue-400" />
+                    <span className="hidden sm:inline">Sync Ledger</span>
+                  </button>
+                </div>
+              </div>
+
+              {pendingTransactions.length > 0 && (
+                <button
                   type="button"
                   onClick={() => {
-                    setDocFilter('all');
+                    setConfirmCancelPending(false);
+                    setSelectedPendingTx(pendingTransactions[0]);
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 hover:border-amber-400/50 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
                 >
-                  <RotateCw className="w-3.5 h-3.5 text-blue-400" />
-                  <span className="hidden sm:inline">Sync Ledger</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span className="text-xs font-semibold text-amber-200 truncate">
+                      {pendingTransactions.length} pending request{pendingTransactions.length === 1 ? '' : 's'} awaiting verification
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-300 shrink-0">Inspect →</span>
                 </button>
-              </div>
+              )}
 
               {/* 1. UPCOMING REPAYMENT - FEATURED AT TOP OF VAULT */}
               <div 
@@ -2344,18 +2721,30 @@ export function MemberDashboard({
                     <Calendar className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[9px] font-black uppercase text-purple-300 tracking-wider">UPCOMING REPAYMENT</span>
-                      <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold text-purple-300 bg-purple-500/20 border border-purple-500/30 px-1.5 py-0.5 rounded-full">
-                        <Clock className="w-2 h-2" /> {remainingDebtVal > 0 ? 'Active Due' : 'Zero Debt'}
+                      <span className={cn(
+                        "inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full border",
+                        repaymentDueMeta.tone === 'rose'
+                          ? "text-rose-300 bg-rose-500/20 border-rose-500/35"
+                          : repaymentDueMeta.tone === 'amber'
+                            ? "text-amber-300 bg-amber-500/20 border-amber-500/35"
+                            : repaymentDueMeta.tone === 'emerald'
+                              ? "text-emerald-300 bg-emerald-500/20 border-emerald-500/35"
+                              : "text-purple-300 bg-purple-500/20 border-purple-500/30"
+                      )}>
+                        <Clock className="w-2.5 h-2.5" /> {repaymentDueMeta.label}
                       </span>
                     </div>
-                    <div className="flex items-baseline gap-2 mt-0.5">
+                    <div className="flex items-baseline gap-2 mt-0.5 flex-wrap">
                       <h3 className="text-xs sm:text-sm font-black text-white tracking-tight group-hover:text-purple-300 transition-colors">
-                        {remainingDebtVal > 0 ? (activeLoan?.estimatedRepaymentDate || 'Pending Schedule') : 'No Outstanding Debt'}
+                        {repaymentDueMeta.dateDisplay}
                       </h3>
                       <span className="text-[10px] font-semibold text-slate-300">
-                        Amount: <strong className={cn("font-black font-mono text-xs ml-0.5", remainingDebtVal > 0 ? "text-rose-400" : "text-emerald-400")}>৳ {remainingDebtVal.toLocaleString()}</strong>
+                        Amount:{' '}
+                        <strong className={cn("font-black font-mono tabular-nums text-xs ml-0.5", remainingDebtVal > 0 ? "text-rose-400" : "text-emerald-400")}>
+                          {hideBalances ? '৳ •••••' : `৳ ${remainingDebtVal.toLocaleString()}`}
+                        </strong>
                       </span>
                     </div>
                   </div>
@@ -2464,20 +2853,20 @@ export function MemberDashboard({
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="space-y-1 min-w-0">
-                        <h3 className="text-base sm:text-lg font-black text-white font-mono tracking-tight truncate">
-                          ৳ {totalLoanVal.toLocaleString()}
+                        <h3 className="text-base sm:text-lg font-black text-white font-mono tabular-nums tracking-tight truncate">
+                          {hideBalances ? '৳ •••••' : `৳ ${totalLoanVal.toLocaleString()}`}
                         </h3>
                         <div className="space-y-0.5 text-[9.5px] font-semibold">
                           <div className="flex items-center gap-1">
                             <span className="text-[8.5px] text-slate-400 font-medium">Due:</span>
-                            <span className="text-[10px] font-black text-amber-400 font-mono">
-                              ৳{remainingDebtVal.toLocaleString()}
+                            <span className="text-[10px] font-black text-amber-400 font-mono tabular-nums">
+                              {hideBalances ? '৳ ••••' : `৳${remainingDebtVal.toLocaleString()}`}
                             </span>
                           </div>
                           <div className="flex items-center gap-1">
                             <span className="text-[8.5px] text-slate-400 font-medium">Repaid:</span>
-                            <span className="text-[10px] font-black text-emerald-400 font-mono">
-                              ৳{totalRepaidVal.toLocaleString()}
+                            <span className="text-[10px] font-black text-emerald-400 font-mono tabular-nums">
+                              {hideBalances ? '৳ ••••' : `৳${totalRepaidVal.toLocaleString()}`}
                             </span>
                           </div>
                         </div>
@@ -2529,8 +2918,8 @@ export function MemberDashboard({
                     </div>
 
                     <div className="space-y-0.5">
-                      <h3 className="text-base sm:text-lg font-black text-white font-mono tracking-tight truncate">
-                        ৳ {totalDepositsVal.toLocaleString()}
+                      <h3 className="text-base sm:text-lg font-black text-white font-mono tabular-nums tracking-tight truncate">
+                        {hideBalances ? '৳ •••••' : `৳ ${totalDepositsVal.toLocaleString()}`}
                       </h3>
                       <p className="text-[9px] text-slate-400 font-medium">All time verified deposits</p>
                     </div>
@@ -2694,7 +3083,9 @@ export function MemberDashboard({
                     </div>
                     <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-blue-400 transition-colors" />
                   </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono">৳ {availableLimitVal.toLocaleString()}</p>
+                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                    {hideBalances ? '৳ •••••' : `৳ ${availableLimitVal.toLocaleString()}`}
+                  </p>
                   <p className="text-[8.5px] text-blue-400 font-semibold">Utilization {utilizationPctVal}%</p>
                 </div>
 
@@ -2712,7 +3103,9 @@ export function MemberDashboard({
                     </div>
                     <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
                   </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono">৳ {totalRepaidVal.toLocaleString()}</p>
+                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                    {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
+                  </p>
                   <p className="text-[8.5px] text-emerald-400 font-semibold">Verified Total</p>
                 </div>
 
@@ -2730,7 +3123,9 @@ export function MemberDashboard({
                     </div>
                     <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-purple-400 transition-colors" />
                   </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono">৳ {reserveContribVal.toLocaleString()}</p>
+                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                    {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
+                  </p>
                   <p className="text-[8.5px] text-purple-400 font-semibold">Your contribution</p>
                 </div>
 
@@ -2779,13 +3174,14 @@ export function MemberDashboard({
                   )}
                 </div>
 
-                {/* Category Filter Pills */}
+                {/* Category Filter Tabs */}
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
                   {[
                     { id: 'all', label: 'ALL' },
                     { id: 'vouchers', label: 'VOUCHERS' },
                     { id: 'loans', label: 'LOANS' },
                     { id: 'deposits', label: 'DEPOSITS' },
+                    { id: 'transfers', label: 'TRANSFERS' },
                     { id: 'certificates', label: 'CERTIFICATES' }
                   ].map((tab) => {
                     const isActive = docFilter === tab.id;
@@ -2807,109 +3203,9 @@ export function MemberDashboard({
                   })}
                 </div>
 
-                {/* Sub-header Bar */}
+                {/* Sub-header Bar & Filtered Entries */}
                 {(() => {
-                  // Compile smart ledger entries list
-                  const combinedLedger: any[] = [];
-
-                  // 1. Always include Membership Certificate
-                  combinedLedger.push({
-                    id: `CERT-${profile.memberId || 'MEMB-2026'}`,
-                    title: 'Membership Certificate',
-                    subtitle: `CERT-${profile.memberId || 'N/A'} • T.U.T OFFICIAL`,
-                    category: 'certificates',
-                    type: 'certificate',
-                    avatarType: 'crown',
-                    isBadge: true,
-                    badgeText: 'SECURED',
-                    amountVal: 0,
-                    timestamp: profile.createdAt || new Date(),
-                    memoId: `CERT-${profile.memberId || 'MEMB-2026'}`,
-                    method: 'T.U.T Official'
-                  });
-
-                  // 2. Add user transactions if available
-                  userConfirmedTxs.forEach((tx) => {
-                    let title = 'Deposit Entry';
-                    let category = 'deposits';
-                    let avatarType = 'letter_D';
-                    let sign = '+';
-                    let colorClass = 'text-emerald-400';
-
-                    if (tx.type === 'loan') {
-                      title = 'Loan Disbursement';
-                      category = 'loans';
-                      avatarType = 'letter_L';
-                      sign = '+';
-                      colorClass = 'text-emerald-400';
-                    } else if (tx.type === 'pay_due') {
-                      title = 'Repayment Voucher';
-                      category = 'vouchers';
-                      avatarType = 'letter_P';
-                      sign = '-';
-                      colorClass = 'text-rose-400';
-                    } else if (tx.type === 'refund') {
-                      title = 'Refund Settlement';
-                      category = 'vouchers';
-                      avatarType = 'letter_R';
-                      sign = '+';
-                      colorClass = 'text-emerald-400';
-                    } else if (tx.type === 'subscription') {
-                      title = 'Membership Subscription';
-                      category = 'vouchers';
-                      avatarType = 'letter_S';
-                      sign = '-';
-                      colorClass = 'text-rose-400';
-                    } else if (tx.type === 'merchant_payment' || tx.type === 'card_payment' || tx.type === 'wallet_payment') {
-                      title = tx.merchantName ? `Payment — ${tx.merchantName}` : 'Connected App Payment';
-                      category = 'vouchers';
-                      avatarType = 'letter_P';
-                      sign = '-';
-                      colorClass = 'text-amber-300';
-                    }
-
-                    const txDateStr = tx.timestamp?.toDate ? format(tx.timestamp.toDate(), 'dd MMM, HH:mm') : 'Recent';
-                    const memoCode = (tx.memoId || tx.id).substring(0, 10).toUpperCase();
-
-                    combinedLedger.push({
-                      id: tx.id,
-                      title,
-                      subtitle: `${txDateStr.toUpperCase()} • DOC-TUT-MEMO-${memoCode}`,
-                      category,
-                      type: tx.type,
-                      avatarType,
-                      isBadge: false,
-                      sign,
-                      colorClass,
-                      amountVal: tx.amount,
-                      amountFormatted: `${sign}৳${tx.amount.toLocaleString()}`,
-                      timestamp: tx.timestamp,
-                      rawTx: tx
-                    });
-                  });
-
-                  // Apply Filter & Search
-                  const filteredLedger = combinedLedger.filter((item) => {
-                    // Category filter check
-                    if (docFilter !== 'all') {
-                      if (docFilter === 'vouchers' && item.category !== 'vouchers') return false;
-                      if (docFilter === 'loans' && item.category !== 'loans') return false;
-                      if (docFilter === 'deposits' && item.category !== 'deposits') return false;
-                      if (docFilter === 'certificates' && item.category !== 'certificates') return false;
-                    }
-
-                    // Search query check
-                    if (docSearch.trim()) {
-                      const q = docSearch.toLowerCase().trim();
-                      const matchTitle = item.title.toLowerCase().includes(q);
-                      const matchSubtitle = item.subtitle.toLowerCase().includes(q);
-                      const matchId = item.id.toLowerCase().includes(q);
-                      const matchAmount = item.amountFormatted?.toLowerCase().includes(q) || item.amountVal?.toString().includes(q);
-                      return matchTitle || matchSubtitle || matchId || matchAmount;
-                    }
-
-                    return true;
-                  });
+                  const filteredLedger = vaultLedgerData.filteredLedger;
 
                   return (
                     <div className="space-y-1.5">
@@ -2932,12 +3228,23 @@ export function MemberDashboard({
                       <div className="space-y-1.5">
                         {filteredLedger.length > 0 ? (
                           filteredLedger.map((item) => {
-                            // Render avatar icon box matching screenshot
                             let avatarBox = null;
                             if (item.avatarType === 'crown') {
                               avatarBox = (
-                                <div className="w-8.5 h-8.5 sm:w-9.5 sm:h-9.5 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-black text-base shadow-md shrink-0">
-                                  👑
+                                <div className="w-8.5 h-8.5 sm:w-9.5 sm:h-9.5 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+                                  <Crown className="w-4.5 h-4.5 stroke-[2.4]" />
+                                </div>
+                              );
+                            } else if (item.avatarType === 'transfer_out') {
+                              avatarBox = (
+                                <div className="w-8.5 h-8.5 sm:w-9.5 sm:h-9.5 rounded-xl bg-indigo-500/20 border border-indigo-400/35 text-indigo-300 flex items-center justify-center shadow-md shrink-0">
+                                  <ArrowUpRight className="w-4.5 h-4.5" />
+                                </div>
+                              );
+                            } else if (item.avatarType === 'transfer_in') {
+                              avatarBox = (
+                                <div className="w-8.5 h-8.5 sm:w-9.5 sm:h-9.5 rounded-xl bg-cyan-500/20 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shadow-md shrink-0">
+                                  <ArrowDownLeft className="w-4.5 h-4.5" />
                                 </div>
                               );
                             } else if (item.avatarType === 'letter_R') {
@@ -2998,7 +3305,7 @@ export function MemberDashboard({
                                       </span>
                                     ) : (
                                       <span className={cn("font-black font-mono tabular-nums text-xs sm:text-sm tracking-tight", item.colorClass)}>
-                                        {item.amountFormatted}
+                                        {hideBalances ? '৳ •••••' : item.amountFormatted}
                                       </span>
                                     )}
                                   </div>
@@ -3311,7 +3618,9 @@ export function MemberDashboard({
                           <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
                             <div>
                               <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Verified Savings</span>
-                              <span className="text-xl font-black text-white font-mono">৳ {totalDepositsVal.toLocaleString()}</span>
+                              <span className="text-xl font-black text-white font-mono tabular-nums">
+                                {hideBalances ? '৳ •••••' : `৳ ${totalDepositsVal.toLocaleString()}`}
+                              </span>
                             </div>
                             <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/30 uppercase">
                               100% Audit Verified
@@ -3323,29 +3632,34 @@ export function MemberDashboard({
                             <div className="space-y-1.5 max-h-48 overflow-y-auto">
                               {userConfirmedTxs.filter(t => t.type === 'deposit').length > 0 ? (
                                 userConfirmedTxs.filter(t => t.type === 'deposit').map(tx => (
-                                  <div key={tx.id} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                      <div className="w-6 h-6 rounded bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-mono font-bold text-[9px]">
+                                  <button
+                                    type="button"
+                                    key={tx.id}
+                                    onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
+                                    className="w-full text-left p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/70 border border-slate-800 flex items-center justify-between transition-colors cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <div className="w-6 h-6 rounded bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-mono font-bold text-[9px] shrink-0">
                                         DEP
                                       </div>
-                                      <div>
-                                        <div className="font-bold text-white text-[10px]">{tx.title || 'Monthly Vault Deposit'}</div>
-                                        <div className="text-[9px] text-slate-400 font-mono">{tx.date} • {tx.method || 'bkash'}</div>
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-white text-[10px] truncate">{tx.memoId ? `Deposit · ${tx.memoId}` : 'Vault Deposit'}</div>
+                                        <div className="text-[9px] text-slate-400 font-mono truncate">{formatTxDate(tx)} · {tx.method || 'bKash'}</div>
                                       </div>
                                     </div>
-                                    <span className="font-mono font-black text-emerald-400 text-xs">
-                                      +৳{(tx.amount || 0).toLocaleString()}
+                                    <span className="font-mono tabular-nums font-black text-emerald-400 text-xs shrink-0">
+                                      {hideBalances ? '৳ ••••' : `+৳${(tx.amount || 0).toLocaleString()}`}
                                     </span>
-                                  </div>
+                                  </button>
                                 ))
                               ) : (
                                 <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
                                   <div>
-                                    <div className="font-bold text-white text-[10px]">Initial Vault Deposit</div>
-                                    <div className="text-[9px] text-slate-400 font-mono">2026-01-01 • Direct System Sync</div>
+                                    <div className="font-bold text-white text-[10px]">Initial Vault Balance</div>
+                                    <div className="text-[9px] text-slate-400 font-mono">Opening reserve · Direct System Sync</div>
                                   </div>
-                                  <span className="font-mono font-black text-emerald-400 text-xs">
-                                    +৳{totalDepositsVal.toLocaleString()}
+                                  <span className="font-mono tabular-nums font-black text-emerald-400 text-xs">
+                                    {hideBalances ? '৳ ••••' : `+৳${totalDepositsVal.toLocaleString()}`}
                                   </span>
                                 </div>
                               )}
@@ -3373,11 +3687,15 @@ export function MemberDashboard({
                             </div>
                             <div className="flex justify-between items-center text-[10px]">
                               <span className="text-purple-300 font-bold uppercase">Repayment Due Date</span>
-                              <span className="font-mono font-black text-white">{activeAllocatedLoan?.dueDateStr || activeLoan?.estimatedRepaymentDate || '10th of every month'}</span>
+                              <span className="font-mono font-black text-white">
+                                {repaymentDueMeta.dateDisplay} ({repaymentDueMeta.label})
+                              </span>
                             </div>
                             <div className="flex justify-between items-center pt-1 border-t border-purple-500/20">
                               <span className="text-slate-400 font-semibold text-[10px]">Total Outstanding Debt</span>
-                              <span className="text-lg font-black text-rose-400 font-mono">৳ {remainingDebtVal.toLocaleString()}</span>
+                              <span className="text-lg font-black text-rose-400 font-mono tabular-nums">
+                                {hideBalances ? '৳ •••••' : `৳ ${remainingDebtVal.toLocaleString()}`}
+                              </span>
                             </div>
                           </div>
 
@@ -3437,7 +3755,9 @@ export function MemberDashboard({
                           <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
                             <div>
                               <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Verified Repayments</span>
-                              <span className="text-xl font-black text-emerald-400 font-mono">৳ {totalRepaidVal.toLocaleString()}</span>
+                              <span className="text-xl font-black text-emerald-400 font-mono tabular-nums">
+                                {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
+                              </span>
                             </div>
                             <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/30 uppercase">
                               Zero Default Record
@@ -3447,17 +3767,26 @@ export function MemberDashboard({
                           <div className="space-y-1.5">
                             <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Repayments History</h4>
                             <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                              {userConfirmedTxs.filter(t => t.type === 'loan' || t.type === 'subscription').length > 0 ? (
-                                userConfirmedTxs.filter(t => t.type === 'loan' || t.type === 'subscription').map(tx => (
-                                  <div key={tx.id} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
-                                    <div>
-                                      <div className="font-bold text-white text-[10px]">{tx.title || 'Loan Installment Repayment'}</div>
-                                      <div className="text-[9px] text-slate-400 font-mono">{tx.date} • {tx.method || 'bKash'}</div>
+                              {userConfirmedTxs.filter(t => t.type === 'pay_due').length > 0 ? (
+                                userConfirmedTxs.filter(t => t.type === 'pay_due').map(tx => (
+                                  <button
+                                    type="button"
+                                    key={tx.id}
+                                    onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
+                                    className="w-full text-left p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/70 border border-slate-800 flex items-center justify-between transition-colors cursor-pointer"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-bold text-white text-[10px] truncate">
+                                        {tx.memoId ? `Due Repayment · ${tx.memoId}` : 'Loan Installment Repayment'}
+                                      </div>
+                                      <div className="text-[9px] text-slate-400 font-mono truncate">
+                                        {formatTxDate(tx)} · {tx.method || 'bKash'}
+                                      </div>
                                     </div>
-                                    <span className="font-mono font-black text-emerald-400 text-xs">
-                                      ৳{(tx.amount || 0).toLocaleString()}
+                                    <span className="font-mono tabular-nums font-black text-emerald-400 text-xs shrink-0">
+                                      {hideBalances ? '৳ ••••' : `৳${(tx.amount || 0).toLocaleString()}`}
                                     </span>
-                                  </div>
+                                  </button>
                                 ))
                               ) : (
                                 <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-slate-400 text-[10px]">
@@ -3475,7 +3804,9 @@ export function MemberDashboard({
                           <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-between">
                             <div>
                               <span className="text-[9px] font-bold text-slate-400 uppercase block">Your Reserve Contribution</span>
-                              <span className="text-xl font-black text-purple-300 font-mono">৳ {reserveContribVal.toLocaleString()}</span>
+                              <span className="text-xl font-black text-purple-300 font-mono tabular-nums">
+                                {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
+                              </span>
                             </div>
                             <span className="text-[10px] font-black text-purple-300 bg-purple-500/20 px-2.5 py-1 rounded-lg border border-purple-500/30 uppercase">
                               Active Backup
@@ -3514,14 +3845,16 @@ export function MemberDashboard({
                                 onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
                                 className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between hover:bg-slate-800/80 transition-all cursor-pointer"
                               >
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
                                   <FileText className="w-4 h-4 text-amber-400 shrink-0" />
-                                  <div>
-                                    <div className="font-bold text-white text-[10px]">{tx.title || 'Official Transaction Document'}</div>
-                                    <div className="text-[9px] text-slate-400 font-mono">{tx.id} • {tx.date}</div>
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-white text-[10px] truncate">
+                                      {tx.memoId ? `${tx.type?.toUpperCase() || 'DOC'} · ${tx.memoId}` : 'Official Transaction Document'}
+                                    </div>
+                                    <div className="text-[9px] text-slate-400 font-mono truncate">{tx.id.slice(0, 10)} · {formatTxDate(tx)}</div>
                                   </div>
                                 </div>
-                                <span className="text-[9.5px] font-black text-blue-400 uppercase hover:underline">
+                                <span className="text-[9.5px] font-black text-blue-400 uppercase hover:underline shrink-0 ml-2">
                                   View Official Document →
                                 </span>
                               </div>
@@ -3540,6 +3873,158 @@ export function MemberDashboard({
                       >
                         Close Details
                       </button>
+                    </div>
+                  </motion.div>
+                </div>
+              )}
+            </AnimatePresence>
+
+            {/* Pending Request Inspector & Safe Self-Cancel Modal */}
+            <AnimatePresence>
+              {selectedPendingTx && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 backdrop-blur-md overflow-y-auto">
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96, y: 12 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: 12 }}
+                    className="relative w-full max-w-md bg-[#0B1222] border border-amber-500/30 rounded-2xl shadow-2xl overflow-hidden my-auto text-left"
+                  >
+                    <div className="p-4 sm:p-5 border-b border-white/[0.07] flex items-center justify-between bg-slate-950/60">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-300 shrink-0">
+                          <Clock className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-white truncate">Pending Request Details</h3>
+                          <p className="text-[11px] text-amber-300/85 font-mono truncate">
+                            {selectedPendingTx.memoId || selectedPendingTx.id}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPendingTx(null);
+                          setConfirmCancelPending(false);
+                        }}
+                        className="p-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                        aria-label="Close modal"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="p-4 sm:p-5 space-y-4">
+                      <div className="p-4 rounded-xl bg-slate-950/75 border border-white/[0.07] text-center space-y-1">
+                        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 block">
+                          {selectedPendingTx.type === 'loan'
+                            ? 'Loan Request'
+                            : selectedPendingTx.type === 'deposit'
+                              ? 'Security Deposit'
+                              : selectedPendingTx.type === 'refund'
+                                ? 'Deposit Withdrawal'
+                                : selectedPendingTx.type === 'pay_due'
+                                  ? 'Due Repayment'
+                                  : selectedPendingTx.type}
+                        </span>
+                        <p className="text-2xl font-black font-mono tabular-nums text-amber-300">
+                          {hideBalances ? '৳ •••••' : `৳${Number(selectedPendingTx.amount || 0).toLocaleString()}`}
+                        </p>
+                        <span className="text-[11px] font-medium text-amber-300/80 block">
+                          Awaiting Authority Verification
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl bg-slate-950/60 border border-white/[0.06] divide-y divide-white/[0.05] text-xs">
+                        <div className="px-3.5 py-2.5 flex justify-between items-center">
+                          <span className="text-slate-400">Submitted</span>
+                          <span className="text-slate-200 font-mono tabular-nums">
+                            {formatTxDate(selectedPendingTx, 'Just now')}
+                          </span>
+                        </div>
+                        <div className="px-3.5 py-2.5 flex justify-between items-center">
+                          <span className="text-slate-400">Channel</span>
+                          <span className="text-white font-semibold">{selectedPendingTx.method || 'Standard'}</span>
+                        </div>
+                        {selectedPendingTx.accountNumber && (
+                          <div className="px-3.5 py-2.5 flex justify-between items-center">
+                            <span className="text-slate-400">Account / Mobile</span>
+                            <span className="text-blue-300 font-mono tabular-nums font-semibold">
+                              {selectedPendingTx.accountNumber}
+                            </span>
+                          </div>
+                        )}
+                        {selectedPendingTx.transactionId && (
+                          <div className="px-3.5 py-2.5 flex justify-between items-center">
+                            <span className="text-slate-400">TrxID</span>
+                            <span className="text-[#EAD39C] font-mono font-semibold uppercase">
+                              {selectedPendingTx.transactionId}
+                            </span>
+                          </div>
+                        )}
+                        {selectedPendingTx.type === 'loan' && selectedPendingTx.estimatedRepaymentDate && (
+                          <div className="px-3.5 py-2.5 flex justify-between items-center">
+                            <span className="text-slate-400">Repayment Date</span>
+                            <span className="text-emerald-300 font-mono tabular-nums font-semibold">
+                              {selectedPendingTx.estimatedRepaymentDate}
+                            </span>
+                          </div>
+                        )}
+                        {(selectedPendingTx.loanReason || selectedPendingTx.purpose) && (
+                          <div className="px-3.5 py-2.5 flex justify-between items-start gap-3">
+                            <span className="text-slate-400 shrink-0">Purpose</span>
+                            <span className="text-slate-200 text-right">
+                              {selectedPendingTx.loanReason || selectedPendingTx.purpose}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {confirmCancelPending ? (
+                        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-3">
+                          <p className="text-xs text-rose-200 leading-relaxed">
+                            Are you sure you want to cancel this request? You can submit a corrected request right after.
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelPending(false)}
+                              disabled={cancellingPendingId === selectedPendingTx.id}
+                              className="flex-1 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                            >
+                              Keep Pending
+                            </button>
+                            <button
+                              type="button"
+                              disabled={cancellingPendingId === selectedPendingTx.id}
+                              onClick={() => handleCancelPendingRequest(selectedPendingTx)}
+                              className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {cancellingPendingId === selectedPendingTx.id ? 'Cancelling...' : 'Confirm Cancel'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelPending(true)}
+                            className="flex-1 py-2.5 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Cancel Request
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPendingTx(null);
+                              setConfirmCancelPending(false);
+                            }}
+                            className="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 </div>

@@ -217,14 +217,20 @@ service cloud.firestore {
 
     function isValidEmailLog(data) {
       return data.keys().hasAll(['to', 'recipientName', 'subject', 'body', 'status', 'timestamp', 'category']) &&
-             data.to is string && data.to.size() > 0 &&
-             data.recipientName is string &&
-             data.subject is string && data.subject.size() > 0 &&
-             data.body is string && data.body.size() > 0 &&
+             data.to is string && data.to.size() > 0 && data.to.size() <= 200 &&
+             data.recipientName is string && data.recipientName.size() <= 160 &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 320 &&
+             data.body is string && data.body.size() > 0 && data.body.size() <= 15000 &&
              data.status in ['delivered', 'failed'] &&
              data.timestamp is timestamp &&
-             data.category is string &&
-             (!('error' in data) || data.error is string);
+             data.category is string && data.category.size() <= 80 &&
+             (!('error' in data) || (data.error is string && data.error.size() <= 1000)) &&
+             (!('latencyMs' in data) || isNumeric(data.latencyMs)) &&
+             (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 200)) &&
+             (!('memoId' in data) || (data.memoId is string && data.memoId.size() <= 100)) &&
+             (!('eventType' in data) || (data.eventType is string && data.eventType.size() <= 100)) &&
+             (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128)) &&
+             (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 6));
     }
 
     function isValidWallet(data) {
@@ -412,6 +418,14 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'isPaid']) &&
           request.resource.data.status == 'settled' &&
           request.resource.data.isPaid == true
+        ) ||
+        (
+          resource.data.userId == request.auth.uid &&
+          resource.data.status == 'pending' &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.status == 'cancelled' &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
         )
       );
       allow delete: if isAdmin();
@@ -448,7 +462,7 @@ service cloud.firestore {
 
     match /email_logs/{logId} {
       allow read, list: if isAdmin();
-      allow create: if isAdmin() && isValidEmailLog(request.resource.data);
+      allow create: if isAuthenticated() && isValidEmailLog(request.resource.data);
       allow update, delete: if false;
     }
 

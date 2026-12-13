@@ -32,7 +32,7 @@
         "method": { "type": "string", "enum": ["Cash", "Bkash", "Nagad", "Recharge", "Account Balance", "T.U.T. Card", "T.U.T. Wallet"] },
         "accountNumber": { "type": "string" },
         "transactionId": { "type": "string" },
-        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "settled"] },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "rejected", "settled", "cancelled"] },
         "timestamp": { "type": "string", "format": "date-time" },
         "memoId": { "type": "string" },
         "adminNotes": { "type": "string" },

@@ -10,7 +10,7 @@ import { BkashLogo, NagadLogo } from './components/PaymentBrandLogos';
 import { LoginPage } from './components/Login';
 import { AdminPortalV4 } from './components/AdminPortalV4';
 import { AdminMemberDossierModal } from './components/AdminMemberDossierModal';
-import { NotificationService, NotificationPayload, EmailAutomationConfig, DEFAULT_EMAIL_AUTOMATION_CONFIG, generateBrandedEmailHtml } from './services/NotificationService';
+import { NotificationService, NotificationPayload, EmailAutomationConfig, DEFAULT_EMAIL_AUTOMATION_CONFIG, generateBrandedEmailHtml, resolvePublicAppUrl } from './services/NotificationService';
 import { WorkforceManagement } from './components/WorkforceManagement';
 import { WorkforceSupportWidget } from './components/WorkforceSupportWidget';
 import { RegistrationProgressTracker } from './components/RegistrationProgressTracker';
@@ -1989,6 +1989,19 @@ export default function App() {
     }, 5000);
   };
 
+  const isFatalSessionError = (err: any): boolean => {
+    const code = err?.code || '';
+    return [
+      'auth/user-token-expired',
+      'auth/user-disabled',
+      'auth/user-not-found',
+      'auth/invalid-user-token',
+      'auth/token-expired',
+      'auth/requires-recent-login',
+      'auth/user-signed-out'
+    ].includes(code);
+  };
+
   const handleFirestorePermissionOrTokenError = async (err: any, source: string): Promise<boolean> => {
     console.warn(`[Fail Safe] Caught snapshot error in ${source}:`, err);
     const isTokenExpired = err.code === 'permission-denied' || 
@@ -2005,11 +2018,19 @@ export default function App() {
           console.log("[Fail Safe] Token refreshed! Resuming connection...");
           return true; // Was recovered
         }
-      } catch (refreshErr) {
-        console.error("[Fail Safe] Force ID Token refresh failed:", refreshErr);
+      } catch (refreshErr: any) {
+        if (refreshErr?.code === 'auth/network-request-failed' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          console.info("[Fail Safe] Network unavailable during token refresh; preserving active session until online.");
+          return true;
+        }
+        if (isFatalSessionError(refreshErr)) {
+          console.warn("[Fail Safe] Session invalidated or revoked during token refresh:", refreshErr?.code);
+        } else {
+          console.warn("[Fail Safe] Token refresh check failed:", refreshErr?.code || refreshErr?.message);
+        }
       }
       
-      // If refresh fails or user is unauthenticated, redirect/logout gracefully
+      // If refresh fails due to revoked/invalid session or user is unauthenticated, redirect/logout gracefully
       addToast('Session Expired', 'Your secure session has expired. Please sign in again to continue safely.', 'warning');
       setProfile(null);
       localStorage.removeItem('tut_saved_profile');
@@ -2017,7 +2038,7 @@ export default function App() {
       try {
         await signOut(auth);
       } catch (signOutErr) {
-        console.error("Signout error:", signOutErr);
+        console.warn("Signout error:", signOutErr);
       }
       setUser(null);
       return true; // Handled without crash
@@ -2223,7 +2244,7 @@ export default function App() {
             cleanBody,
             meta?.memoId ? { 'Memo Reference': meta.memoId, 'Category': category } : {},
             meta?.memoId || `SYS-${Date.now().toString().slice(-6)}`,
-            typeof window !== 'undefined' ? window.location.origin : '',
+            resolvePublicAppUrl(),
             { accentTone: 'neutral' }
           )
         })
@@ -2234,7 +2255,7 @@ export default function App() {
       messageId = responseData?.messageId || undefined;
 
       if (!response.ok || responseData?.success === false) {
-        deliveryError = responseData?.error || 'Failed to send email';
+        deliveryError = responseData?.error || `Email API failed (HTTP ${response.status})`;
         setLastGmailError(deliveryError);
         console.warn(`[Email Gateway] Email to ${to} not delivered:`, deliveryError);
         return false;
@@ -2250,29 +2271,31 @@ export default function App() {
       return false;
     } finally {
       // Async write to Firestore log (strictly compliant with isValidEmailLog rules)
-      try {
-        const attachmentNames = Array.isArray(meta?.attachments)
-          ? meta.attachments.map((a: any) => a?.filename).filter(Boolean)
-          : [];
-        const logData: Record<string, any> = {
-          to: to.toLowerCase().trim(),
-          recipientName: recipientName || 'Member',
-          subject: cleanSubject,
-          body: cleanBody,
-          status: deliveryStatus,
-          timestamp: new Date(),
-          category: category || 'System',
-          ...(latencyMs > 0 ? { latencyMs } : {}),
-          ...(messageId ? { messageId } : {}),
-          ...(meta?.memoId ? { memoId: meta.memoId } : {}),
-          ...(meta?.eventType ? { eventType: meta.eventType } : {}),
-          ...(meta?.recipientUid ? { recipientUid: meta.recipientUid } : {}),
-          ...(attachmentNames.length > 0 ? { attachments: attachmentNames } : {}),
-          ...(deliveryError ? { error: String(deliveryError) } : {})
-        };
-        await addDoc(collection(db, 'email_logs'), logData);
-      } catch (logErr) {
-        // Non-admin clients cannot write to email_logs per Firestore rules; ignore quietly
+      if (auth.currentUser) {
+        try {
+          const attachmentNames = Array.isArray(meta?.attachments)
+            ? meta.attachments.map((a: any) => String(a?.filename || '')).filter(Boolean).slice(0, 6)
+            : [];
+          const logData: Record<string, any> = {
+            to: to.toLowerCase().trim().slice(0, 200),
+            recipientName: (recipientName || 'Member').slice(0, 160),
+            subject: cleanSubject.slice(0, 320),
+            body: cleanBody.slice(0, 15000),
+            status: deliveryStatus,
+            timestamp: new Date(),
+            category: (category || 'System').slice(0, 80),
+            ...(latencyMs > 0 ? { latencyMs } : {}),
+            ...(messageId ? { messageId: String(messageId).slice(0, 200) } : {}),
+            ...(meta?.memoId ? { memoId: String(meta.memoId).slice(0, 100) } : {}),
+            ...(meta?.eventType ? { eventType: String(meta.eventType).slice(0, 100) } : {}),
+            ...(meta?.recipientUid ? { recipientUid: String(meta.recipientUid).slice(0, 128) } : {}),
+            ...(attachmentNames.length > 0 ? { attachments: attachmentNames } : {}),
+            ...(deliveryError ? { error: String(deliveryError).slice(0, 1000) } : {})
+          };
+          await addDoc(collection(db, 'email_logs'), logData);
+        } catch (logErr: any) {
+          console.warn('[Email Logs] Could not record dispatch telemetry:', logErr?.code || logErr?.message);
+        }
       }
     }
   };
@@ -3091,37 +3114,75 @@ export default function App() {
 
   // Background/Foreground wake-up resiliency handler
   useEffect(() => {
-    const handleVisibilityChange = async () => {
-      if (document.visibilityState === 'visible') {
-        console.log("[App Wakeup] App resumed from background. Synchronizing authentication token...");
-        
-        // If user is currently authenticated check and auto-refresh the credential
-        if (auth.currentUser) {
-          try {
-            console.log("[App Wakeup] Active user found. Verifying credentials token with Firebase...");
-            const token = await auth.currentUser.getIdToken(true);
-            console.log("[App Wakeup] Token verified and synchronized successfully.");
-          } catch (tokenErr) {
-            console.error("[App Wakeup] Authentication token expired or revoked during background period:", tokenErr);
-            addToast('Session Expired', 'Your secure session expired in the background. Logging out safely...', 'warning');
-            
-            // Clean up states and redirect gracefully without throwing fatal errors
-            setProfile(null);
-            localStorage.removeItem('tut_saved_profile');
-            setIsAdminLoggedIn(false);
-            try {
-              await signOut(auth);
-            } catch (soErr) {
-              console.error("Signout after key expiry failed:", soErr);
-            }
-            setUser(null);
+    let wakeupRetryTimer: number | null = null;
+    let isDisposed = false;
+
+    const syncAuthOnWakeup = async (allowRetry = true) => {
+      if (isDisposed || document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        console.info("[App Wakeup] Device is offline on wakeup; deferring token sync until connection resumes.");
+        return;
+      }
+
+      const activeUser = auth.currentUser;
+      if (!activeUser) return;
+
+      try {
+        // getIdToken(false) returns the cached valid token or refreshes transparently when near expiry
+        await activeUser.getIdToken(false);
+      } catch (tokenErr: any) {
+        if (isDisposed) return;
+
+        const isNetworkDrop =
+          tokenErr?.code === 'auth/network-request-failed' ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false);
+
+        if (isNetworkDrop) {
+          if (allowRetry) {
+            // Mobile & desktop browsers frequently wake UI threads slightly before network sockets reconnect
+            if (wakeupRetryTimer) window.clearTimeout(wakeupRetryTimer);
+            wakeupRetryTimer = window.setTimeout(() => {
+              syncAuthOnWakeup(false);
+            }, 1200);
+          } else {
+            console.info("[App Wakeup] Network still reconnecting after background resume; keeping current session active.");
           }
+          return;
         }
+
+        if (isFatalSessionError(tokenErr)) {
+          console.warn("[App Wakeup] Authentication session expired or revoked:", tokenErr?.code);
+          addToast('Session Expired', 'Your secure session expired in the background. Logging out safely...', 'warning');
+
+          setProfile(null);
+          localStorage.removeItem('tut_saved_profile');
+          setIsAdminLoggedIn(false);
+          try {
+            await signOut(auth);
+          } catch (soErr) {
+            console.warn("Signout after key expiry failed:", soErr);
+          }
+          setUser(null);
+          return;
+        }
+
+        console.warn("[App Wakeup] Deferred token sync warning:", tokenErr?.code || tokenErr?.message);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncAuthOnWakeup(true);
+      } else if (wakeupRetryTimer) {
+        window.clearTimeout(wakeupRetryTimer);
+        wakeupRetryTimer = null;
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      isDisposed = true;
+      if (wakeupRetryTimer) window.clearTimeout(wakeupRetryTimer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
@@ -4332,6 +4393,19 @@ export default function App() {
     e.preventDefault();
     if (isLoggingIn) return;
 
+    const cleanEmail = email.toLowerCase().trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = "Please enter a valid email address.";
+      setGlobalError(msg);
+      return;
+    }
+
+    if (!password) {
+      const msg = "Please enter your password.";
+      setGlobalError(msg);
+      return;
+    }
+
     if (authMode === 'signup' && password !== confirmPassword) {
       const msg = "Passwords do not match. Please verify both password fields.";
       setGlobalError(msg);
@@ -4346,7 +4420,7 @@ export default function App() {
       // Force Local Persistence
       await setPersistence(auth, browserLocalPersistence);
       
-      let finalEmail = email.toLowerCase().trim();
+      let finalEmail = cleanEmail;
       let finalPassword = password;
       const isAdminCredentials = finalEmail === 'tahsinullahtusher999@gmail.com' && finalPassword === '9900';
 
@@ -4420,6 +4494,10 @@ export default function App() {
         msg = "Password is too weak. Please choose at least 6 characters.";
       } else if (code === 'auth/invalid-email') {
         msg = "Please enter a valid email address.";
+      } else if (code === 'auth/user-disabled') {
+        msg = "This account has been suspended. Please contact T.U.T. administration.";
+      } else if (code === 'auth/network-request-failed') {
+        msg = "Network connection failed. Please check your internet connection and retry.";
       } else if (code === 'auth/too-many-requests') {
         msg = "Too many failed attempts. Wait a moment, reset your password, or use 'Continue with Gmail'.";
       }
@@ -4429,25 +4507,35 @@ export default function App() {
     }
   };
 
-  const handleForgotPassword = async () => {
-    const targetEmail = email.trim();
-    if (!targetEmail) {
-      const msg = "Enter your email address first to receive a password reset link.";
+  const handleForgotPassword = async (): Promise<boolean> => {
+    const targetEmail = email.trim().toLowerCase();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      const msg = targetEmail
+        ? "Please enter a valid email address first."
+        : "Enter your email address first to receive a password reset link.";
       setGlobalError(msg);
       addToast("Email Required", msg, "info");
-      return;
+      return false;
     }
     try {
       setGlobalError(null);
       await sendPasswordResetEmail(auth, targetEmail);
       addToast("Reset Link Sent", `Password reset instructions were sent to ${targetEmail}. Check your inbox or spam folder.`, "success");
+      return true;
     } catch (error: any) {
       console.warn("Reset email notice:", error?.code || error?.message);
-      const msg = error?.code === 'auth/invalid-email'
-        ? "Please enter a valid email address."
-        : (error?.message || "Unable to send password reset email right now.");
+      const code = error?.code || '';
+      const msg =
+        code === 'auth/invalid-email'
+          ? "Please enter a valid email address."
+          : code === 'auth/too-many-requests'
+          ? "Too many reset requests. Please wait a few minutes before trying again."
+          : code === 'auth/network-request-failed'
+          ? "Network error while sending reset link. Check your connection and try again."
+          : (error?.message || "Unable to send password reset email right now.");
       setGlobalError(msg);
       addToast("Reset Failed", msg, "warning");
+      return false;
     }
   };
 
