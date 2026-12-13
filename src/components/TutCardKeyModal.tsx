@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Firestore } from 'firebase/firestore';
 import { User } from 'firebase/auth';
+import { motion } from 'framer-motion';
 import {
   ShieldCheck,
   CreditCard,
@@ -40,6 +41,8 @@ interface TutCardKeyModalProps {
   profile: UserProfile;
   tutCard: TutPayCardRecord | null;
   addToast?: (title: string, msg: string, type: 'success' | 'warning' | 'danger' | 'info') => void;
+  inlinePage?: boolean;
+  backLabel?: string;
 }
 
 const PRESET_SECURITY_QUESTIONS = [
@@ -58,7 +61,9 @@ export const TutCardKeyModal: React.FC<TutCardKeyModalProps> = ({
   user,
   profile,
   tutCard,
-  addToast
+  addToast,
+  inlinePage = false,
+  backLabel = 'Back to My Vault'
 }) => {
   const [enteredViaMandatoryGate, setEnteredViaMandatoryGate] = useState(false);
 
@@ -350,31 +355,41 @@ export const TutCardKeyModal: React.FC<TutCardKeyModalProps> = ({
     (recoveryMethod === 'security_question' && securityAnswerInput.trim().length >= 2);
 
   const isStrictLock = Boolean(mandatoryMode && !isKeyAlreadySet);
+  const useFullPage = Boolean(inlinePage && !isStrictLock);
 
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-[#02050E]/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
-      onClick={!isStrictLock && !revealedBackupKey ? onClose : undefined}
-    >
-      <div
-        className="gold-rim-card rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto custom-scrollbar p-6 space-y-5 text-left"
-        onClick={(e) => e.stopPropagation()}
-      >
+  const cardInnerContent = (
+    <>
         {/* Header */}
-        <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
-          <div className="flex items-center gap-3">
+        <div
+          className={
+            useFullPage
+              ? 'flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/10'
+              : 'flex items-center justify-between pb-3.5 border-b border-white/10'
+          }
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {useFullPage && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{backLabel}</span>
+              </button>
+            )}
             <div className="w-9 h-9 rounded-xl bg-[#DFC07C]/15 border border-[#DFC07C]/35 flex items-center justify-center text-[#EAD39C] shrink-0">
               <KeyRound className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-white tracking-tight">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-white tracking-tight truncate">
                 {isStrictLock
                   ? 'Set Your 6-Digit Card PIN'
                   : isKeyAlreadySet
                   ? 'Card Key Management & Recovery'
                   : 'Set Card Payment Key'}
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-400 truncate">
                 {isStrictLock
                   ? 'Required once to activate your card and access your dashboard'
                   : isKeyAlreadySet
@@ -393,7 +408,7 @@ export const TutCardKeyModal: React.FC<TutCardKeyModalProps> = ({
                 Sign Out
               </button>
             ) : null
-          ) : (
+          ) : !useFullPage ? (
             <button
               type="button"
               onClick={onClose}
@@ -401,7 +416,7 @@ export const TutCardKeyModal: React.FC<TutCardKeyModalProps> = ({
             >
               <X className="w-4 h-4" />
             </button>
-          )}
+          ) : null}
         </div>
 
         {/* One-Time Master Recovery Backup Key Banner (shown immediately after initial setup or recovery) */}
@@ -938,6 +953,35 @@ export const TutCardKeyModal: React.FC<TutCardKeyModalProps> = ({
             )}
           </form>
         )}
+    </>
+  );
+
+  if (useFullPage) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, x: 18 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: -16 }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-3xl mx-auto pb-12"
+      >
+        <div className="gold-rim-card rounded-2xl p-5 sm:p-6 space-y-5 text-left">
+          {cardInnerContent}
+        </div>
+      </motion.div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#02050E]/90 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in"
+      onClick={!isStrictLock && !revealedBackupKey ? onClose : undefined}
+    >
+      <div
+        className="gold-rim-card rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto custom-scrollbar p-6 space-y-5 text-left"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {cardInnerContent}
       </div>
     </div>
   );

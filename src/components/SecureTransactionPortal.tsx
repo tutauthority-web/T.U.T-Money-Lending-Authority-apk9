@@ -1164,7 +1164,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
       <div className="absolute bottom-0 right-1/5 w-[360px] h-[360px] bg-blue-600/[0.06] rounded-full blur-[120px] pointer-events-none" />
 
       {/* HEADER BAR */}
-      <header className="w-full bg-[#060C1B]/92 backdrop-blur-xl border-b border-white/[0.08] py-3 px-4 sm:px-6 flex items-center justify-between shrink-0 z-30">
+      <header className="w-full bg-[#060C1B]/92 backdrop-blur-xl border-b border-white/[0.08] py-2.5 px-4 sm:px-6 flex items-center justify-between shrink-0 z-30">
         <button
           type="button"
           onClick={() => {
@@ -1177,13 +1177,13 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
             }
           }}
           className={cn(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer tap-interactive',
+            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer tap-interactive',
             step > 1
               ? 'border-white/12 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200'
               : 'border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300'
           )}
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-3.5 h-3.5" />
           <span>{step > 1 ? 'Back' : 'Cancel'}</span>
         </button>
 
@@ -1191,7 +1191,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
           <h1 className="text-sm sm:text-base font-bold tracking-tight text-white leading-none">
             {getTransactionLabel()}
           </h1>
-          <p className="text-[11px] text-[#EAD39C]/85 font-medium mt-1 font-mono tabular-nums">
+          <p className="text-[11px] text-[#EAD39C]/85 font-medium mt-0.5 font-mono tabular-nums">
             Step {type === 'transfer' ? (step === 3 ? 2 : 1) : step} of {type === 'transfer' ? 2 : 3}
           </p>
         </div>
@@ -1200,7 +1200,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
           href="https://wa.me/8801713710607"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
         >
           <HelpCircle className="w-3.5 h-3.5 text-[#DFC07C]" />
           <span className="hidden sm:inline">Support</span>
@@ -1209,7 +1209,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
 
       {/* CLEAN ANIMATED STEPPER INDICATOR */}
       {!transferSuccess && (
-        <div className="w-full max-w-md mx-auto px-5 pt-3.5 pb-2 shrink-0 z-20">
+        <div className="w-full max-w-md mx-auto px-4 pt-3 pb-2 shrink-0 z-20">
           <div className="flex items-center justify-between gap-2">
             {[
               { id: 1, label: 'Details' },
@@ -1235,11 +1235,11 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                   <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={cn(
-                        'w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold border transition-all duration-300 font-mono tabular-nums',
+                        'w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border transition-all duration-300 font-mono tabular-nums',
                         isCompleted
-                          ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                          ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
                           : isCurrent
-                            ? 'bg-gradient-to-br from-[#F5DC9B] to-[#DFB459] border-[#F9E6B3] text-[#090E1A] shadow-[0_0_16px_rgba(223,192,124,0.45)]'
+                            ? 'bg-gradient-to-br from-[#F5DC9B] to-[#DFB459] border-[#F9E6B3] text-[#090E1A] shadow-[0_0_14px_rgba(223,192,124,0.45)]'
                             : 'bg-[#091124] border-white/12 text-slate-500'
                       )}
                     >
@@ -1362,45 +1362,44 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                 >
                   <div className="flex-1 overflow-y-auto custom-scrollbar space-y-3 pr-0.5 pb-2">
                     {/* CONTEXTUAL CAPACITY / BALANCE SUMMARY */}
-                    <div className="p-4 bg-[#081022]/90 border border-white/[0.09] rounded-2xl flex items-center justify-between gap-3 shadow-lg">
-                      <div className="space-y-1 min-w-0">
-                        <span className="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider block">
+                    <div className="p-3.5 bg-[#081022]/90 border border-white/[0.08] rounded-2xl flex items-center justify-between gap-3 shadow-md">
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-medium text-slate-400 block">
                           {balanceCard.title}
                         </span>
-                        <div className="text-2xl font-black text-emerald-400 font-mono tabular-nums leading-tight">
+                        <div className="text-xl sm:text-2xl font-extrabold text-emerald-400 font-mono tabular-nums mt-0.5 leading-tight">
                           ৳{balanceCard.amount.toLocaleString()}
                         </div>
-                        <p className="text-[11px] text-slate-400 truncate">{balanceCard.subtitle}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5 truncate">{balanceCard.subtitle}</p>
                       </div>
 
                       {balanceCard.showRing && (
-                        <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
-                          <svg className="w-full h-full -rotate-90" viewBox="0 0 56 56">
-                            <circle cx="28" cy="28" r="22" className="stroke-slate-800" strokeWidth="4.5" fill="transparent" />
+                        <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
+                          <svg className="w-full h-full -rotate-90" viewBox="0 0 48 48">
+                            <circle cx="24" cy="24" r="19" className="stroke-slate-800" strokeWidth="4" fill="transparent" />
                             <circle
-                              cx="28"
-                              cy="28"
-                              r="22"
+                              cx="24"
+                              cy="24"
+                              r="19"
                               className={cn('transition-all duration-300', utilizationStrokeColor)}
-                              strokeWidth="4.5"
+                              strokeWidth="4"
                               strokeLinecap="round"
                               fill="transparent"
-                              strokeDasharray={2 * Math.PI * 22}
-                              strokeDashoffset={2 * Math.PI * 22 * (1 - usedPercentage / 100)}
+                              strokeDasharray={2 * Math.PI * 19}
+                              strokeDashoffset={2 * Math.PI * 19 * (1 - usedPercentage / 100)}
                             />
                           </svg>
                           <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
                             <span className="text-[10px] font-bold font-mono tabular-nums text-white">
                               {Math.round(usedPercentage)}%
                             </span>
-                            <span className="text-[8px] font-medium text-slate-400 uppercase mt-0.5">Used</span>
                           </div>
                         </div>
                       )}
                     </div>
 
                     {/* HERO AMOUNT ENTRY CARD */}
-                    <div className="gold-rim-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+                    <div className="gold-rim-card rounded-2xl p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Wallet className="w-4 h-4 text-[#DFC07C]" />
@@ -1436,13 +1435,13 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                         <div className="space-y-3">
                           <div
                             className={cn(
-                              'relative rounded-xl bg-[#050A16] border transition-colors px-4 py-3 flex items-baseline gap-2',
+                              'relative rounded-xl bg-[#050A16] border transition-colors px-3.5 py-2.5 flex items-baseline gap-2',
                               step1ValidationError
                                 ? 'border-rose-500/60 focus-within:border-rose-400'
                                 : 'border-white/12 focus-within:border-[#DFC07C]/70'
                             )}
                           >
-                            <span className="text-2xl font-bold text-[#EAD39C] select-none leading-none">৳</span>
+                            <span className="text-xl font-bold text-[#EAD39C] select-none leading-none">৳</span>
                             <input
                               type="number"
                               inputMode="decimal"
@@ -1452,7 +1451,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                               placeholder="0"
                               className="w-full bg-transparent text-2xl sm:text-3xl text-white font-mono tabular-nums font-extrabold focus:outline-none placeholder:text-slate-600"
                             />
-                            <span className="text-[11px] font-mono font-semibold text-slate-500 shrink-0">BDT</span>
+                            <span className="text-xs font-mono font-semibold text-slate-500 shrink-0">BDT</span>
                           </div>
 
                           {step1ValidationError && (
@@ -1509,7 +1508,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                       className={cn(
                                         'py-2 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer font-mono tabular-nums tap-interactive flex flex-col items-center justify-center leading-tight',
                                         isSelected
-                                          ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                                          ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.22)]'
                                           : 'bg-[#060C1A] border-white/[0.09] text-slate-300 hover:border-white/25 hover:text-white'
                                       )}
                                     >
@@ -1528,7 +1527,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                       className={cn(
                                         'py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer font-mono tabular-nums tap-interactive',
                                         isSelected
-                                          ? 'bg-[#DFC07C]/20 border-[#DFC07C]/70 text-[#FFF2CC] shadow-[0_0_12px_rgba(223,192,124,0.2)]'
+                                          ? 'bg-[#DFC07C]/20 border-[#DFC07C]/70 text-[#FFF2CC] shadow-[0_0_12px_rgba(223,192,124,0.22)]'
                                           : 'bg-[#060C1A] border-white/[0.09] text-slate-300 hover:border-white/25 hover:text-white'
                                       )}
                                     >
@@ -1554,245 +1553,244 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                     </div>
 
                     {/* PURPOSE OR RECIPIENT CARD */}
-                    <div className="bg-[#081022]/90 border border-white/[0.09] rounded-2xl p-4 space-y-3">
-                      <div className="flex items-center gap-2">
-                        {type === 'loan' ? (
-                          <FileText className="w-4 h-4 text-[#DFC07C]" />
-                        ) : (
-                          <User className="w-4 h-4 text-[#DFC07C]" />
-                        )}
-                        <h3 className="text-xs font-bold uppercase text-white tracking-wider">
-                          {type === 'loan'
-                            ? 'Loan Purpose'
-                            : type === 'transfer'
-                              ? 'Recipient & Verification'
-                              : 'Next Step'}
-                        </h3>
-                      </div>
-
-                      {type === 'transfer' && (
-                        <div className="space-y-3">
-                          {recentRecipients.length > 0 && (
-                            <div className="space-y-1.5">
-                              <span className="text-[10.5px] font-semibold text-slate-400 block">Recent Recipients</span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {recentRecipients.map((rec) => {
-                                  const isPicked =
-                                    verifiedRecipient &&
-                                    (verifiedRecipient.memberId === rec.lookupKey ||
-                                      verifiedRecipient.name === rec.name);
-                                  return (
-                                    <button
-                                      key={rec.id}
-                                      type="button"
-                                      disabled={verifyLoading}
-                                      onClick={() => handleVerifyRecipient(rec.lookupKey)}
-                                      className={cn(
-                                        'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-all cursor-pointer tap-interactive',
-                                        isPicked
-                                          ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200'
-                                          : 'bg-[#050A16] border-white/10 text-slate-300 hover:border-[#DFC07C]/45 hover:text-white'
-                                      )}
-                                    >
-                                      <span className="w-4 h-4 rounded-full bg-[#DFC07C]/20 text-[#EAD39C] text-[9px] font-bold flex items-center justify-center shrink-0">
-                                        {rec.name.charAt(0).toUpperCase()}
-                                      </span>
-                                      <span className="truncate max-w-[110px]">{rec.name}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
+                    {type === 'transfer' || type === 'loan' ? (
+                      <div className="bg-[#081022]/90 border border-white/[0.08] rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center gap-2">
+                          {type === 'loan' ? (
+                            <FileText className="w-4 h-4 text-[#DFC07C]" />
+                          ) : (
+                            <User className="w-4 h-4 text-[#DFC07C]" />
                           )}
+                          <h3 className="text-xs font-bold uppercase text-white tracking-wider">
+                            {type === 'loan' ? 'Loan Purpose' : 'Recipient & Verification'}
+                          </h3>
+                        </div>
 
-                          <div className="flex gap-2">
-                            <div className="relative flex-1">
-                              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                              <input
-                                type="text"
-                                value={transferIdentifier}
-                                onChange={(e) => {
-                                  setTransferIdentifier(e.target.value);
-                                  setVerifiedRecipient(null);
-                                  setTransferError('');
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && transferIdentifier.trim() && !verifyLoading) {
-                                    e.preventDefault();
-                                    handleVerifyRecipient();
-                                  }
-                                }}
-                                placeholder="Member ID, Phone, or Email"
-                                className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleVerifyRecipient()}
-                              disabled={verifyLoading || !transferIdentifier.trim()}
-                              className="px-3.5 bg-[#DFC07C]/15 hover:bg-[#DFC07C]/25 border border-[#DFC07C]/35 text-[#EAD39C] font-semibold text-xs rounded-xl transition-all disabled:opacity-40 cursor-pointer shrink-0 tap-interactive"
-                            >
-                              {verifyLoading ? 'Checking...' : 'Verify'}
-                            </button>
-                          </div>
-
-                          {transferError && (
-                            <p className="text-xs text-rose-400 font-medium flex items-center gap-1.5">
-                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>{transferError}</span>
-                            </p>
-                          )}
-
-                          {verifiedRecipient && (
-                            <motion.div
-                              initial={{ opacity: 0, y: -4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex justify-between items-center gap-2"
-                            >
-                              <div className="flex items-center gap-2 text-emerald-300 min-w-0">
-                                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <div className="min-w-0">
-                                  <span className="text-xs font-semibold block truncate">{verifiedRecipient.name}</span>
-                                  <span className="text-[10.5px] font-mono text-[#EAD39C] font-semibold">
-                                    {verifiedRecipient.memberId || 'Verified Member'}
-                                  </span>
+                        {type === 'transfer' && (
+                          <div className="space-y-3">
+                            {recentRecipients.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[11px] font-medium text-slate-400 block">Recent Recipients</span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {recentRecipients.map((rec) => {
+                                    const isPicked =
+                                      verifiedRecipient &&
+                                      (verifiedRecipient.memberId === rec.lookupKey ||
+                                        verifiedRecipient.name === rec.name);
+                                    return (
+                                      <button
+                                        key={rec.id}
+                                        type="button"
+                                        disabled={verifyLoading}
+                                        onClick={() => handleVerifyRecipient(rec.lookupKey)}
+                                        className={cn(
+                                          'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-all cursor-pointer tap-interactive',
+                                          isPicked
+                                            ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-200'
+                                            : 'bg-[#050A16] border-white/10 text-slate-300 hover:border-[#DFC07C]/45 hover:text-white'
+                                        )}
+                                      >
+                                        <span className="w-4 h-4 rounded-full bg-[#DFC07C]/20 text-[#EAD39C] text-[9px] font-bold flex items-center justify-center shrink-0">
+                                          {rec.name.charAt(0).toUpperCase()}
+                                        </span>
+                                        <span className="truncate max-w-[110px]">{rec.name}</span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
+                              </div>
+                            )}
+
+                            <div className="flex gap-2">
+                              <div className="relative flex-1">
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+                                <input
+                                  type="text"
+                                  value={transferIdentifier}
+                                  onChange={(e) => {
+                                    setTransferIdentifier(e.target.value);
+                                    setVerifiedRecipient(null);
+                                    setTransferError('');
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && transferIdentifier.trim() && !verifyLoading) {
+                                      e.preventDefault();
+                                      handleVerifyRecipient();
+                                    }
+                                  }}
+                                  placeholder="Member ID, Phone, or Email"
+                                  className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
+                                />
                               </div>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setVerifiedRecipient(null);
-                                  setTransferIdentifier('');
-                                }}
-                                className="text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                                onClick={() => handleVerifyRecipient()}
+                                disabled={verifyLoading || !transferIdentifier.trim()}
+                                className="px-3.5 bg-[#DFC07C]/15 hover:bg-[#DFC07C]/25 border border-[#DFC07C]/35 text-[#EAD39C] font-semibold text-xs rounded-xl transition-all disabled:opacity-40 cursor-pointer shrink-0 tap-interactive"
                               >
-                                Change
+                                {verifyLoading ? 'Checking...' : 'Verify'}
                               </button>
-                            </motion.div>
-                          )}
+                            </div>
 
-                          <div className="space-y-1.5">
-                            <label className="text-[11px] font-medium text-slate-400">Reference Note (Optional)</label>
-                            <input
-                              type="text"
-                              value={transferReference}
-                              onChange={(e) => setTransferReference(e.target.value.slice(0, 100))}
-                              placeholder="Add an optional note"
-                              className="w-full bg-[#050A16] border border-white/12 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
-                            />
-                          </div>
+                            {transferError && (
+                              <p className="text-[11px] text-rose-400 font-medium flex items-center gap-1.5">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{transferError}</span>
+                              </p>
+                            )}
 
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <label className="text-[11px] font-medium text-slate-400">Identity Verification</label>
-                              {hasPasswordProvider && hasGoogleProvider && (
-                                <div className="inline-flex p-0.5 rounded-lg bg-[#050A16] border border-white/10 text-[10px] font-semibold">
+                            {verifiedRecipient && (
+                              <motion.div
+                                initial={{ opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex justify-between items-center gap-2"
+                              >
+                                <div className="flex items-center gap-2 text-emerald-300 min-w-0">
+                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                  <div className="min-w-0">
+                                    <span className="text-xs font-semibold block truncate">{verifiedRecipient.name}</span>
+                                    <span className="text-[11px] font-mono text-[#EAD39C] font-semibold">
+                                      {verifiedRecipient.memberId || 'Verified Member'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVerifiedRecipient(null);
+                                    setTransferIdentifier('');
+                                  }}
+                                  className="text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                                >
+                                  Change
+                                </button>
+                              </motion.div>
+                            )}
+
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-medium text-slate-400">Reference Note (Optional)</label>
+                              <input
+                                type="text"
+                                value={transferReference}
+                                onChange={(e) => setTransferReference(e.target.value.slice(0, 100))}
+                                placeholder="Add an optional note"
+                                className="w-full bg-[#050A16] border border-white/12 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
+                              />
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[11px] font-medium text-slate-400">Identity Verification</label>
+                                {hasPasswordProvider && hasGoogleProvider && (
+                                  <div className="inline-flex p-0.5 rounded-lg bg-[#050A16] border border-white/10 text-[10px] font-semibold">
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransferAuthMethod('password')}
+                                      className={cn(
+                                        'px-2 py-0.5 rounded-md transition-colors cursor-pointer',
+                                        transferAuthMethod === 'password'
+                                          ? 'bg-white/10 text-white'
+                                          : 'text-slate-400 hover:text-slate-200'
+                                      )}
+                                    >
+                                      Password
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransferAuthMethod('google')}
+                                      className={cn(
+                                        'px-2 py-0.5 rounded-md transition-colors cursor-pointer',
+                                        transferAuthMethod === 'google'
+                                          ? 'bg-blue-500/20 text-blue-300'
+                                          : 'text-slate-400 hover:text-slate-200'
+                                      )}
+                                    >
+                                      Google
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {transferAuthMethod === 'google' ? (
+                                <div className="p-3 rounded-xl bg-blue-500/[0.08] border border-blue-500/25 flex items-start gap-2.5">
+                                  <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                                    Signed in with Google. A confirmation prompt will verify this transfer after tapping Continue.
+                                  </p>
+                                </div>
+                              ) : (
+                                <div className="relative">
+                                  <input
+                                    type={showTransferPassword ? 'text' : 'password'}
+                                    value={transferPassword}
+                                    onChange={(e) => setTransferPassword(e.target.value)}
+                                    placeholder="Confirm your login password"
+                                    autoComplete="current-password"
+                                    className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-3 pr-10 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
+                                  />
                                   <button
                                     type="button"
-                                    onClick={() => setTransferAuthMethod('password')}
-                                    className={cn(
-                                      'px-2 py-1 rounded-md transition-colors cursor-pointer',
-                                      transferAuthMethod === 'password'
-                                        ? 'bg-white/10 text-white'
-                                        : 'text-slate-400 hover:text-slate-200'
-                                    )}
+                                    onClick={() => setShowTransferPassword((prev) => !prev)}
+                                    aria-label={showTransferPassword ? 'Hide password' : 'Show password'}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
                                   >
-                                    Password
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setTransferAuthMethod('google')}
-                                    className={cn(
-                                      'px-2 py-1 rounded-md transition-colors cursor-pointer',
-                                      transferAuthMethod === 'google'
-                                        ? 'bg-blue-500/20 text-blue-300'
-                                        : 'text-slate-400 hover:text-slate-200'
-                                    )}
-                                  >
-                                    Google
+                                    {showTransferPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                   </button>
                                 </div>
                               )}
                             </div>
-
-                            {transferAuthMethod === 'google' ? (
-                              <div className="p-3 rounded-xl bg-blue-500/[0.08] border border-blue-500/25 flex items-start gap-2.5">
-                                <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                                <p className="text-[11px] text-slate-300 leading-relaxed">
-                                  You signed in with Google. A Google confirmation prompt will appear after authorizing to verify this transfer.
-                                </p>
-                              </div>
-                            ) : (
-                              <div className="relative">
-                                <input
-                                  type={showTransferPassword ? 'text' : 'password'}
-                                  value={transferPassword}
-                                  onChange={(e) => setTransferPassword(e.target.value)}
-                                  placeholder="Confirm your login password"
-                                  autoComplete="current-password"
-                                  className="w-full bg-[#050A16] border border-white/12 rounded-xl pl-3 pr-10 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowTransferPassword((prev) => !prev)}
-                                  aria-label={showTransferPassword ? 'Hide password' : 'Show password'}
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
-                                >
-                                  {showTransferPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                                </button>
-                              </div>
-                            )}
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {type === 'loan' && (
-                        <div className="space-y-2.5">
-                          <textarea
-                            value={loanReason}
-                            onChange={(e) => setLoanReason(e.target.value.slice(0, 120))}
-                            placeholder="Briefly describe the purpose of this loan..."
-                            rows={2}
-                            maxLength={120}
-                            className="w-full bg-[#050A16] border border-white/12 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500 resize-none h-14"
-                          />
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex flex-wrap gap-1.5">
-                              {['Education Support', 'Emergency Needs', 'Medical Expense', 'Family Support'].map((r) => (
-                                <button
-                                  key={r}
-                                  type="button"
-                                  onClick={() => setLoanReason(r)}
-                                  className={cn(
-                                    'px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer tap-interactive',
-                                    loanReason === r
-                                      ? 'bg-[#DFC07C]/20 border-[#DFC07C]/65 text-[#FFF2CC]'
-                                      : 'bg-[#050A16] border-white/10 text-slate-400 hover:border-white/25 hover:text-slate-200'
-                                  )}
-                                >
-                                  {r}
-                                </button>
-                              ))}
+                        {type === 'loan' && (
+                          <div className="space-y-2">
+                            <textarea
+                              value={loanReason}
+                              onChange={(e) => setLoanReason(e.target.value.slice(0, 120))}
+                              placeholder="Briefly describe the purpose of this loan..."
+                              rows={2}
+                              maxLength={120}
+                              className="w-full bg-[#050A16] border border-white/12 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#DFC07C]/70 transition-all placeholder:text-slate-500 resize-none h-16"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {['Education Support', 'Emergency Needs', 'Medical Expense', 'Family Support'].map((r) => (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    onClick={() => setLoanReason(r)}
+                                    className={cn(
+                                      'px-2.5 py-1 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer tap-interactive',
+                                      loanReason === r
+                                        ? 'bg-[#DFC07C]/20 border-[#DFC07C]/65 text-[#FFF2CC]'
+                                        : 'bg-[#050A16] border-white/10 text-slate-400 hover:border-white/25 hover:text-slate-200'
+                                    )}
+                                  >
+                                    {r}
+                                  </button>
+                                ))}
+                              </div>
+                              <span className="text-[10px] text-slate-500 font-mono tabular-nums shrink-0">
+                                {loanReason.length}/120
+                              </span>
                             </div>
-                            <span className="text-[10px] text-slate-500 font-mono tabular-nums shrink-0">
-                              {loanReason.length}/120
-                            </span>
                           </div>
-                        </div>
-                      )}
-
-                      {type !== 'transfer' && type !== 'loan' && (
-                        <p className="text-xs text-slate-400 leading-relaxed">
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-3.5 bg-[#081022]/75 border border-white/[0.08] rounded-2xl flex items-start gap-2.5">
+                        <User className="w-4 h-4 text-[#DFC07C] shrink-0 mt-0.5" />
+                        <div className="text-[11px] text-slate-400 leading-relaxed">
                           {type === 'deposit' || type === 'pay_due' || type === 'subscription'
-                            ? 'In the next step, choose bKash, Nagad, or Cash and enter your payment confirmation.'
+                            ? 'In the next step, select bKash, Nagad, or Cash and submit your payment confirmation.'
                             : 'In the next step, select how you would like to receive your funds.'}
-                        </p>
-                      )}
-                    </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* SMART DYNAMIC REPAYMENT DATE SECTION (LOAN ONLY) */}
                     {type === 'loan' && (
-                      <div className="bg-[#081022]/90 border border-white/[0.09] rounded-2xl p-4 space-y-3">
+                      <div className="bg-[#081022]/90 border border-white/[0.08] rounded-2xl p-4 space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <Calendar className="w-4 h-4 text-[#DFC07C]" />
@@ -1800,7 +1798,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                               Estimated Repayment Date
                             </h3>
                           </div>
-                          <span className="text-[11px] font-mono font-semibold text-emerald-400 tabular-nums">
+                          <span className="text-[11px] font-mono font-semibold text-[#EAD39C]/90 tabular-nums">
                             Max: {formatDurationLabel(repaymentEligibility.maxDays)}
                           </span>
                         </div>
@@ -1830,7 +1828,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                             <button
                               type="button"
                               onClick={() => setEstimatedRepaymentDate(repaymentEligibility.maxDateStr)}
-                              className="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[10px] font-semibold shrink-0 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[10px] font-semibold shrink-0 cursor-pointer"
                             >
                               Set Max
                             </button>
@@ -1851,9 +1849,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                   'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer tap-interactive',
                                   isActive
                                     ? 'bg-[#DFC07C]/22 border-[#DFC07C]/70 text-[#FFF2CC]'
-                                    : preset.isExtended
-                                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20'
-                                      : 'bg-[#050A16] border-white/10 text-slate-300 hover:border-white/25'
+                                    : 'bg-[#050A16] border-white/10 text-slate-300 hover:border-white/25 hover:text-white'
                                 )}
                               >
                                 {preset.label}
@@ -1863,7 +1859,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                         </div>
 
                         {/* Transparent Repayment Limit Advisor Toggle */}
-                        <div className="pt-1 border-t border-white/[0.06]">
+                        <div className="pt-1.5 border-t border-white/[0.06]">
                           <button
                             type="button"
                             onClick={() => setShowRepaymentFactors((prev) => !prev)}
@@ -1910,14 +1906,14 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                     </span>
                                   </div>
                                   <div className="flex justify-between items-center text-slate-400">
-                                    <span>Capacity & Vault Buffer ({100 - repaymentEligibility.utilizationPct}% free)</span>
+                                    <span>Capacity &amp; Vault Buffer ({100 - repaymentEligibility.utilizationPct}% free)</span>
                                     <span className={cn('font-mono font-semibold', repaymentEligibility.capacityBonus > 0 ? 'text-emerald-400' : 'text-slate-500')}>
                                       +{repaymentEligibility.capacityBonus} days
                                     </span>
                                   </div>
                                   <div className="pt-1.5 border-t border-white/[0.07] flex justify-between items-center font-semibold text-white">
                                     <span>Total Authorized Window</span>
-                                    <span className="font-mono text-emerald-400">Up to {repaymentEligibility.maxDays} days</span>
+                                    <span className="font-mono text-[#EAD39C]">Up to {repaymentEligibility.maxDays} days</span>
                                   </div>
                                 </>
                               )}

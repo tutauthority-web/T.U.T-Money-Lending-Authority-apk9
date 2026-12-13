@@ -8606,6 +8606,7 @@ export default function App() {
               onClick={() => {
                 if (user && profile?.status === 'approved') {
                   setShowProfileModal(false);
+                  setShowNotificationCenter(false);
                   setActiveTransactionView(null);
                   setActiveMemberTab('dashboard');
                   window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -8640,7 +8641,7 @@ export default function App() {
                   { id: 'profile', label: 'Profile', icon: User },
                 ].map((item) => {
                   const Icon = item.icon;
-                  const isSelected = !showProfileModal && (
+                  const isSelected = !showProfileModal && !showNotificationCenter && (
                     activeMemberTab === item.id || (item.id === 'profile' && activeMemberTab === 'wallets')
                   );
                   return (
@@ -8649,6 +8650,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowProfileModal(false);
+                        setShowNotificationCenter(false);
                         setActiveTransactionView(null);
                         setActiveMemberTab(item.id as any);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -8696,13 +8698,25 @@ export default function App() {
                 </a>
                 <button 
                   onClick={() => {
-                    setShowNotificationCenter(true);
+                    setShowNotificationCenter((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setShowProfileModal(false);
+                        setActiveTransactionView(null);
+                        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                      } else {
+                        refreshMemberUnreadCount();
+                      }
+                      return next;
+                    });
                   }}
                   className={cn(
-                    "w-9.5 h-9.5 sm:w-10 sm:h-10 rounded-xl border bg-slate-900/75 transition-colors relative flex-shrink-0 cursor-pointer flex items-center justify-center",
-                    memberUnreadCount > 0
-                      ? "border-blue-500/45 text-blue-400 hover:bg-blue-500/15" 
-                      : "border-white/10 text-slate-300 hover:text-white hover:border-white/20 hover:bg-slate-800/80"
+                    "w-9.5 h-9.5 sm:w-10 sm:h-10 rounded-xl border transition-colors relative flex-shrink-0 cursor-pointer flex items-center justify-center",
+                    showNotificationCenter
+                      ? "bg-blue-500/20 border-blue-400/60 text-blue-300"
+                      : memberUnreadCount > 0
+                        ? "bg-slate-900/75 border-blue-500/45 text-blue-400 hover:bg-blue-500/15" 
+                        : "bg-slate-900/75 border-white/10 text-slate-300 hover:text-white hover:border-white/20 hover:bg-slate-800/80"
                   )}
                   title="Notifications & Alerts"
                 >
@@ -9266,6 +9280,57 @@ export default function App() {
               );
             })()}
           </motion.div>
+        ) : showNotificationCenter ? (
+          <UserNotificationsModal
+            isOpen={true}
+            inlinePage={true}
+            onClose={() => {
+              setShowNotificationCenter(false);
+              refreshMemberUnreadCount();
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            profile={profile}
+            transactions={transactions}
+            onNavigateTab={(tab) => {
+              setShowNotificationCenter(false);
+              refreshMemberUnreadCount();
+              setActiveMemberTab(tab);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onRequestAction={(type) => {
+              setShowNotificationCenter(false);
+              refreshMemberUnreadCount();
+              setActiveTransactionView(type);
+            }}
+            notificationPermission={notificationPermission}
+            onRequestPermission={requestNotificationPermission}
+            addToast={addToast}
+            onUpdateEmailNotifications={async (enabled) => {
+              if (!profile?.uid) return;
+              try {
+                await updateDoc(doc(db, 'users', profile.uid), {
+                  emailNotificationsEnabled: enabled,
+                  updatedAt: serverTimestamp()
+                });
+                setProfile(prev => prev ? ({ ...prev, emailNotificationsEnabled: enabled }) : null);
+                addToast('Preferences Saved', `Email statements and loan notifications set to: ${enabled ? 'ACTIVE' : 'MUTED'}`, 'success');
+              } catch (err: any) {
+                console.error("Failed to update email notification preferences in Firestore:", err);
+                addToast('Save Failed', 'Unable to sync preferences with server.', 'warning');
+              }
+            }}
+            onSendTestEmail={async (targetEmail) => {
+              return await sendEmail(
+                targetEmail,
+                'T.U.T. Notification Service — Priority Test Dispatch',
+                `Dear ${profile?.name || 'Member'},\n\nThis is an automated test dispatch from your T.U.T. Private Lending Authority notification gateway.\n\nYour verified email is configured to receive official loan vouchers, repayment due notices, and monthly charter statements.\n\nIf you found this message in your Spam or Junk folder, please click "Not Spam" or add noreply@tut.org to your trusted address book.`,
+                undefined,
+                profile?.name || 'Member',
+                'Verification',
+                true
+              );
+            }}
+          />
         ) : (
           <MemberDashboard
             profile={profile}
@@ -9290,7 +9355,11 @@ export default function App() {
             handleAdClick={handleAdClick}
             addToast={addToast}
             sendWorkflowNotification={sendWorkflowNotification}
-            onOpenNotifications={() => setShowNotificationCenter(true)}
+            onOpenNotifications={() => {
+              setShowProfileModal(false);
+              setShowNotificationCenter(true);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
             unreadNotificationsCount={memberUnreadCount}
             activeTab={activeMemberTab}
             onTabChange={setActiveMemberTab}
@@ -10040,54 +10109,7 @@ export default function App() {
         </div>
       </Modal>
 
-      {/* Smart Professional User Notifications Modal */}
-      <UserNotificationsModal
-        isOpen={showNotificationCenter}
-        onClose={() => {
-          setShowNotificationCenter(false);
-          refreshMemberUnreadCount();
-        }}
-        profile={profile}
-        transactions={transactions}
-        onNavigateTab={(tab) => {
-          setShowNotificationCenter(false);
-          refreshMemberUnreadCount();
-          window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: tab }));
-        }}
-        onRequestAction={(type) => {
-          setShowNotificationCenter(false);
-          refreshMemberUnreadCount();
-          setActiveTransactionView(type);
-        }}
-        notificationPermission={notificationPermission}
-        onRequestPermission={requestNotificationPermission}
-        addToast={addToast}
-        onUpdateEmailNotifications={async (enabled) => {
-          if (!profile?.uid) return;
-          try {
-            await updateDoc(doc(db, 'users', profile.uid), {
-              emailNotificationsEnabled: enabled,
-              updatedAt: serverTimestamp()
-            });
-            setProfile(prev => prev ? ({ ...prev, emailNotificationsEnabled: enabled }) : null);
-            addToast('Preferences Saved', `Email statements and loan notifications set to: ${enabled ? 'ACTIVE' : 'MUTED'}`, 'success');
-          } catch (err: any) {
-            console.error("Failed to update email notification preferences in Firestore:", err);
-            addToast('Save Failed', 'Unable to sync preferences with server.', 'warning');
-          }
-        }}
-        onSendTestEmail={async (targetEmail) => {
-          return await sendEmail(
-            targetEmail,
-            'T.U.T. Notification Service — Priority Test Dispatch',
-            `Dear ${profile?.name || 'Member'},\n\nThis is an automated test dispatch from your T.U.T. Private Lending Authority notification gateway.\n\nYour verified email is configured to receive official loan vouchers, repayment due notices, and monthly charter statements.\n\nIf you found this message in your Spam or Junk folder, please click "Not Spam" or add noreply@tut.org to your trusted address book.`,
-            undefined,
-            profile?.name || 'Member',
-            'Verification',
-            true
-          );
-        }}
-      />
+
 
       {/* Toasts Container */}
       <div className="fixed top-24 right-6 z-[100] flex flex-col gap-3 pointer-events-none">

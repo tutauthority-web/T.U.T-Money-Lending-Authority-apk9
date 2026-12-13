@@ -5,6 +5,7 @@ import {
   CheckCheck, 
   Trash2, 
   Settings, 
+  ArrowLeft,
   ArrowRight, 
   CreditCard, 
   PiggyBank, 
@@ -49,6 +50,7 @@ interface UserNotificationsModalProps {
   addToast?: (title: string, msg: string, type: 'success' | 'warning' | 'info') => void;
   onUpdateEmailNotifications?: (enabled: boolean) => Promise<void>;
   onSendTestEmail?: (email: string) => Promise<boolean>;
+  inlinePage?: boolean;
 }
 
 export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
@@ -62,7 +64,8 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   onRequestPermission,
   addToast,
   onUpdateEmailNotifications,
-  onSendTestEmail
+  onSendTestEmail,
+  inlinePage = true
 }) => {
   const [activeFilter, setActiveFilter] = useState<'all' | 'unread' | 'financial' | 'charter' | 'security'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -403,22 +406,38 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-[120] flex items-end sm:items-stretch sm:justify-end sm:p-3.5 bg-slate-950/75 backdrop-blur-sm">
-      {/* Backdrop */}
-      <div className="fixed inset-0" onClick={onClose} />
-
+  const pageShell = (
       <motion.div 
-        initial={{ opacity: 0, x: 24, y: 12 }}
-        animate={{ opacity: 1, x: 0, y: 0 }}
-        exit={{ opacity: 0, x: 24, y: 12 }}
-        transition={{ type: 'spring', duration: 0.32, bounce: 0.08 }}
-        className="relative z-10 w-full sm:w-[440px] bg-slate-950/95 backdrop-blur-2xl border border-white/10 sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[88vh] sm:max-h-full overflow-hidden"
+        initial={inlinePage ? { opacity: 0, x: 18 } : { opacity: 0, x: 24, y: 12 }}
+        animate={inlinePage ? { opacity: 1, x: 0 } : { opacity: 1, x: 0, y: 0 }}
+        exit={inlinePage ? { opacity: 0, x: -16 } : { opacity: 0, x: 24, y: 12 }}
+        transition={inlinePage ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] } : { type: 'spring', duration: 0.32, bounce: 0.08 }}
+        className={
+          inlinePage
+            ? 'w-full max-w-4xl mx-auto space-y-4 text-left pb-20 select-none'
+            : 'relative z-10 w-full sm:w-[440px] bg-slate-950/95 backdrop-blur-2xl border border-white/10 sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[88vh] sm:max-h-full overflow-hidden'
+        }
       >
         {/* Top Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {isSettingsOpen ? (
+        <div
+          className={
+            inlinePage
+              ? 'flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]'
+              : 'px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between shrink-0'
+          }
+        >
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            {inlinePage ? (
+              <button
+                type="button"
+                onClick={isSettingsOpen ? () => setIsSettingsOpen(false) : onClose}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+                title={isSettingsOpen ? 'Back to Notifications' : 'Back'}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{isSettingsOpen ? 'Feed' : 'Back'}</span>
+              </button>
+            ) : isSettingsOpen ? (
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
@@ -427,23 +446,24 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-            ) : (
-              <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-                <Bell className="w-4 h-4" />
-              </div>
-            )}
+            ) : null}
+
+            <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+              <Bell className="w-4 h-4" />
+            </div>
+
             <div className="min-w-0">
               <div className="flex items-baseline gap-2">
-                <h3 className="text-sm sm:text-[15px] font-bold text-white tracking-tight truncate">
+                <h1 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
                   {isSettingsOpen ? 'Notification Settings' : 'Notifications'}
-                </h3>
+                </h1>
                 {!isSettingsOpen && unreadCount > 0 && (
-                  <span className="text-[11px] font-medium text-blue-400 font-mono tabular-nums">
+                  <span className="text-[11px] font-medium text-blue-400 font-mono tabular-nums shrink-0">
                     {unreadCount} unread
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                 {isSettingsOpen
                   ? 'Email alerts, push permissions & category filters'
                   : 'Account activity, limits & due reminders'}
@@ -451,45 +471,61 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!isSettingsOpen && unreadCount > 0 && (
               <button
                 type="button"
                 onClick={handleMarkAllRead}
-                className="p-2 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-white/5 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-blue-400 hover:bg-slate-800 transition-colors cursor-pointer"
                 title="Mark all as read"
               >
-                <CheckCheck className="w-4 h-4" />
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Mark all read</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-colors cursor-pointer text-xs font-medium ${
                 isSettingsOpen
-                  ? 'bg-blue-500/15 text-blue-400'
-                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  ? 'bg-blue-500/15 border-blue-500/35 text-blue-300'
+                  : 'bg-slate-900 border-white/10 text-slate-300 hover:text-white hover:bg-slate-800'
               }`}
               title={isSettingsOpen ? 'Back to feed' : 'Notification preferences'}
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{isSettingsOpen ? 'Feed' : 'Preferences'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-              title="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!inlinePage && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
+        <AnimatePresence mode="wait" initial={false}>
         {/* Settings Panel */}
         {isSettingsOpen ? (
-          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06] custom-scrollbar">
+          <motion.div
+            key="notif-settings-panel"
+            initial={{ opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -14 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={
+              inlinePage
+                ? 'rounded-2xl bg-[#0B1222] border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden'
+                : 'flex-1 overflow-y-auto divide-y divide-white/[0.06] custom-scrollbar'
+            }
+          >
             {/* Email Service */}
             <div className="p-4 sm:p-5 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
@@ -687,9 +723,20 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 </button>
               </div>
             )}
-          </div>
+          </motion.div>
         ) : (
-          <>
+          <motion.div
+            key="notif-feed-panel"
+            initial={{ opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 12 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className={
+              inlinePage
+                ? 'rounded-2xl bg-[#0B1222] border border-white/[0.08] overflow-hidden'
+                : 'flex-1 flex flex-col overflow-hidden'
+            }
+          >
             {/* Search & Segmented Filter Bar */}
             <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5 shrink-0 bg-slate-900/30">
               <div className="relative">
@@ -774,7 +821,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             )}
 
             {/* Chronologically Grouped Notification Feed */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar min-h-[240px]">
+            <div className={inlinePage ? 'min-h-[280px]' : 'flex-1 overflow-y-auto custom-scrollbar min-h-[240px]'}>
               {filteredNotifications.length === 0 ? (
                 <div className="py-16 px-6 text-center space-y-2.5">
                   <div className="w-11 h-11 rounded-2xl bg-slate-900 border border-white/[0.07] flex items-center justify-center text-slate-500 mx-auto">
@@ -909,11 +956,18 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 </div>
               )}
             </div>
-          </>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* Quiet Footer */}
-        <div className="px-4 py-2.5 bg-slate-950 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-500 shrink-0">
+        <div
+          className={
+            inlinePage
+              ? 'px-4 py-3 rounded-2xl bg-[#0B1222] border border-white/[0.08] flex items-center justify-between text-[11px] text-slate-500'
+              : 'px-4 py-2.5 bg-slate-950 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-500 shrink-0'
+          }
+        >
           <span>T.U.T. Member Alerts</span>
           {!isSettingsOpen ? (
             <button
@@ -934,6 +988,16 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
           )}
         </div>
       </motion.div>
+  );
+
+  if (inlinePage) {
+    return pageShell;
+  }
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-end sm:items-stretch sm:justify-end sm:p-3.5 bg-slate-950/75 backdrop-blur-sm">
+      <div className="fixed inset-0" onClick={onClose} />
+      {pageShell}
     </div>
   );
 };

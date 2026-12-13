@@ -646,6 +646,9 @@ export function MemberDashboard({
 
   // Instant scroll reset on tab change prevents layout-vs-scroll stutter
   const navigateTab = useCallback((newTab: 'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets') => {
+    setVaultModalType(null);
+    setShowCreditModal(false);
+    setShowCardSecurityModal(false);
     if (memberTab === newTab) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -1045,7 +1048,22 @@ export function MemberDashboard({
     setTimeout(() => setLocalToast(null), 4000);
   };
 
-  // Global Escape key listener for smart instant modal dismissal
+  const openVaultPage = useCallback((page: 'credit_score' | 'total_loan' | 'total_deposits' | 'upcoming_repayment' | 'available_limit' | 'total_repaid' | 'reserve_fund' | 'total_documents' | null) => {
+    setVaultModalType(page);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const openCreditPage = useCallback(() => {
+    setShowCreditModal(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const openCardSecurityPage = useCallback(() => {
+    setShowCardSecurityModal(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  // Global Escape key listener for smart instant modal/sub-page dismissal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1054,6 +1072,8 @@ export function MemberDashboard({
         else if (activeStoryModal) setActiveStoryModal(null);
         else if (activePromoVideoModal) setActivePromoVideoModal(null);
         else if (selectedDoc) setSelectedDoc(null);
+        else if (showCardSecurityModal) setShowCardSecurityModal(false);
+        else if (showCreditModal) setShowCreditModal(false);
         else if (vaultModalType) setVaultModalType(null);
         else if (showTransferModal) setShowTransferModal(false);
         else if (showQrModal) setShowQrModal(false);
@@ -1070,7 +1090,7 @@ export function MemberDashboard({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     selectedPendingTx, selectedDealMemo, activeStoryModal, activePromoVideoModal, selectedDoc,
-    vaultModalType, showTransferModal, showQrModal, showPinModal,
+    showCardSecurityModal, showCreditModal, vaultModalType, showTransferModal, showQrModal, showPinModal,
     showAddWalletModal, showEditWalletModal, showAddCardModal, showOtpModal,
     showCancelConfirmModal, lockedSheenTier
   ]);
@@ -1944,8 +1964,8 @@ export function MemberDashboard({
             : "w-full max-w-lg lg:max-w-5xl xl:max-w-6xl"
     )}>
       
-      {/* Top Executive Banking Bar - Visible on Home (dashboard) tab */}
-      {memberTab === 'dashboard' && (() => {
+      {/* Top Executive Banking Bar - Visible on Home (dashboard) tab when not inside a sub-page */}
+      {memberTab === 'dashboard' && !showCreditModal && !showCardSecurityModal && (() => {
         const hour = new Date().getHours();
         const timeGreeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
         return (
@@ -2005,7 +2025,7 @@ export function MemberDashboard({
 
               <button
                 type="button"
-                onClick={() => setShowCreditModal(true)}
+                onClick={openCreditPage}
                 className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] hover:border-white/15 flex sm:block items-center justify-between text-left sm:text-right cursor-pointer group transition-colors tap-interactive"
                 title="View credit scorecard"
               >
@@ -2039,7 +2059,38 @@ export function MemberDashboard({
 
       {/* Dynamic Tab Panel Views */}
       <div key={memberTab} className="mt-1 min-h-[40vh] animate-fade-in">
-        
+        {showCardSecurityModal && !(pinGateOpen && !tutCard?.secretCodeHash) ? (
+          <TutCardKeyModal
+            isOpen={true}
+            inlinePage={true}
+            backLabel={memberTab === 'wallets' ? 'Back to Wallets' : memberTab === 'memos' ? 'Back to My Vault' : 'Back'}
+            onClose={() => {
+              setShowCardSecurityModal(false);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            mandatoryMode={false}
+            db={db}
+            user={auth.currentUser}
+            profile={profile}
+            tutCard={tutCard}
+            addToast={addToast}
+          />
+        ) : showCreditModal ? (
+          <CreditScoreModal
+            isOpen={true}
+            inlinePage={true}
+            backLabel={memberTab === 'memos' ? 'Back to My Vault' : 'Back to Home'}
+            onClose={() => {
+              setShowCreditModal(false);
+              if (vaultModalType === 'credit_score') setVaultModalType(null);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            profile={profile}
+            transactions={transactions}
+            onRequestAction={onRequestAction}
+          />
+        ) : (
+        <>
         {/* TAB 1: HOME (Dashboard, virtual card, toggles, recent activity) */}
         {memberTab === 'dashboard' && (
           <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0 items-start">
@@ -2640,9 +2691,18 @@ export function MemberDashboard({
           </div>
         )}
 
-        {/* TAB 2: VAULT (Premium Banking-Style Financial Overview) */}
+        {/* TAB 2: VAULT (Premium Banking-Style Financial Overview + Smooth Full-Page Sub-Views) */}
         {memberTab === 'memos' && (
-          <div className="space-y-3 pb-12 select-none font-sans text-left w-full max-w-6xl xl:max-w-7xl mx-auto">
+          <AnimatePresence mode="wait" initial={false}>
+            {!vaultModalType ? (
+              <motion.div
+                key="vault-overview"
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -12 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-3 pb-12 select-none font-sans text-left w-full max-w-6xl xl:max-w-7xl mx-auto"
+              >
               
               {/* Clean Editorial Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
@@ -2713,7 +2773,7 @@ export function MemberDashboard({
 
               {/* 1. UPCOMING REPAYMENT - FEATURED AT TOP OF VAULT */}
               <div 
-                onClick={() => setVaultModalType('upcoming_repayment')}
+                onClick={() => openVaultPage('upcoming_repayment')}
                 className="p-3 rounded-xl bg-gradient-to-r from-[#17122B] via-[#0E1528] to-[#0B1222] border border-purple-500/30 hover:border-purple-400/55 transition-colors flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 cursor-pointer group"
               >
                 <div className="flex items-center gap-2.5">
@@ -2822,7 +2882,7 @@ export function MemberDashboard({
 
                     <button
                       type="button"
-                      onClick={() => setShowCardSecurityModal(true)}
+                      onClick={openCardSecurityPage}
                       className="w-full sm:w-auto py-2 px-4 rounded-xl gold-cta-gradient text-[#090E1A] text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       <span>{hasPin ? 'Manage Key & Recovery' : 'Set Card PIN'}</span>
@@ -2837,7 +2897,7 @@ export function MemberDashboard({
                 
                 {/* Card 1: TOTAL LOAN */}
                 <div 
-                  onClick={() => setVaultModalType('total_loan')}
+                  onClick={() => openVaultPage('total_loan')}
                   className="p-3 rounded-xl bg-[#0B1222] border border-blue-500/20 hover:border-blue-500/45 hover:bg-[#0F172A] transition-colors relative overflow-hidden group flex flex-col justify-between cursor-pointer"
                 >
                   <div>
@@ -2903,7 +2963,7 @@ export function MemberDashboard({
 
                 {/* Card 2: TOTAL DEPOSITS */}
                 <div 
-                  onClick={() => setVaultModalType('total_deposits')}
+                  onClick={() => openVaultPage('total_deposits')}
                   className="p-3 rounded-xl bg-[#0B1222] border border-emerald-500/20 hover:border-emerald-500/45 hover:bg-[#0F172A] transition-colors flex flex-col justify-between group cursor-pointer"
                 >
                   <div>
@@ -2933,7 +2993,7 @@ export function MemberDashboard({
 
                 {/* Card 3: CREDIT SCORE */}
                 <div 
-                  onClick={() => setShowCreditModal(true)}
+                  onClick={openCreditPage}
                   className="p-3 rounded-xl bg-[#0B1222] border border-[#DFC07C]/25 hover:border-[#DFC07C]/50 hover:bg-[#0F172A] transition-colors flex flex-col justify-between space-y-1.5 group cursor-pointer"
                 >
                   <div>
@@ -3071,7 +3131,7 @@ export function MemberDashboard({
               <div className="p-2 rounded-xl bg-[#0B1222] border border-white/[0.08] grid grid-cols-2 md:grid-cols-4 gap-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.06]">
                 {/* Available Limit */}
                 <div 
-                  onClick={() => setVaultModalType('available_limit')}
+                  onClick={() => openVaultPage('available_limit')}
                   className="space-y-0.5 pr-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
@@ -3091,7 +3151,7 @@ export function MemberDashboard({
 
                 {/* Total Repaid */}
                 <div 
-                  onClick={() => setVaultModalType('total_repaid')}
+                  onClick={() => openVaultPage('total_repaid')}
                   className="space-y-0.5 pt-1.5 md:pt-0 md:px-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
@@ -3111,7 +3171,7 @@ export function MemberDashboard({
 
                 {/* Reserve Fund */}
                 <div 
-                  onClick={() => setVaultModalType('reserve_fund')}
+                  onClick={() => openVaultPage('reserve_fund')}
                   className="space-y-0.5 pt-1.5 md:pt-0 md:px-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
@@ -3131,7 +3191,7 @@ export function MemberDashboard({
 
                 {/* Total Documents */}
                 <div 
-                  onClick={() => setVaultModalType('total_documents')}
+                  onClick={() => openVaultPage('total_documents')}
                   className="space-y-0.5 pt-1.5 md:pt-0 md:pl-2 flex flex-col justify-between cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
                 >
                   <div className="flex items-center justify-between">
@@ -3380,7 +3440,422 @@ export function MemberDashboard({
                 })()}
               </div>
 
-            </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key={`vault-page-${vaultModalType}`}
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 18 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-4 pb-12 select-none font-sans text-left w-full max-w-5xl mx-auto"
+              >
+                {/* Full-Page Vault Sub-Page Header */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openVaultPage(null)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back to My Vault</span>
+                    </button>
+                    <div
+                      className={cn(
+                        'w-9 h-9 rounded-xl flex items-center justify-center border shrink-0',
+                        vaultModalType === 'credit_score' ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' :
+                        vaultModalType === 'total_loan' ? 'bg-blue-500/10 border-blue-500/30 text-blue-400' :
+                        vaultModalType === 'total_deposits' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' :
+                        vaultModalType === 'upcoming_repayment' ? 'bg-purple-500/10 border-purple-500/30 text-purple-300' :
+                        vaultModalType === 'available_limit' ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400' :
+                        vaultModalType === 'total_repaid' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' :
+                        vaultModalType === 'reserve_fund' ? 'bg-purple-500/10 border-purple-500/30 text-purple-400' :
+                        'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                      )}
+                    >
+                      {vaultModalType === 'credit_score' && <Award className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'total_loan' && <Wallet className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'total_deposits' && <ArrowDownLeft className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'upcoming_repayment' && <Calendar className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'available_limit' && <PieChart className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'total_repaid' && <CheckCircle2 className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'reserve_fund' && <Shield className="w-4.5 h-4.5" />}
+                      {vaultModalType === 'total_documents' && <FileText className="w-4.5 h-4.5" />}
+                    </div>
+                    <div className="min-w-0">
+                      <h1 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
+                        {vaultModalType === 'credit_score' && 'Credit Score Analysis & History'}
+                        {vaultModalType === 'total_loan' && 'Total Loan Portfolio & Repayment Audit'}
+                        {vaultModalType === 'total_deposits' && 'Verified Savings & Deposits Breakdown'}
+                        {vaultModalType === 'upcoming_repayment' && 'Upcoming Repayment Schedule'}
+                        {vaultModalType === 'available_limit' && 'Available Credit Limit Calculation'}
+                        {vaultModalType === 'total_repaid' && 'Total Repayments History'}
+                        {vaultModalType === 'reserve_fund' && 'Emergency Reserve Fund Account'}
+                        {vaultModalType === 'total_documents' && 'Official Vault Document Repository'}
+                      </h1>
+                      <p className="text-xs text-slate-400 truncate">Detailed statement &amp; verified ledger drivers</p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={togglePrivacyMode}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 border border-white/10 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                    title={hideBalances ? 'Show balances' : 'Hide balances'}
+                    aria-label={hideBalances ? 'Show balances' : 'Hide balances'}
+                  >
+                    {hideBalances ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {/* Full-Page Body Content */}
+                <div className="space-y-4 text-xs">
+                  {/* 1. CREDIT SCORE DETAILS */}
+                  {vaultModalType === 'credit_score' && (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-amber-500/25 flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <span className="text-3xl font-black text-amber-400 font-mono tabular-nums">{dynamicScore}</span>
+                          <div>
+                            <span className={cn('text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border', scoreBadgeStyle)}>
+                              {scoreLabel}
+                            </span>
+                            <p className="text-[11px] text-slate-300 font-medium mt-1">Calculated via central member credit ledger</p>
+                          </div>
+                        </div>
+                        <div className="text-left sm:text-right">
+                          <span className="text-[10px] text-slate-400 block font-semibold">Institutional Scale</span>
+                          <span className="text-xs font-black text-white font-mono">300 to 850 (FICO)</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                          <div className="flex justify-between items-center text-[11px]">
+                            <span className="font-bold text-white">On-Time Repayments (35%)</span>
+                            <span className="font-black text-emerald-400 font-mono">+40 pts</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400">Zero default records on loan schedules boost your trust rating.</p>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                          <div className="flex justify-between items-center text-[11px]">
+                            <span className="font-bold text-white">Deposit Consistency (30%)</span>
+                            <span className="font-black text-emerald-400 font-mono">+35 pts</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400">Regular monthly subscription deposits maintain strong score stability.</p>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                          <div className="flex justify-between items-center text-[11px]">
+                            <span className="font-bold text-white">Loan Utilization (20%)</span>
+                            <span className={cn('font-black font-mono', utilizationPctVal > 80 ? 'text-amber-400' : 'text-emerald-400')}>
+                              {utilizationPctVal}% Utilized
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400">Lower loan debt utilization preserves a higher safety margin.</p>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                          <div className="flex justify-between items-center text-[11px]">
+                            <span className="font-bold text-white">Membership History (15%)</span>
+                            <span className="font-black text-blue-400 font-mono">+15 pts</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400">Active member account verified by T.U.T Authority.</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. TOTAL LOAN DETAILS */}
+                  {vaultModalType === 'total_loan' && (
+                    <div className="space-y-4">
+                      <MemberLoanHistoryCard
+                        summary={memberLoanSummary}
+                        title="T.U.T Individual Loan Portfolio & Payment Allocations"
+                        onViewReceipt={(loan) => setSelectedDoc(loan.rawTransaction || loan)}
+                      />
+
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        {remainingDebtVal > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onRequestAction('pay_due')}
+                            className="flex-1 min-w-[200px] py-3 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black uppercase text-[11px] tracking-wider transition-all cursor-pointer text-center shadow-lg"
+                          >
+                            Pay Repayment Now (৳{remainingDebtVal.toLocaleString()})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onRequestAction('loan')}
+                          className="flex-1 min-w-[200px] py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black uppercase text-[11px] tracking-wider transition-all cursor-pointer text-center shadow-lg"
+                        >
+                          Apply For New Loan
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. TOTAL DEPOSITS DETAILS */}
+                  {vaultModalType === 'total_deposits' && (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-emerald-500/25 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Verified Savings</span>
+                          <span className="text-2xl font-black text-white font-mono tabular-nums">
+                            {hideBalances ? '৳ •••••' : `৳ ${totalDepositsVal.toLocaleString()}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/15 px-3 py-1 rounded-lg border border-emerald-500/30 uppercase">
+                            100% Audit Verified
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onRequestAction('deposit')}
+                            className="py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all cursor-pointer"
+                          >
+                            + New Deposit
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Verified Deposits Ledger</h4>
+                        <div className="space-y-2">
+                          {userConfirmedTxs.filter(t => t.type === 'deposit').length > 0 ? (
+                            userConfirmedTxs.filter(t => t.type === 'deposit').map(tx => (
+                              <button
+                                type="button"
+                                key={tx.id}
+                                onClick={() => setSelectedDoc(tx)}
+                                className="w-full text-left p-3.5 rounded-xl bg-[#0B1222] hover:bg-slate-900 border border-white/[0.08] hover:border-emerald-500/35 flex items-center justify-between transition-colors cursor-pointer"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className="w-8 h-8 rounded-lg bg-emerald-500/12 text-emerald-400 flex items-center justify-center font-mono font-bold text-[10px] shrink-0">
+                                    DEP
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-white text-xs truncate">{tx.memoId ? `Deposit · ${tx.memoId}` : 'Vault Deposit'}</div>
+                                    <div className="text-[10px] text-slate-400 font-mono truncate">{formatTxDate(tx)} · {tx.method || 'bKash'}</div>
+                                  </div>
+                                </div>
+                                <span className="font-mono tabular-nums font-black text-emerald-400 text-sm shrink-0">
+                                  {hideBalances ? '৳ ••••' : `+৳${(tx.amount || 0).toLocaleString()}`}
+                                </span>
+                              </button>
+                            ))
+                          ) : (
+                            <div className="p-4 rounded-xl bg-[#0B1222] border border-white/[0.08] flex items-center justify-between">
+                              <div>
+                                <div className="font-bold text-white text-xs">Initial Vault Balance</div>
+                                <div className="text-[10px] text-slate-400 font-mono">Opening reserve · Direct System Sync</div>
+                              </div>
+                              <span className="font-mono tabular-nums font-black text-emerald-400 text-sm">
+                                {hideBalances ? '৳ ••••' : `+৳${totalDepositsVal.toLocaleString()}`}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 4. UPCOMING REPAYMENT DETAILS */}
+                  {vaultModalType === 'upcoming_repayment' && (
+                    <div className="space-y-4">
+                      <div className="p-4 sm:p-5 rounded-2xl bg-[#0B1222] border border-purple-500/30 space-y-3">
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-purple-300 font-bold uppercase">Target Loan For Payment</span>
+                          <span className="font-mono font-black text-amber-300">
+                            {activeAllocatedLoan ? `${activeAllocatedLoan.loanNumber} (${activeAllocatedLoan.memoId})` : 'Oldest Outstanding Loan'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-purple-300 font-bold uppercase">Repayment Due Date</span>
+                          <span className="font-mono font-black text-white">
+                            {repaymentDueMeta.dateDisplay} ({repaymentDueMeta.label})
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center pt-2 border-t border-purple-500/20">
+                          <span className="text-slate-400 font-semibold text-xs">Total Outstanding Debt</span>
+                          <span className="text-xl font-black text-rose-400 font-mono tabular-nums">
+                            {hideBalances ? '৳ •••••' : `৳ ${remainingDebtVal.toLocaleString()}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1.5 text-xs">
+                        <h4 className="font-bold text-white uppercase flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-purple-400" />
+                          Individual Loan Payment Allocation Rule
+                        </h4>
+                        <p className="text-slate-400 leading-relaxed">
+                          Every payment you make is automatically allocated chronologically to your oldest outstanding loan until it is fully <strong>PAID / COMPLETED</strong>. Any excess payment automatically flows to subsequent loans.
+                        </p>
+                      </div>
+
+                      {remainingDebtVal > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => onRequestAction('pay_due')}
+                          className="w-full py-3 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black uppercase text-xs tracking-wider transition-all cursor-pointer text-center shadow-lg"
+                        >
+                          Pay Repayment Now (৳{remainingDebtVal.toLocaleString()})
+                        </button>
+                      ) : (
+                        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center text-emerald-400 font-bold text-xs">
+                          ✓ No pending repayments due at this time!
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 5. AVAILABLE LIMIT DETAILS */}
+                  {vaultModalType === 'available_limit' && (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="p-4 rounded-2xl bg-[#0B1222] border border-cyan-500/25">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Available Credit Limit</span>
+                          <span className="text-2xl font-black text-cyan-400 font-mono tabular-nums mt-1 block">
+                            {hideBalances ? '৳ •••••' : `৳ ${availableLimitVal.toLocaleString()}`}
+                          </span>
+                        </div>
+                        <div className="p-4 rounded-2xl bg-[#0B1222] border border-amber-500/25">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Utilization Rate</span>
+                          <span className="text-2xl font-black text-amber-400 font-mono tabular-nums mt-1 block">{utilizationPctVal}%</span>
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-2.5 text-xs">
+                        <h4 className="font-bold text-white uppercase">How Your Borrowing Limit Is Calculated</h4>
+                        <ul className="space-y-1.5 text-slate-300 list-disc list-inside leading-relaxed">
+                          <li>Base Credit Multiplier: 3x of total verified vault deposits (৳{totalDepositsVal.toLocaleString()})</li>
+                          <li>Credit Score Bonus: Applied based on your {dynamicScore} point score</li>
+                          <li>Current Active Debt: Subtracted from total sanctioned credit allowance</li>
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 6. TOTAL REPAID DETAILS */}
+                  {vaultModalType === 'total_repaid' && (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-emerald-500/25 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Verified Repayments</span>
+                          <span className="text-2xl font-black text-emerald-400 font-mono tabular-nums">
+                            {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/15 px-3 py-1 rounded-lg border border-emerald-500/30 uppercase">
+                          Zero Default Record
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Repayments History</h4>
+                        <div className="space-y-2">
+                          {userConfirmedTxs.filter(t => t.type === 'pay_due').length > 0 ? (
+                            userConfirmedTxs.filter(t => t.type === 'pay_due').map(tx => (
+                              <button
+                                type="button"
+                                key={tx.id}
+                                onClick={() => setSelectedDoc(tx)}
+                                className="w-full text-left p-3.5 rounded-xl bg-[#0B1222] hover:bg-slate-900 border border-white/[0.08] hover:border-emerald-500/35 flex items-center justify-between transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white text-xs truncate">
+                                    {tx.memoId ? `Due Repayment · ${tx.memoId}` : 'Loan Installment Repayment'}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 font-mono truncate">
+                                    {formatTxDate(tx)} · {tx.method || 'bKash'}
+                                  </div>
+                                </div>
+                                <span className="font-mono tabular-nums font-black text-emerald-400 text-sm shrink-0">
+                                  {hideBalances ? '৳ ••••' : `৳${(tx.amount || 0).toLocaleString()}`}
+                                </span>
+                              </button>
+                            ))
+                          ) : (
+                            <div className="p-6 rounded-2xl bg-[#0B1222] border border-white/[0.08] text-center text-slate-400 text-xs">
+                              No past repayment records logged yet.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 7. RESERVE FUND DETAILS */}
+                  {vaultModalType === 'reserve_fund' && (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-purple-500/25 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Your Reserve Contribution</span>
+                          <span className="text-2xl font-black text-purple-300 font-mono tabular-nums">
+                            {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 px-3 py-1 rounded-lg border border-purple-500/30 uppercase">
+                          Active Backup
+                        </span>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-2 text-xs">
+                        <h4 className="font-bold text-white uppercase">Emergency Reserve Fund Policy</h4>
+                        <p className="text-slate-400 leading-relaxed">
+                          The Reserve Fund is pooled by T.U.T members to guarantee micro-loans, cover emergency medical grants, and protect member equity during unforeseen hardships.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 8. TOTAL DOCUMENTS DETAILS */}
+                  {vaultModalType === 'total_documents' && (
+                    <div className="space-y-4">
+                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-amber-500/25 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Digital Certificates &amp; Vouchers</span>
+                          <span className="text-2xl font-black text-amber-400 font-mono tabular-nums">{totalDocsCount} Documents</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { openVaultPage(null); setDocFilter('certificates'); }}
+                          className="text-xs font-bold text-blue-400 hover:text-blue-300 underline uppercase cursor-pointer"
+                        >
+                          Filter Ledger →
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {userConfirmedTxs.map(tx => (
+                          <button
+                            type="button"
+                            key={tx.id}
+                            onClick={() => setSelectedDoc(tx)}
+                            className="w-full text-left p-3.5 rounded-xl bg-[#0B1222] border border-white/[0.08] hover:border-amber-500/35 hover:bg-slate-900 flex items-center justify-between transition-all cursor-pointer"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText className="w-4 h-4 text-amber-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-bold text-white text-xs truncate">
+                                  {tx.memoId ? `${tx.type?.toUpperCase() || 'DOC'} · ${tx.memoId}` : 'Official Transaction Document'}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-mono truncate">{tx.id.slice(0, 10)} · {formatTxDate(tx)}</div>
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-black text-blue-400 uppercase hover:underline shrink-0 ml-2">
+                              View Official Document →
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         )}
 
             {/* Institutional Archival Voucher & Statement Viewer */}
@@ -3425,459 +3900,7 @@ export function MemberDashboard({
               onToast={addToast}
             />
 
-            {/* Comprehensive Vault Metric Details Modal Overlay */}
-            <AnimatePresence>
-              {vaultModalType && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/90 backdrop-blur-md overflow-y-auto">
-                  <motion.div 
-                    initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                    className="relative w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col text-left"
-                  >
-                    {/* Modal Header */}
-                    <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/50 shrink-0">
-                      <div className="flex items-center gap-3">
-                        <div className={cn("w-9 h-9 rounded-xl flex items-center justify-center border shadow-inner",
-                          vaultModalType === 'credit_score' ? "bg-amber-500/10 border-amber-500/30 text-amber-400" :
-                          vaultModalType === 'total_loan' ? "bg-blue-500/10 border-blue-500/30 text-blue-400" :
-                          vaultModalType === 'total_deposits' ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400" :
-                          vaultModalType === 'upcoming_repayment' ? "bg-purple-500/10 border-purple-500/30 text-purple-300" :
-                          vaultModalType === 'available_limit' ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400" :
-                          vaultModalType === 'total_repaid' ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400" :
-                          vaultModalType === 'reserve_fund' ? "bg-purple-500/10 border-purple-500/30 text-purple-400" :
-                          "bg-amber-500/10 border-amber-500/30 text-amber-400"
-                        )}>
-                          {vaultModalType === 'credit_score' && <Award className="w-5 h-5" />}
-                          {vaultModalType === 'total_loan' && <Wallet className="w-5 h-5" />}
-                          {vaultModalType === 'total_deposits' && <ArrowDownLeft className="w-5 h-5" />}
-                          {vaultModalType === 'upcoming_repayment' && <Calendar className="w-5 h-5" />}
-                          {vaultModalType === 'available_limit' && <PieChart className="w-5 h-5" />}
-                          {vaultModalType === 'total_repaid' && <CheckCircle2 className="w-5 h-5" />}
-                          {vaultModalType === 'reserve_fund' && <Shield className="w-5 h-5" />}
-                          {vaultModalType === 'total_documents' && <FileText className="w-5 h-5" />}
-                        </div>
-                        <div>
-                          <h3 className="text-sm sm:text-base font-black text-white tracking-tight">
-                            {vaultModalType === 'credit_score' && 'Credit Score Analysis & History'}
-                            {vaultModalType === 'total_loan' && 'Total Loan Portfolio & Repayment Audit'}
-                            {vaultModalType === 'total_deposits' && 'Verified Savings & Deposits Breakdown'}
-                            {vaultModalType === 'upcoming_repayment' && 'Upcoming Repayment Schedule'}
-                            {vaultModalType === 'available_limit' && 'Available Credit Limit Calculation'}
-                            {vaultModalType === 'total_repaid' && 'Total Repayments History'}
-                            {vaultModalType === 'reserve_fund' && 'Emergency Reserve Fund Account'}
-                            {vaultModalType === 'total_documents' && 'Official Vault Document Repository'}
-                          </h3>
-                          <p className="text-[10px] text-slate-400 font-medium">Detailed statement & transaction drivers</p>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-2">
-                        <button 
-                          onClick={() => setVaultModalType(null)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 text-xs font-semibold transition-all cursor-pointer shadow-sm"
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" /> Back
-                        </button>
-                        <button 
-                          onClick={() => setVaultModalType(null)}
-                          className="p-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Modal Body Content */}
-                    <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
-
-                      {/* 1. CREDIT SCORE MODAL DETAILS */}
-                      {vaultModalType === 'credit_score' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <span className="text-3xl font-black text-amber-400 font-mono">{dynamicScore}</span>
-                              <div>
-                                <span className={cn("text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border", scoreBadgeStyle)}>
-                                  {scoreLabel}
-                                </span>
-                                <p className="text-[10px] text-slate-300 font-medium mt-1">Calculated via central member credit ledger</p>
-                              </div>
-                            </div>
-                            <div className="text-right">
-                              <span className="text-[10px] text-slate-400 block font-semibold">Institutional Scale:</span>
-                              <span className="text-xs font-black text-white font-mono">300 to 850 (FICO)</span>
-                            </div>
-                          </div>
-
-                          {/* Score Drivers Breakdown */}
-                          <div className="space-y-2">
-                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                              <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                              Key Credit Drivers & Weight Factor
-                            </h4>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
-                                <div className="flex justify-between items-center text-[10px]">
-                                  <span className="font-bold text-white">On-Time Repayments (35%)</span>
-                                  <span className="font-black text-emerald-400 font-mono">High Positive (+40 pts)</span>
-                                </div>
-                                <p className="text-[9.5px] text-slate-400">Zero default records on loan schedules boost your trust rating.</p>
-                              </div>
-
-                              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
-                                <div className="flex justify-between items-center text-[10px]">
-                                  <span className="font-bold text-white">Deposit Consistency (30%)</span>
-                                  <span className="font-black text-emerald-400 font-mono">Verified Active (+35 pts)</span>
-                                </div>
-                                <p className="text-[9.5px] text-slate-400">Regular monthly subscription deposits maintain strong score stability.</p>
-                              </div>
-
-                              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
-                                <div className="flex justify-between items-center text-[10px]">
-                                  <span className="font-bold text-white">Loan Utilization (20%)</span>
-                                  <span className={cn("font-black font-mono", utilizationPctVal > 80 ? "text-amber-400" : "text-emerald-400")}>
-                                    {utilizationPctVal}% Utilized
-                                  </span>
-                                </div>
-                                <p className="text-[9.5px] text-slate-400">Lower loan debt utilization preserves a higher safety margin.</p>
-                              </div>
-
-                              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1">
-                                <div className="flex justify-between items-center text-[10px]">
-                                  <span className="font-bold text-white">Membership History (15%)</span>
-                                  <span className="font-black text-blue-400 font-mono">Established (+15 pts)</span>
-                                </div>
-                                <p className="text-[9.5px] text-slate-400">Active member account verified by T.U.T Authority.</p>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Recent Score Activity Log */}
-                          <div className="space-y-2">
-                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Score Audit Logs</h4>
-                            <div className="space-y-1.5">
-                              <div className="p-2 rounded-lg bg-slate-950/40 border border-slate-800/80 flex items-center justify-between text-[10px]">
-                                <div className="flex items-center gap-2">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                  <div>
-                                    <span className="font-bold text-white">Monthly Deposit Verified</span>
-                                    <span className="text-[9px] text-slate-400 block">System auto-audit credit bump</span>
-                                  </div>
-                                </div>
-                                <span className="font-mono font-black text-emerald-400">+15 Points</span>
-                              </div>
-
-                              <div className="p-2 rounded-lg bg-slate-950/40 border border-slate-800/80 flex items-center justify-between text-[10px]">
-                                <div className="flex items-center gap-2">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                                  <div>
-                                    <span className="font-bold text-white">Timely Loan Installment Repayment</span>
-                                    <span className="text-[9px] text-slate-400 block">Recorded on-time installment payment</span>
-                                  </div>
-                                </div>
-                                <span className="font-mono font-black text-emerald-400">+25 Points</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 2. TOTAL LOAN MODAL DETAILS */}
-                      {vaultModalType === 'total_loan' && (
-                        <div className="space-y-4">
-                          <MemberLoanHistoryCard 
-                            summary={memberLoanSummary} 
-                            title="T.U.T Individual Loan Portfolio & Payment Allocations"
-                            onViewReceipt={(loan) => { setVaultModalType(null); setSelectedDoc(loan.rawTransaction || loan); }}
-                          />
-
-                          {/* Actions */}
-                          <div className="flex gap-2 pt-2">
-                            {remainingDebtVal > 0 && (
-                              <button 
-                                onClick={() => { setVaultModalType(null); onRequestAction('pay_due'); }}
-                                className="flex-1 py-2.5 px-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black uppercase text-[10px] tracking-wider transition-all cursor-pointer text-center shadow-lg"
-                              >
-                                Pay Repayment Now (৳{remainingDebtVal.toLocaleString()})
-                              </button>
-                            )}
-                            <button 
-                              onClick={() => { setVaultModalType(null); onRequestAction('loan'); }}
-                              className="flex-1 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black uppercase text-[10px] tracking-wider transition-all cursor-pointer text-center shadow-lg"
-                            >
-                              Apply For New Loan
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 3. TOTAL DEPOSITS MODAL DETAILS */}
-                      {vaultModalType === 'total_deposits' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Verified Savings</span>
-                              <span className="text-xl font-black text-white font-mono tabular-nums">
-                                {hideBalances ? '৳ •••••' : `৳ ${totalDepositsVal.toLocaleString()}`}
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/30 uppercase">
-                              100% Audit Verified
-                            </span>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Verified Deposits Ledger</h4>
-                            <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                              {userConfirmedTxs.filter(t => t.type === 'deposit').length > 0 ? (
-                                userConfirmedTxs.filter(t => t.type === 'deposit').map(tx => (
-                                  <button
-                                    type="button"
-                                    key={tx.id}
-                                    onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
-                                    className="w-full text-left p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/70 border border-slate-800 flex items-center justify-between transition-colors cursor-pointer"
-                                  >
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <div className="w-6 h-6 rounded bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-mono font-bold text-[9px] shrink-0">
-                                        DEP
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="font-bold text-white text-[10px] truncate">{tx.memoId ? `Deposit · ${tx.memoId}` : 'Vault Deposit'}</div>
-                                        <div className="text-[9px] text-slate-400 font-mono truncate">{formatTxDate(tx)} · {tx.method || 'bKash'}</div>
-                                      </div>
-                                    </div>
-                                    <span className="font-mono tabular-nums font-black text-emerald-400 text-xs shrink-0">
-                                      {hideBalances ? '৳ ••••' : `+৳${(tx.amount || 0).toLocaleString()}`}
-                                    </span>
-                                  </button>
-                                ))
-                              ) : (
-                                <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
-                                  <div>
-                                    <div className="font-bold text-white text-[10px]">Initial Vault Balance</div>
-                                    <div className="text-[9px] text-slate-400 font-mono">Opening reserve · Direct System Sync</div>
-                                  </div>
-                                  <span className="font-mono tabular-nums font-black text-emerald-400 text-xs">
-                                    {hideBalances ? '৳ ••••' : `+৳${totalDepositsVal.toLocaleString()}`}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          <button 
-                            onClick={() => { setVaultModalType(null); onRequestAction('deposit'); }}
-                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase text-[10px] tracking-wider transition-all cursor-pointer text-center"
-                          >
-                            + Make New Vault Deposit
-                          </button>
-                        </div>
-                      )}
-
-                      {/* 4. UPCOMING REPAYMENT MODAL DETAILS */}
-                      {vaultModalType === 'upcoming_repayment' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-2">
-                            <div className="flex justify-between items-center text-[10px]">
-                              <span className="text-purple-300 font-bold uppercase">Target Loan For Payment</span>
-                              <span className="font-mono font-black text-amber-300">
-                                {activeAllocatedLoan ? `${activeAllocatedLoan.loanNumber} (${activeAllocatedLoan.memoId})` : 'Oldest Outstanding Loan'}
-                              </span>
-                            </div>
-                            <div className="flex justify-between items-center text-[10px]">
-                              <span className="text-purple-300 font-bold uppercase">Repayment Due Date</span>
-                              <span className="font-mono font-black text-white">
-                                {repaymentDueMeta.dateDisplay} ({repaymentDueMeta.label})
-                              </span>
-                            </div>
-                            <div className="flex justify-between items-center pt-1 border-t border-purple-500/20">
-                              <span className="text-slate-400 font-semibold text-[10px]">Total Outstanding Debt</span>
-                              <span className="text-lg font-black text-rose-400 font-mono tabular-nums">
-                                {hideBalances ? '৳ •••••' : `৳ ${remainingDebtVal.toLocaleString()}`}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5 text-[10px]">
-                            <h4 className="font-bold text-white uppercase flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                              Individual Loan Payment Allocation Rule
-                            </h4>
-                            <p className="text-slate-400">
-                              Every payment you make is automatically allocated chronologically to your oldest outstanding loan until it is fully <strong>PAID / COMPLETED</strong>. Any excess payment automatically flows to subsequent loans.
-                            </p>
-                          </div>
-
-                          {remainingDebtVal > 0 ? (
-                            <button 
-                              onClick={() => { setVaultModalType(null); onRequestAction('pay_due'); }}
-                              className="w-full py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black uppercase text-[10px] tracking-wider transition-all cursor-pointer text-center"
-                            >
-                              Pay Repayment Now (৳{remainingDebtVal.toLocaleString()})
-                            </button>
-                          ) : (
-                            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-center text-emerald-400 font-bold text-[10px]">
-                              ✓ No pending repayments due at this time!
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 5. AVAILABLE LIMIT MODAL DETAILS */}
-                      {vaultModalType === 'available_limit' && (
-                        <div className="space-y-4">
-                          <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20">
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Available Credit Limit</span>
-                              <span className="text-base font-black text-cyan-400 font-mono">৳ {availableLimitVal.toLocaleString()}</span>
-                            </div>
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Utilization Rate</span>
-                              <span className="text-base font-black text-amber-400 font-mono">{utilizationPctVal}%</span>
-                            </div>
-                          </div>
-
-                          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2 text-[10px]">
-                            <h4 className="font-bold text-white uppercase">How Your Borrowing Limit Is Calculated</h4>
-                            <ul className="space-y-1 text-slate-300 list-disc list-inside">
-                              <li>Base Credit Multiplier: 3x of total verified vault deposits (৳{totalDepositsVal.toLocaleString()})</li>
-                              <li>Credit Score Bonus: Applied based on your {dynamicScore} point score</li>
-                              <li>Current Active Debt: Subtracted from total sanctioned credit allowance</li>
-                            </ul>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 6. TOTAL REPAID MODAL DETAILS */}
-                      {vaultModalType === 'total_repaid' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between">
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Verified Repayments</span>
-                              <span className="text-xl font-black text-emerald-400 font-mono tabular-nums">
-                                {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-1 rounded-lg border border-emerald-500/30 uppercase">
-                              Zero Default Record
-                            </span>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-300">Repayments History</h4>
-                            <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                              {userConfirmedTxs.filter(t => t.type === 'pay_due').length > 0 ? (
-                                userConfirmedTxs.filter(t => t.type === 'pay_due').map(tx => (
-                                  <button
-                                    type="button"
-                                    key={tx.id}
-                                    onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
-                                    className="w-full text-left p-2.5 rounded-xl bg-slate-950/60 hover:bg-slate-800/70 border border-slate-800 flex items-center justify-between transition-colors cursor-pointer"
-                                  >
-                                    <div className="min-w-0">
-                                      <div className="font-bold text-white text-[10px] truncate">
-                                        {tx.memoId ? `Due Repayment · ${tx.memoId}` : 'Loan Installment Repayment'}
-                                      </div>
-                                      <div className="text-[9px] text-slate-400 font-mono truncate">
-                                        {formatTxDate(tx)} · {tx.method || 'bKash'}
-                                      </div>
-                                    </div>
-                                    <span className="font-mono tabular-nums font-black text-emerald-400 text-xs shrink-0">
-                                      {hideBalances ? '৳ ••••' : `৳${(tx.amount || 0).toLocaleString()}`}
-                                    </span>
-                                  </button>
-                                ))
-                              ) : (
-                                <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-center text-slate-400 text-[10px]">
-                                  No past repayment records logged yet.
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 7. RESERVE FUND MODAL DETAILS */}
-                      {vaultModalType === 'reserve_fund' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-between">
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Your Reserve Contribution</span>
-                              <span className="text-xl font-black text-purple-300 font-mono tabular-nums">
-                                {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-black text-purple-300 bg-purple-500/20 px-2.5 py-1 rounded-lg border border-purple-500/30 uppercase">
-                              Active Backup
-                            </span>
-                          </div>
-
-                          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-1.5 text-[10px]">
-                            <h4 className="font-bold text-white uppercase">Emergency Reserve Fund Policy</h4>
-                            <p className="text-slate-400">
-                              The Reserve Fund is pooled by T.U.T members to guarantee micro-loans, cover emergency medical grants, and protect member equity during unforeseen hardships.
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 8. TOTAL DOCUMENTS MODAL DETAILS */}
-                      {vaultModalType === 'total_documents' && (
-                        <div className="space-y-4">
-                          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between">
-                            <div>
-                              <span className="text-[9px] font-bold text-slate-400 uppercase block">Total Digital Certificates & Vouchers</span>
-                              <span className="text-xl font-black text-amber-400 font-mono">{totalDocsCount} Documents</span>
-                            </div>
-                            <button 
-                              onClick={() => { setVaultModalType(null); setDocFilter('certificates'); }}
-                              className="text-[10px] font-black text-blue-400 underline uppercase cursor-pointer"
-                            >
-                              Filter Ledger →
-                            </button>
-                          </div>
-
-                          <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                            {userConfirmedTxs.map(tx => (
-                              <div 
-                                key={tx.id} 
-                                onClick={() => { setVaultModalType(null); setSelectedDoc(tx); }}
-                                className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between hover:bg-slate-800/80 transition-all cursor-pointer"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <FileText className="w-4 h-4 text-amber-400 shrink-0" />
-                                  <div className="min-w-0">
-                                    <div className="font-bold text-white text-[10px] truncate">
-                                      {tx.memoId ? `${tx.type?.toUpperCase() || 'DOC'} · ${tx.memoId}` : 'Official Transaction Document'}
-                                    </div>
-                                    <div className="text-[9px] text-slate-400 font-mono truncate">{tx.id.slice(0, 10)} · {formatTxDate(tx)}</div>
-                                  </div>
-                                </div>
-                                <span className="text-[9.5px] font-black text-blue-400 uppercase hover:underline shrink-0 ml-2">
-                                  View Official Document →
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                    </div>
-
-                    {/* Modal Footer */}
-                    <div className="p-3.5 sm:p-4 border-t border-slate-800 bg-slate-950/80 flex justify-end shrink-0">
-                      <button 
-                        onClick={() => setVaultModalType(null)}
-                        className="py-2 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition-colors cursor-pointer"
-                      >
-                        Close Details
-                      </button>
-                    </div>
-                  </motion.div>
-                </div>
-              )}
-            </AnimatePresence>
 
             {/* Pending Request Inspector & Safe Self-Cancel Modal */}
             <AnimatePresence>
@@ -5515,7 +5538,7 @@ export function MemberDashboard({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowCardSecurityModal(true)}
+                    onClick={openCardSecurityPage}
                     className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 cursor-pointer transition-colors"
                   >
                     Manage Card
@@ -7019,7 +7042,8 @@ export function MemberDashboard({
           </div>
         );
       })()}
-
+        </>
+        )}
       </div>
 
       {/* Mobile Floating Bottom Navigation Dock — Desktop uses Top Navigation Bar */}
@@ -7402,18 +7426,6 @@ export function MemberDashboard({
         )}
       </AnimatePresence>
 
-      {/* Unified Institutional Credit Score & Risk Analysis Modal */}
-      <CreditScoreModal
-        isOpen={showCreditModal || vaultModalType === 'credit_score'}
-        onClose={() => {
-          setShowCreditModal(false);
-          if (vaultModalType === 'credit_score') setVaultModalType(null);
-        }}
-        profile={profile}
-        transactions={transactions}
-        onRequestAction={onRequestAction}
-      />
-
       {/* Initial Card PIN Verification Loading Guard */}
       {!tutCardLoaded && (
         <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center gap-3">
@@ -7422,12 +7434,11 @@ export function MemberDashboard({
         </div>
       )}
 
-      {/* T.U.T. Card Key Setup & Smart Recovery Modal */}
+      {/* Mandatory Initial Card PIN Gate (blocks until 6-digit PIN is activated once) */}
       <TutCardKeyModal
-        isOpen={showCardSecurityModal || pinGateOpen}
+        isOpen={pinGateOpen}
         onClose={() => {
           if (!tutCard?.secretCodeHash) return;
-          setShowCardSecurityModal(false);
           setPinGateOpen(false);
         }}
         mandatoryMode={tutCardLoaded && !tutCard?.secretCodeHash}

@@ -10,6 +10,7 @@ import {
   BookOpen, 
   FileText, 
   History, 
+  ArrowLeft,
   ArrowRight, 
   ChevronRight, 
   Lock, 
@@ -45,6 +46,8 @@ interface CreditScoreModalProps {
   profile: any;
   transactions?: any[];
   onRequestAction?: (type: 'loan' | 'deposit' | 'refund' | 'pay_due' | 'transfer' | 'subscription') => void;
+  inlinePage?: boolean;
+  backLabel?: string;
 }
 
 export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
@@ -52,7 +55,9 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
   onClose,
   profile,
   transactions = [],
-  onRequestAction
+  onRequestAction,
+  inlinePage = false,
+  backLabel = 'Back'
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'factors' | 'simulator' | 'regulations' | 'audit' | 'certificate'>('overview');
   
@@ -95,41 +100,58 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
 
   const regCategories = ['all', 'Sharia & Usury', 'Utilization', 'Collateral', 'Rehabilitation', 'Charter', 'Governance'];
 
-  return (
-    <div className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-fadeIn">
-      {/* Click outside to close */}
-      <div className="fixed inset-0" onClick={onClose} />
-
-      <motion.div 
-        initial={{ opacity: 0, y: 35, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 35, scale: 0.98 }}
-        transition={{ type: "spring", duration: 0.35, bounce: 0.1 }}
-        className="relative z-10 w-full sm:max-w-2xl bg-slate-900 border border-white/10 sm:rounded-3xl rounded-t-3xl shadow-[0_-20px_60px_rgba(0,0,0,0.85)] sm:shadow-[0_25px_70px_rgba(0,0,0,0.9)] flex flex-col max-h-[92vh] overflow-hidden"
+  const scorecardShell = (
+    <motion.div
+      initial={inlinePage ? { opacity: 0, x: 18 } : { opacity: 0, y: 35, scale: 0.98 }}
+      animate={inlinePage ? { opacity: 1, x: 0 } : { opacity: 1, y: 0, scale: 1 }}
+      exit={inlinePage ? { opacity: 0, x: -16 } : { opacity: 0, y: 35, scale: 0.98 }}
+      transition={inlinePage ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] } : { type: 'spring', duration: 0.35, bounce: 0.1 }}
+      className={
+        inlinePage
+          ? 'w-full max-w-5xl mx-auto space-y-4 text-left pb-12'
+          : 'relative z-10 w-full sm:max-w-2xl bg-slate-900 border border-white/10 sm:rounded-3xl rounded-t-3xl shadow-[0_-20px_60px_rgba(0,0,0,0.85)] sm:shadow-[0_25px_70px_rgba(0,0,0,0.9)] flex flex-col max-h-[92vh] overflow-hidden'
+      }
+    >
+      {/* Top Header */}
+      <div
+        className={
+          inlinePage
+            ? 'flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]'
+            : 'p-4 sm:p-5 border-b border-white/10 bg-slate-950/80 flex items-center justify-between shrink-0'
+        }
       >
-        {/* Top Header */}
-        <div className="p-4 sm:p-5 border-b border-white/10 bg-slate-950/80 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-orange-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-lg shadow-amber-500/10 shrink-0">
-              <Award className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm sm:text-base font-bold text-white tracking-wide">
-                  T.U.T. Credit Score & Risk Scorecard
-                </h3>
-                <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                  FICO-300 Standard
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
-                <span>Sharia Non-Usury Protocol</span>
-                <span className="w-1 h-1 rounded-full bg-slate-600" />
-                <span className="text-emerald-400">Live Ledger Synced</span>
-              </p>
-            </div>
+        <div className="flex items-center gap-3 min-w-0">
+          {inlinePage && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{backLabel}</span>
+            </button>
+          )}
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500/20 to-orange-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-lg shadow-amber-500/10 shrink-0">
+            <Award className="w-5 h-5" />
           </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-sm sm:text-base font-bold text-white tracking-wide truncate">
+                T.U.T. Credit Score & Risk Scorecard
+              </h3>
+              <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
+                FICO-300 Standard
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+              <span>Sharia Non-Usury Protocol</span>
+              <span className="w-1 h-1 rounded-full bg-slate-600" />
+              <span className="text-emerald-400">Live Ledger Synced</span>
+            </p>
+          </div>
+        </div>
 
+        {!inlinePage && (
           <button
             type="button"
             onClick={onClose}
@@ -138,40 +160,53 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 p-2 px-3 sm:px-4 border-b border-white/10 bg-slate-950/40 overflow-x-auto hide-scrollbar shrink-0">
-          {[
-            { id: 'overview', label: 'Scorecard', icon: Award },
-            { id: 'factors', label: '5-Pillar Factors', icon: Sliders },
-            { id: 'simulator', label: 'Simulator', icon: TrendingUp },
-            { id: 'regulations', label: 'Statutory Rules', icon: BookOpen },
-            { id: 'audit', label: 'Audit Trail', icon: History },
-            { id: 'certificate', label: 'Certificate', icon: ShieldCheck }
-          ].map(tab => {
-            const Icon = tab.icon;
-            const isSel = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                  isSel 
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30' 
-                    : 'bg-slate-950/60 text-slate-400 hover:text-white border border-white/5'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Navigation Tabs */}
+      <div
+        className={
+          inlinePage
+            ? 'flex items-center gap-1.5 p-1.5 rounded-2xl border border-white/10 bg-[#0B1222] overflow-x-auto hide-scrollbar'
+            : 'flex items-center gap-1.5 p-2 px-3 sm:px-4 border-b border-white/10 bg-slate-950/40 overflow-x-auto hide-scrollbar shrink-0'
+        }
+      >
+        {[
+          { id: 'overview', label: 'Scorecard', icon: Award },
+          { id: 'factors', label: '5-Pillar Factors', icon: Sliders },
+          { id: 'simulator', label: 'Simulator', icon: TrendingUp },
+          { id: 'regulations', label: 'Statutory Rules', icon: BookOpen },
+          { id: 'audit', label: 'Audit Trail', icon: History },
+          { id: 'certificate', label: 'Certificate', icon: ShieldCheck }
+        ].map(tab => {
+          const Icon = tab.icon;
+          const isSel = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as any)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                isSel 
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30' 
+                  : 'bg-slate-950/60 text-slate-400 hover:text-white border border-white/5'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-        {/* Modal Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar text-xs">
+      {/* Scrollable Body */}
+      <div
+        className={
+          inlinePage
+            ? 'space-y-5 text-xs'
+            : 'flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 custom-scrollbar text-xs'
+        }
+      >
           
           {/* TAB 1: OVERVIEW & GAUGE SCORECARD */}
           {activeTab === 'overview' && (
@@ -916,7 +951,13 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
         </div>
 
         {/* Footer info bar */}
-        <div className="p-3.5 bg-slate-950 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-500 px-5 shrink-0">
+        <div
+          className={
+            inlinePage
+              ? 'p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] flex items-center justify-between text-[10px] text-slate-500 px-5'
+              : 'p-3.5 bg-slate-950 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-500 px-5 shrink-0'
+          }
+        >
           <div className="flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
             <span className="font-mono">Audited under Section 4.1 T.U.T. Charter</span>
@@ -924,6 +965,17 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
           <span>T.U.T. Money Lending Authority</span>
         </div>
       </motion.div>
+  );
+
+  if (inlinePage) {
+    return scorecardShell;
+  }
+
+  return (
+    <div className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-fadeIn">
+      {/* Click outside to close */}
+      <div className="fixed inset-0" onClick={onClose} />
+      {scorecardShell}
     </div>
   );
 };
