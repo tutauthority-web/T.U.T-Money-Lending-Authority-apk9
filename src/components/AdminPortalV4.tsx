@@ -33,6 +33,7 @@ import { AdminMoreMenuModal } from './admin/AdminMoreMenuModal';
 import { AdminMobileBottomNav } from './admin/AdminMobileBottomNav';
 import { AdminAuditView } from './admin/AdminAuditView';
 import { AdminReportsView } from './admin/AdminReportsView';
+import { AdminContributionsView } from './admin/AdminContributionsView';
 import { AdminMemberDossierModal } from './AdminMemberDossierModal';
 import { WorkforceManagement } from './WorkforceManagement';
 import { ReserveManagement } from './ReserveManagement';
@@ -40,6 +41,7 @@ import { calculateMemberLoanAllocations, getAllAllocatedLoans, AllocatedLoan, bu
 import { calculateComprehensiveCreditScore } from '../utils/creditScoreEngine';
 import { calculateAuthorizedRepaymentWindow } from '../utils/repaymentTermEngine';
 import { executeAtomicAdminApproval, executeAtomicLoanSettlement } from '../utils/bankingLedgerEngine';
+import { verifySubscriptionTransactionViaApi } from '../utils/contributionApi';
 import { UserProfile, Transaction, SponsorshipCampaign } from '../App';
 import { X, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -222,6 +224,12 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     return typeof reserveFund === 'number' && reserveFund > 0 ? reserveFund : 500000;
   });
 
+  const [bronzeReserveSummary, setBronzeReserveSummary] = useState<{
+    availableBalance: number;
+    totalAllocations: number;
+    totalExpenditures: number;
+  }>({ availableBalance: 0, totalAllocations: 0, totalExpenditures: 0 });
+
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'system_controls', 'reserves'), (snap) => {
       if (snap.exists()) {
@@ -233,7 +241,22 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     }, (err) => {
       console.warn("Could not listen to system_controls/reserves", err);
     });
-    return () => unsub();
+    const unsubBronze = onSnapshot(doc(db, 'bronze_support_reserve', 'main'), (snap) => {
+      if (snap.exists()) {
+        const d = snap.data() as any;
+        setBronzeReserveSummary({
+          availableBalance: Number(d?.availableBalance) || 0,
+          totalAllocations: Number(d?.totalAllocations) || 0,
+          totalExpenditures: Number(d?.totalExpenditures) || 0
+        });
+      }
+    }, (err) => {
+      console.warn("Could not listen to bronze_support_reserve/main", err);
+    });
+    return () => {
+      unsub();
+      unsubBronze();
+    };
   }, [db]);
 
   const handleUpdateReserveTarget = async (newAmount: number) => {
@@ -749,11 +772,19 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
         const userRef = request.memberUid ? doc(db, 'users', request.memberUid) : null;
 
         if (action === 'approve') {
-          const { cleanMemoId } = await executeAtomicAdminApproval(db, {
-            request,
-            adminEmail,
-            reason
-          });
+          let cleanMemoId = request.memoId || request.id;
+
+          if (request.requestType === 'subscription') {
+            const verified = await verifySubscriptionTransactionViaApi(request.id, reason);
+            cleanMemoId = verified.memoId || cleanMemoId;
+          } else {
+            const approved = await executeAtomicAdminApproval(db, {
+              request,
+              adminEmail,
+              reason
+            });
+            cleanMemoId = approved.cleanMemoId;
+          }
 
           let eventType = 'loan_approved';
           if (request.requestType === 'deposit') eventType = 'deposit_confirmed';
@@ -1160,8 +1191,12 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
                 totalAllocated={totalOutstandingDebt}
                 targetAmount={targetReserve}
                 totalDeposits={totalDeposits}
+                bronzeReserveAvailable={bronzeReserveSummary.availableBalance}
+                bronzeReserveAllocations={bronzeReserveSummary.totalAllocations}
+                bronzeReserveExpenditures={bronzeReserveSummary.totalExpenditures}
                 onUpdateReserveFund={handleUpdateReserveTarget}
                 onOpenAdvancedReserve={() => setShowAdvancedReserve(true)}
+                onOpenContributions={() => handleNavigateSection('contributions')}
               />
             )
           )}
@@ -1178,6 +1213,21 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
                   setActiveSection('member_profile');
                 }
               }}
+            />
+          )}
+
+          {/* SUBSCRIPTIONS, CONTRIBUTIONS & BRONZE RESERVE GOVERNANCE */}
+          {activeSection === 'contributions' && (
+            <AdminContributionsView
+              addToast={addToast}
+              onViewMember={(uid) => {
+                const found = allUsers.find(u => u.uid === uid);
+                if (found) {
+                  setSelectedMember(found);
+                  setActiveSection('member_profile');
+                }
+              }}
+              onOpenReservePool={() => handleNavigateSection('reserve')}
             />
           )}
 

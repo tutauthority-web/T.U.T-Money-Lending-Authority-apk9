@@ -313,6 +313,168 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["merchantId", "apiKeyId", "apiKeyHash"]
+    },
+    "ContributionPolicy": {
+      "title": "ContributionPolicy",
+      "description": "Configurable allocation split and non-financial achievement thresholds for T.U.T. contributions",
+      "type": "object",
+      "properties": {
+        "bronzeSupportAllocationPercent": { "type": "number" },
+        "lendingPoolAllocationPercent": { "type": "number" },
+        "lateBufferIncludedInContribution": { "type": "boolean" },
+        "achievementThresholds": { "type": "object" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["bronzeSupportAllocationPercent", "lendingPoolAllocationPercent", "achievementThresholds"]
+    },
+    "ContributionMemberPrivate": {
+      "title": "ContributionMemberPrivate",
+      "description": "Private member contribution totals, identity alias binding, opt-out status, and history metrics",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "publicAlias": { "type": "string" },
+        "publicAliasDocId": { "type": "string" },
+        "optedOut": { "type": "boolean" },
+        "lifetimeVerifiedAmount": { "type": "number" },
+        "monthlyVerifiedAmount": { "type": "number" },
+        "yearlyVerifiedAmount": { "type": "number" },
+        "bronzeSupportAllocatedTotal": { "type": "number" },
+        "recentGrowthAmount": { "type": "number" },
+        "verifiedTxCount": { "type": "number" },
+        "currentMonthKey": { "type": "string" },
+        "currentYearKey": { "type": "string" },
+        "activeSinceMonth": { "type": "string" },
+        "unlockedAchievements": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "publicAlias", "publicAliasDocId", "optedOut", "lifetimeVerifiedAmount", "monthlyVerifiedAmount", "yearlyVerifiedAmount", "bronzeSupportAllocatedTotal", "verifiedTxCount"]
+    },
+    "ContributionPublicEntry": {
+      "title": "ContributionPublicEntry",
+      "description": "Anonymous leaderboard projection containing zero PII (no uid, name, email, phone, or memberId)",
+      "type": "object",
+      "properties": {
+        "aliasDocId": { "type": "string" },
+        "publicAlias": { "type": "string" },
+        "lifetimeVerifiedAmount": { "type": "number" },
+        "monthlyVerifiedAmount": { "type": "number" },
+        "yearlyVerifiedAmount": { "type": "number" },
+        "bronzeSupportAllocatedTotal": { "type": "number" },
+        "recentGrowthAmount": { "type": "number" },
+        "verifiedTxCount": { "type": "number" },
+        "currentMonthKey": { "type": "string" },
+        "currentYearKey": { "type": "string" },
+        "activeSinceMonth": { "type": "string" },
+        "unlockedAchievements": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["aliasDocId", "publicAlias", "lifetimeVerifiedAmount", "monthlyVerifiedAmount", "yearlyVerifiedAmount", "bronzeSupportAllocatedTotal", "verifiedTxCount"]
+    },
+    "ContributionRecord": {
+      "title": "ContributionRecord",
+      "description": "Idempotent contribution ledger item tied deterministically to a verified subscription payment",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "sourceTxId": { "type": "string" },
+        "userId": { "type": "string" },
+        "publicAlias": { "type": "string" },
+        "plan": { "type": "string" },
+        "durationMonths": { "type": "number" },
+        "grossAmount": { "type": "number" },
+        "refundedAmount": { "type": "number" },
+        "netVerifiedAmount": { "type": "number" },
+        "allocationPercent": { "type": "number" },
+        "bronzeSupportAmount": { "type": "number" },
+        "lendingReserveAmount": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["verified", "partially_refunded", "refunded", "reversed"] },
+        "isHistorical": { "type": "boolean" },
+        "reconciledForReserve": { "type": "boolean" },
+        "migrationRunId": { "type": "string" },
+        "verifiedAt": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "yearKey": { "type": "string" }
+      },
+      "required": ["recordId", "idempotencyKey", "sourceTxId", "userId", "grossAmount", "refundedAmount", "netVerifiedAmount", "bronzeSupportAmount", "status", "verifiedAt"]
+    },
+    "BronzeSupportReserve": {
+      "title": "BronzeSupportReserve",
+      "description": "Separate accounting ledger summary for free Bronze membership support",
+      "type": "object",
+      "properties": {
+        "openingBalance": { "type": "number" },
+        "totalAllocations": { "type": "number" },
+        "historicalAllocations": { "type": "number" },
+        "totalExpenditures": { "type": "number" },
+        "totalRefundsReversed": { "type": "number" },
+        "totalAdjustments": { "type": "number" },
+        "availableBalance": { "type": "number" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["openingBalance", "totalAllocations", "historicalAllocations", "totalExpenditures", "totalRefundsReversed", "totalAdjustments", "availableBalance"]
+    },
+    "BronzeSupportLedgerEntry": {
+      "title": "BronzeSupportLedgerEntry",
+      "description": "Immutable append-only accounting transaction for the Bronze Support Reserve",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string" },
+        "type": { "type": "string", "enum": ["allocation", "historical_allocation", "expenditure", "partial_refund", "full_refund", "adjustment"] },
+        "amount": { "type": "number" },
+        "signedDelta": { "type": "number" },
+        "balanceBefore": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "sourceTxId": { "type": "string" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "migrationRunId": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["entryId", "type", "amount", "signedDelta", "balanceBefore", "balanceAfter", "referenceId", "reason", "timestamp"]
+    },
+    "BronzeSupportGrant": {
+      "title": "BronzeSupportGrant",
+      "description": "Authorized Bronze membership support expenditure record",
+      "type": "object",
+      "properties": {
+        "grantId": { "type": "string" },
+        "beneficiaryUid": { "type": "string" },
+        "beneficiaryAlias": { "type": "string" },
+        "category": { "type": "string", "enum": ["membership_subsidy", "emergency_waiver", "fee_relief", "onboarding_support"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string" },
+        "approvedBy": { "type": "string" },
+        "ledgerEntryId": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["grantId", "category", "amount", "description", "approvedBy", "createdAt"]
+    },
+    "ContributionMigrationRun": {
+      "title": "ContributionMigrationRun",
+      "description": "Historical subscription migration and reconciliation audit report",
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string" },
+        "status": { "type": "string", "enum": ["completed", "rolled_back"] },
+        "importedCount": { "type": "number" },
+        "skippedCount": { "type": "number" },
+        "duplicatedCount": { "type": "number" },
+        "unresolvedCount": { "type": "number" },
+        "historicalCreditTotal": { "type": "number" },
+        "reconciledReserveTotal": { "type": "number" },
+        "backupId": { "type": "string" },
+        "executedBy": { "type": "string" },
+        "executedAt": { "type": "string" }
+      },
+      "required": ["runId", "status", "importedCount", "skippedCount", "duplicatedCount", "unresolvedCount", "executedBy", "executedAt"]
     }
   },
   "firestore": {
@@ -379,6 +541,42 @@
     "/workforce_p2p_chats/{chatId}": {
       "schema": "WorkforceP2PChat",
       "description": "Direct communication between admin and AI banking agents"
+    },
+    "/contribution_settings/{settingId}": {
+      "schema": "ContributionPolicy",
+      "description": "Contribution allocation percentages and non-financial achievement thresholds"
+    },
+    "/contribution_members/{userId}": {
+      "schema": "ContributionMemberPrivate",
+      "description": "Owner/Admin private contribution stats and anonymous alias bindings"
+    },
+    "/contribution_public_leaderboard/{aliasDocId}": {
+      "schema": "ContributionPublicEntry",
+      "description": "Zero-PII anonymous public leaderboard projections"
+    },
+    "/contribution_records/{recordId}": {
+      "schema": "ContributionRecord",
+      "description": "Idempotent verified contribution and refund ledger records"
+    },
+    "/bronze_support_reserve/{reserveId}": {
+      "schema": "BronzeSupportReserve",
+      "description": "Segregated Bronze Support Reserve accounting summary"
+    },
+    "/bronze_support_ledger/{entryId}": {
+      "schema": "BronzeSupportLedgerEntry",
+      "description": "Immutable append-only Bronze Support Reserve accounting entries"
+    },
+    "/bronze_support_grants/{grantId}": {
+      "schema": "BronzeSupportGrant",
+      "description": "Eligible Bronze membership support expenditures"
+    },
+    "/contribution_migrations/{runId}": {
+      "schema": "ContributionMigrationRun",
+      "description": "Historical subscription migration and reconciliation audit reports"
+    },
+    "/contribution_backups/{backupId}": {
+      "schema": "TestConnection",
+      "description": "Pre-migration financial snapshot backups for rollback safety"
     },
     "/test/{docId}": {
       "schema": "TestConnection",

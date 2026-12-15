@@ -14,7 +14,8 @@ import {
   Landmark,
   Mail,
   Bell,
-  KeyRound
+  KeyRound,
+  Trophy
 } from 'lucide-react';
 import { AdminSection } from './types';
 
@@ -79,6 +80,14 @@ export const AdminMoreMenuModal: React.FC<AdminMoreMenuModalProps> = ({
       icon: Landmark,
       action: () => {
         onSelectSection('reserve');
+        onClose();
+      }
+    },
+    {
+      label: 'Subscriptions & Contributions',
+      icon: Trophy,
+      action: () => {
+        onSelectSection('contributions');
         onClose();
       }
     },

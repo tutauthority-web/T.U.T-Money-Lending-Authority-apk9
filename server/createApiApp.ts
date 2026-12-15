@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI, Type } from "@google/genai";
 import { generateHumanEmployeeResponse } from "../src/utils/workforceKnowledge";
 import embeddedFirebaseConfig from "../firebase-applet-config.json";
+import { mountContributionRoutes } from "./contributionRoutes";
 
 dotenv.config();
 
@@ -581,7 +582,7 @@ export function mountApiRoutes(
     if (!verifyResp.ok || !tokenUser?.localId) {
       return null;
     }
-    return tokenUser as { localId: string; email?: string; displayName?: string };
+    return tokenUser as { localId: string; email?: string; displayName?: string; emailVerified?: boolean };
   };
 
   const decodeFirestoreValue = (val: any): any => {
@@ -702,7 +703,9 @@ export function mountApiRoutes(
     return PRIMARY_VERCEL_ORIGIN;
   };
 
-  // Public Gateway Discovery (no secrets; Card-Only)
+  const CARD_PAYMENT_SYSTEM_ENABLED = false;
+
+  // Public Gateway Discovery (no secrets; reports paused card gateway status cleanly)
   app.options("/api/gateway/public-config", (_req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -719,6 +722,8 @@ export function mountApiRoutes(
     res.json({
       provider: "T.U.T. Private Lending Authority",
       gatewayVersion: "2.0-card-only",
+      status: CARD_PAYMENT_SYSTEM_ENABLED ? "active" : "paused",
+      cardPaymentsEnabled: CARD_PAYMENT_SYSTEM_ENABLED,
       currency: "BDT",
       hostingMode: isServerless ? "vercel-serverless" : "node-server",
       persistentSigningSecretConfigured: HAS_PERSISTENT_SIGNING_SECRET,
@@ -733,14 +738,14 @@ export function mountApiRoutes(
         messagingSenderId: FIREBASE_PUBLIC_CONFIG.messagingSenderId || ""
       },
       gateway: {
-        checkoutUrl: `${baseUrl}/pay`,
+        checkoutUrl: CARD_PAYMENT_SYSTEM_ENABLED ? `${baseUrl}/pay` : null,
         createSessionUrl: `${baseUrl}/api/gateway/create-session`,
         parseSessionUrl: `${baseUrl}/api/gateway/parse-session`,
         confirmPaymentUrl: `${baseUrl}/api/gateway/confirm-payment`,
         verifyPaymentUrl: `${baseUrl}/api/gateway/verify-payment`,
         verifyReceiptUrl: `${baseUrl}/api/gateway/verify-payment`,
         publicConfigUrl: `${baseUrl}/api/gateway/public-config`,
-        supportedInstruments: ["tut_card"]
+        supportedInstruments: CARD_PAYMENT_SYSTEM_ENABLED ? ["tut_card"] : []
       }
     });
   });
@@ -758,6 +763,14 @@ export function mountApiRoutes(
     "/api/gateway/create-session",
     safeAsync(async (req, res) => {
       res.setHeader("Access-Control-Allow-Origin", "*");
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`sess:${clientIp}`, 60)) {
         return res.status(429).json({ success: false, error: "Too many checkout session requests." });
@@ -823,6 +836,14 @@ export function mountApiRoutes(
   app.get("/api/gateway/parse-session", (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
+    if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+      return res.status(503).json({
+        success: false,
+        valid: false,
+        paused: true,
+        error: "T.U.T. Card payment systems are temporarily stopped."
+      });
+    }
     const rawSession = String(req.query.session || "").trim();
     const parsed = verifyCompactData<{
       v: number;
@@ -849,6 +870,14 @@ export function mountApiRoutes(
   app.post(
     "/api/gateway/confirm-payment",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`confirm:${clientIp}`, 40)) {
         return res
@@ -996,6 +1025,14 @@ export function mountApiRoutes(
   // Unified receipt / token verifier for external Merchant apps (/api/gateway/verify-payment & legacy alias)
   const handleVerifyGatewayPayment: express.RequestHandler = safeAsync(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+      return res.status(503).json({
+        success: false,
+        valid: false,
+        paused: true,
+        error: "T.U.T. Card payment systems are temporarily stopped."
+      });
+    }
     const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
     if (!checkGatewayRateLimit(`verify:${clientIp}`, 90)) {
       return res.status(429).json({ valid: false, error: "Rate limit exceeded." });
@@ -1128,6 +1165,14 @@ export function mountApiRoutes(
   app.post(
     "/api/gateway/card-recovery/send-otp",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`otp-send:${clientIp}`, 10)) {
         return res.status(429).json({
@@ -1230,6 +1275,14 @@ export function mountApiRoutes(
   app.post(
     "/api/gateway/card-recovery/verify-otp",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`otp-verify:${clientIp}`, 20)) {
         return res.status(429).json({ success: false, error: "Too many verification attempts." });
@@ -1883,6 +1936,14 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
       }
     })
   );
+
+  mountContributionRoutes({
+    app,
+    safeAsync,
+    verifyFirebaseIdToken,
+    firebaseConfig: FIREBASE_PUBLIC_CONFIG,
+    signingSecret: GATEWAY_SIGNING_SECRET
+  });
 
   // Guard unmatched /api/* endpoints from returning SPA HTML
   app.all("/api/*", (_req, res) => {

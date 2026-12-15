@@ -28,23 +28,33 @@ import {
   X,
   Shield,
   Layers,
-  CheckCheck
+  CheckCheck,
+  Trophy,
+  HeartHandshake,
+  TrendingUp,
+  Target
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { 
   doc, 
   updateDoc, 
-  addDoc, 
-  collection, 
-  serverTimestamp, 
-  setDoc, 
-  increment 
+  serverTimestamp
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { BankingTierCard } from './BankingTierCard';
 import { TierEmblem } from './TierEmblems';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import type { UserProfile, Transaction } from '../App';
+import {
+  fetchMemberContributionOverview,
+  purchaseSubscriptionWithBalanceViaApi,
+  submitExternalSubscriptionSlipViaApi,
+  type MemberContributionOverviewResponse
+} from '../utils/contributionApi';
+import {
+  DEFAULT_CONTRIBUTION_POLICY,
+  calculateAllocationSplit
+} from '../utils/contributionTypes';
 
 interface SubscriptionHubViewProps {
   profile: UserProfile;
@@ -53,6 +63,7 @@ interface SubscriptionHubViewProps {
   addToast: (title: string, msg: string, type: 'success' | 'warning' | 'danger' | 'info') => void;
   sendWorkflowNotification?: (type: string, email?: string, name?: string, meta?: any) => Promise<void>;
   onRequestAction?: (type: 'deposit') => void;
+  onOpenContributions?: () => void;
   initialTier?: 'bronze' | 'silver' | 'gold';
 }
 
@@ -155,6 +166,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
   addToast,
   sendWorkflowNotification,
   onRequestAction,
+  onOpenContributions,
   initialTier
 }) => {
   // Subscription page ALWAYS opens on its main catalog page ("Update Tier")
@@ -176,6 +188,32 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
     }
   }, [selectedPackage, purchaseStep]);
 
+  // Contribution overview & allocation policy
+  const [contribOverview, setContribOverview] = useState<MemberContributionOverviewResponse | null>(null);
+  const [contribLoading, setContribLoading] = useState<boolean>(true);
+  const [contribError, setContribError] = useState<string | null>(null);
+
+  const loadContributionOverview = async () => {
+    if (!auth.currentUser) {
+      setContribLoading(false);
+      return;
+    }
+    setContribLoading(true);
+    setContribError(null);
+    try {
+      const data = await fetchMemberContributionOverview();
+      setContribOverview(data);
+    } catch (err: any) {
+      setContribError(err?.message || 'Unable to load contribution summary.');
+    } finally {
+      setContribLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadContributionOverview();
+  }, [profile?.uid]);
+
   // Duration selection
   const [durationMonths, setDurationMonths] = useState<number>(1);
 
@@ -196,7 +234,11 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isSuccessScreen, setIsSuccessScreen] = useState<boolean>(false);
+  const [receiptVerifiedImmediately, setReceiptVerifiedImmediately] = useState<boolean>(false);
   const [submittedMemoId, setSubmittedMemoId] = useState<string>('');
+  const [purchaseIdempotencyKey, setPurchaseIdempotencyKey] = useState<string>(() =>
+    `SUB_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
 
   // Official Gateway Accounts
   const gatewayAccounts = {
@@ -238,6 +280,24 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
     };
   }, [selectedPackage, durationMonths]);
 
+  const activePolicy = contribOverview?.policy || DEFAULT_CONTRIBUTION_POLICY;
+
+  const allocationPreview = useMemo(() => {
+    if (!selectedPackage || selectedPackage.id === 'bronze') {
+      return { contributableAmount: 0, bronzeSupportAmount: 0, lendingPoolAmount: 0, allocationPercent: activePolicy.bronzeSupportAllocationPercent };
+    }
+    const contributableAmount = activePolicy.lateBufferIncludedInContribution
+      ? calculations.finalPayable
+      : calculations.netReserveContribution;
+    const split = calculateAllocationSplit(contributableAmount, activePolicy);
+    return {
+      contributableAmount,
+      bronzeSupportAmount: split.bronzeSupportAmount,
+      lendingPoolAmount: Math.max(0, Math.round((calculations.finalPayable - split.bronzeSupportAmount) * 100) / 100),
+      allocationPercent: split.allocationPercent
+    };
+  }, [selectedPackage, calculations, activePolicy]);
+
   const canPayWithBalance = (profile.totalDeposit || 0) >= calculations.finalPayable;
 
   const handleCopy = (text: string) => {
@@ -251,166 +311,34 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
     setSelectedPackage(pkg);
     setPurchaseStep(1);
     setIsSuccessScreen(false);
+    setReceiptVerifiedImmediately(false);
+    setPurchaseIdempotencyKey(`SUB_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   };
 
   const handleBackToCatalog = () => {
     setSelectedPackage(null);
     setPurchaseStep(1);
     setIsSuccessScreen(false);
+    setReceiptVerifiedImmediately(false);
   };
 
-  // Unified Subscription Payment & Reserve Allocation Handler
-  const recordSubscriptionPayment = async ({
-    methodLabel,
-    accountNumber,
-    transactionId,
-    memoId,
-    targetDate
-  }: {
-    methodLabel: string;
-    accountNumber: string;
-    transactionId: string;
-    memoId: string;
-    targetDate: Date;
-  }) => {
-    if (!auth.currentUser || !selectedPackage) return;
-    const uid = auth.currentUser.uid;
-    const safeUserName = profile?.name || auth.currentUser.displayName || 'T.U.T. Member';
-    const safeUserEmail = profile?.email || auth.currentUser.email || '';
-    const safeUserPhone = profile?.phone || senderPhone || cashPayerPhone || '';
-    const safeMemberId = profile?.memberId || 'N/A';
-    const payableAmount = Number(calculations.finalPayable) || 0;
-
-    // 1. Update user profile
-    const userRef = doc(db, 'users', uid);
-    const updates: any = {
-      subscriptionTier: selectedPackage.id,
-      subscriptionStatus: 'active',
-      subscriptionExpiresAt: targetDate.toISOString(),
-      borrowingLimit: selectedPackage.limit,
-      continuousSubscriptionMonths: (profile?.continuousSubscriptionMonths || 0) + durationMonths,
-      lastSubscriptionPaidAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    if (paymentMethod === 'balance') {
-      updates.totalDeposit = Math.max(0, (profile?.totalDeposit || 0) - payableAmount);
-    }
-    await updateDoc(userRef, updates);
-
-    // 2. Add confirmed transaction
-    await addDoc(collection(db, 'transactions'), {
-      userId: uid,
-      userName: safeUserName,
-      type: 'subscription',
-      amount: payableAmount,
-      method: methodLabel,
-      accountNumber: accountNumber || safeUserPhone || '01XXXXXXXXX',
-      transactionId: transactionId,
-      memoId: memoId,
-      status: 'confirmed',
-      subscriptionTier: selectedPackage.id,
-      subscriptionMonths: durationMonths,
-      timestamp: serverTimestamp()
-    });
-
-    // 3. Automatically add to Main Reserve funds & Primary Target
-    if (payableAmount > 0) {
-      try {
-        const fundsDocRef = doc(db, 'system_controls', 'funds');
-        await setDoc(fundsDocRef, {
-          personalFund: increment(payableAmount),
-          subscriptionFund: increment(payableAmount),
-          totalReserve: increment(payableAmount),
-          updatedAt: serverTimestamp()
-        }, { merge: true });
-      } catch (e) {
-        console.warn("Notice: funds sync:", e);
-      }
-
-      try {
-        const reservesDocRef = doc(db, 'system_controls', 'reserves');
-        await setDoc(reservesDocRef, {
-          primaryTarget: increment(payableAmount),
-          subscriptionReserveContribution: increment(payableAmount),
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-      } catch (e) {
-        console.warn("Notice: reserves sync:", e);
-      }
-
-      // 4. Record full history in subscription_funds collection (which user paid)
-      try {
-        await addDoc(collection(db, 'subscription_funds'), {
-          userId: uid,
-          userName: safeUserName,
-          userEmail: safeUserEmail,
-          userPhone: safeUserPhone,
-          memberId: safeMemberId,
-          tier: selectedPackage.id,
-          tierName: selectedPackage.name,
-          amount: payableAmount,
-          baseRate: calculations.baseRateTotal,
-          discount: calculations.discountAmount,
-          lateBuffer: calculations.lateBuffer,
-          durationMonths: durationMonths,
-          paymentMethod: methodLabel,
-          accountNumber: accountNumber || safeUserPhone || '',
-          transactionId: transactionId,
-          memoId: memoId,
-          allocatedToReserve: true,
-          reserveDestination: 'Main Zero-Usury Lending Liquidity Reserve',
-          status: 'confirmed',
-          timestamp: serverTimestamp(),
-          createdAt: new Date().toISOString()
-        });
-      } catch (e) {
-        console.warn("Notice: subscription_funds history:", e);
-      }
-
-      // 5. Audit Log
-      try {
-        await addDoc(collection(db, 'audit_logs'), {
-          action: 'subscription_fee_added_to_reserve',
-          userId: uid,
-          userName: safeUserName,
-          amount: payableAmount,
-          tier: selectedPackage.id,
-          memoId: memoId,
-          timestamp: serverTimestamp()
-        });
-      } catch (e) {
-        console.warn("Notice: audit log:", e);
-      }
-    }
-
-    // 6. Workflow Notification
-    if (sendWorkflowNotification) {
-      sendWorkflowNotification(
-        'subscription_confirmed',
-        safeUserEmail || undefined,
-        safeUserName,
-        { tier: selectedPackage.id, amount: payableAmount, method: methodLabel, transactionId, memoId }
-      ).catch(() => {});
-    }
-  };
-
-  // Submit Handler
+  // Submit Handler (Server-authoritative, Idempotent, Segregated Reserve)
   const handleConfirmAndPay = async () => {
-    if (!selectedPackage) return;
+    if (!selectedPackage || !auth.currentUser) return;
 
     if (selectedPackage.id !== 'bronze' && !termsAgreed) {
       addToast('Agreement Required', 'Please agree to the Terms and Conditions to proceed.', 'warning');
       return;
     }
 
-    const memoId = `TUT-${Date.now().toString().slice(-6)}`;
-    setSubmittedMemoId(memoId);
+    const fallbackMemoId = `TUT-${Date.now().toString().slice(-6)}`;
+    const safeUserEmail = profile?.email || auth.currentUser.email || undefined;
+    const safeUserName = profile?.name || auth.currentUser.displayName || 'T.U.T. Member';
 
-    // Free Bronze Activation
+    // 1. Free Bronze Activation (৳0 contribution — never creates reserve funds)
     if (selectedPackage.id === 'bronze') {
       setIsSubmitting(true);
       try {
-        if (!auth.currentUser) return;
         const userRef = doc(db, 'users', auth.currentUser.uid);
         await updateDoc(userRef, {
           subscriptionTier: 'bronze',
@@ -419,24 +347,21 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           updatedAt: serverTimestamp()
         });
         if (sendWorkflowNotification) {
-          sendWorkflowNotification(
-            'subscription_confirmed',
-            auth.currentUser.email || profile?.email || undefined,
-            profile?.name || 'Member',
-            {
-              uid: auth.currentUser.uid,
-              memberId: profile?.memberId,
-              type: 'subscription',
-              tier: 'bronze',
-              amount: 0,
-              method: 'Free Tier',
-              transactionId: memoId,
-              memoId,
-              subscriptionMonths: 1
-            }
-          ).catch(() => {});
+          sendWorkflowNotification('subscription_confirmed', safeUserEmail, safeUserName, {
+            uid: auth.currentUser.uid,
+            memberId: profile?.memberId,
+            type: 'subscription',
+            tier: 'bronze',
+            amount: 0,
+            method: 'Free Tier',
+            transactionId: fallbackMemoId,
+            memoId: fallbackMemoId,
+            subscriptionMonths: 1
+          }).catch(() => {});
         }
-        addToast('Bronze Activated', 'Bronze Basic charter unlocked. ৳500 BDT limit active.', 'success');
+        setSubmittedMemoId(fallbackMemoId);
+        setReceiptVerifiedImmediately(true);
+        addToast('Bronze Activated', 'Free Bronze Basic charter unlocked (৳500 limit).', 'success');
         setIsSuccessScreen(true);
       } catch (err: any) {
         addToast('Error', err?.message || 'Failed to activate tier', 'danger');
@@ -446,37 +371,51 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
       return;
     }
 
-    // Balance Payment
+    // 2. Account Balance Payment (Verified & Allocated Atomically Server-Side)
     if (paymentMethod === 'balance') {
       if (!canPayWithBalance) {
-        addToast('Insufficient Balance', `Your deposit balance is ৳${(profile?.totalDeposit || 0).toLocaleString()} BDT. Required ৳${calculations.finalPayable.toLocaleString()} BDT. Choose bKash or Nagad.`, 'danger');
+        addToast(
+          'Insufficient Balance',
+          `Your deposit balance is ৳${(profile?.totalDeposit || 0).toLocaleString()} BDT. Required ৳${calculations.finalPayable.toLocaleString()} BDT. Choose bKash or Nagad.`,
+          'danger'
+        );
         return;
       }
 
       setIsSubmitting(true);
       try {
-        const today = new Date();
-        let targetDate = new Date();
-        if (profile?.subscriptionStatus === 'active' && profile?.subscriptionExpiresAt) {
-          const currentExp = new Date(profile.subscriptionExpiresAt);
-          if (currentExp > today) {
-            targetDate = new Date(currentExp);
-          }
-        }
-        targetDate.setDate(targetDate.getDate() + (durationMonths * 30));
-
-        await recordSubscriptionPayment({
-          methodLabel: 'Account Balance',
-          accountNumber: profile?.memberId || profile?.phone || 'Internal Balance',
-          transactionId: memoId,
-          memoId,
-          targetDate
+        const result = await purchaseSubscriptionWithBalanceViaApi({
+          tier: selectedPackage.id,
+          durationMonths,
+          idempotencyKey: purchaseIdempotencyKey
         });
 
-        addToast('Charter Activated', `${selectedPackage.name} activated! ৳${selectedPackage.limit.toLocaleString()} BDT limit unlocked. Funds allocated to Main Reserve.`, 'success');
+        setSubmittedMemoId(result.memoId || fallbackMemoId);
+        setReceiptVerifiedImmediately(true);
+
+        if (sendWorkflowNotification) {
+          sendWorkflowNotification('subscription_confirmed', safeUserEmail, safeUserName, {
+            uid: auth.currentUser.uid,
+            memberId: profile?.memberId,
+            type: 'subscription',
+            tier: selectedPackage.id,
+            amount: calculations.finalPayable,
+            method: 'Account Balance',
+            transactionId: result.transactionRef,
+            memoId: result.memoId,
+            subscriptionMonths: durationMonths
+          }).catch(() => {});
+        }
+
+        await loadContributionOverview();
+        addToast(
+          'Charter Activated & Contribution Recorded',
+          `${selectedPackage.name} verified! ৳${result.record.bronzeSupportAmount.toLocaleString()} allocated to Bronze Support Reserve.`,
+          'success'
+        );
         setIsSuccessScreen(true);
       } catch (err: any) {
-        console.error("Balance subscription error:", err);
+        console.error('Balance subscription error:', err);
         addToast('Activation Error', err?.message || 'Payment failed', 'danger');
       } finally {
         setIsSubmitting(false);
@@ -484,7 +423,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
       return;
     }
 
-    // bKash or Nagad Payment
+    // 3. External Payment (bKash, Nagad, Cash Desk) -> Pending Admin Verification ONLY
     if (paymentMethod === 'bkash' || paymentMethod === 'nagad') {
       if (!senderPhone || senderPhone.trim().length < 11) {
         addToast('Missing Details', 'Please enter a valid 11-digit sender mobile number.', 'warning');
@@ -497,31 +436,40 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
       setIsSubmitting(true);
       try {
-        const methodLabel = paymentMethod === 'bkash' ? 'Bkash' : 'Nagad';
-        const transactionId = trxId.trim().toUpperCase();
-
-        const today = new Date();
-        let targetDate = new Date();
-        if (profile?.subscriptionStatus === 'active' && profile?.subscriptionExpiresAt) {
-          const currentExp = new Date(profile.subscriptionExpiresAt);
-          if (currentExp > today) {
-            targetDate = new Date(currentExp);
-          }
-        }
-        targetDate.setDate(targetDate.getDate() + (durationMonths * 30));
-
-        await recordSubscriptionPayment({
-          methodLabel,
+        const res = await submitExternalSubscriptionSlipViaApi({
+          tier: selectedPackage.id,
+          durationMonths,
+          paymentMethod,
           accountNumber: senderPhone.trim(),
-          transactionId,
-          memoId,
-          targetDate
+          transactionId: trxId.trim().toUpperCase()
         });
 
-        addToast('Charter Activated', `${selectedPackage.name} activated! ৳${selectedPackage.limit.toLocaleString()} BDT limit unlocked. Contribution added to Main Reserve.`, 'success');
+        setSubmittedMemoId(res.memoId);
+        setReceiptVerifiedImmediately(false);
+
+        if (sendWorkflowNotification) {
+          sendWorkflowNotification('subscription_request', safeUserEmail, safeUserName, {
+            uid: auth.currentUser.uid,
+            memberId: profile?.memberId,
+            type: 'subscription',
+            tier: selectedPackage.id,
+            amount: res.amount,
+            method: paymentMethod === 'bkash' ? 'Bkash' : 'Nagad',
+            accountNumber: senderPhone.trim(),
+            transactionId: res.transactionId,
+            memoId: res.memoId,
+            subscriptionMonths: durationMonths
+          }).catch(() => {});
+        }
+
+        addToast(
+          'Slip Submitted for Verification',
+          `Pending Clearing Desk approval. Contribution & Bronze Reserve credit once verified.`,
+          'info'
+        );
         setIsSuccessScreen(true);
       } catch (err: any) {
-        console.error("Mobile banking subscription error:", err);
+        console.error('Mobile banking subscription error:', err);
         addToast('Submission Error', err?.message || 'Failed to submit slip', 'danger');
       } finally {
         setIsSubmitting(false);
@@ -529,7 +477,6 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
       return;
     }
 
-    // Desk Cash Payment
     if (paymentMethod === 'desk') {
       if (!cashPayerName || !cashPayerPhone) {
         addToast('Missing Details', 'Please enter payer name and contact phone.', 'warning');
@@ -538,29 +485,41 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
       setIsSubmitting(true);
       try {
-        const transactionId = `CASH-${Date.now().toString().slice(-6)}`;
-        const today = new Date();
-        let targetDate = new Date();
-        if (profile?.subscriptionStatus === 'active' && profile?.subscriptionExpiresAt) {
-          const currentExp = new Date(profile.subscriptionExpiresAt);
-          if (currentExp > today) {
-            targetDate = new Date(currentExp);
-          }
-        }
-        targetDate.setDate(targetDate.getDate() + (durationMonths * 30));
-
-        await recordSubscriptionPayment({
-          methodLabel: 'Cash',
+        const cashTrx = `CASH-${Date.now().toString().slice(-6)}`;
+        const res = await submitExternalSubscriptionSlipViaApi({
+          tier: selectedPackage.id,
+          durationMonths,
+          paymentMethod: 'Cash',
           accountNumber: cashPayerPhone.trim(),
-          transactionId,
-          memoId,
-          targetDate
+          transactionId: cashTrx
         });
 
-        addToast('Charter Registered', `${selectedPackage.name} activated! Present memo at Counter #2. Funds added to Main Reserve.`, 'success');
+        setSubmittedMemoId(res.memoId);
+        setReceiptVerifiedImmediately(false);
+
+        if (sendWorkflowNotification) {
+          sendWorkflowNotification('subscription_request', safeUserEmail, safeUserName, {
+            uid: auth.currentUser.uid,
+            memberId: profile?.memberId,
+            type: 'subscription',
+            tier: selectedPackage.id,
+            amount: res.amount,
+            method: 'Cash',
+            accountNumber: cashPayerPhone.trim(),
+            transactionId: res.transactionId,
+            memoId: res.memoId,
+            subscriptionMonths: durationMonths
+          }).catch(() => {});
+        }
+
+        addToast(
+          'Cash Slip Registered',
+          'Present your reference at Counter #2. Contribution activates upon Clearing Desk verification.',
+          'info'
+        );
         setIsSuccessScreen(true);
       } catch (err: any) {
-        console.error("Desk cash subscription error:", err);
+        console.error('Desk cash subscription error:', err);
         addToast('Submission Error', err?.message || 'Failed to register memo', 'danger');
       } finally {
         setIsSubmitting(false);
@@ -593,10 +552,22 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           </div>
 
           <h2 className="text-[17px] sm:text-[19px] font-bold mt-4 text-center tracking-tight text-white">
-            Slip Submitted to Clearing Desk
+            {receiptVerifiedImmediately
+              ? selectedPackage.id === 'bronze'
+                ? 'Bronze Charter Activated'
+                : 'Verified & Contribution Recorded'
+              : 'Slip Submitted to Clearing Desk'}
           </h2>
-          <p className="text-[11px] sm:text-[12px] text-white/60 mt-1.5 text-center leading-[1.5] max-w-[340px]">
-            Your <strong className="text-white">{selectedPackage.name}</strong> • {durationMonths} Month{durationMonths > 1 ? 's' : ''} subscription for <span className="text-white font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> has been received. Clearing Desk will verify within 60 minutes.
+          <p className="text-[11px] sm:text-[12px] text-white/65 mt-1.5 text-center leading-[1.5] max-w-[360px]">
+            {receiptVerifiedImmediately ? (
+              <>
+                Your <strong className="text-white">{selectedPackage.name}</strong> • {durationMonths} Month{durationMonths > 1 ? 's' : ''} charter for <span className="text-white font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> is verified and active.
+              </>
+            ) : (
+              <>
+                Your <strong className="text-white">{selectedPackage.name}</strong> • {durationMonths} Month{durationMonths > 1 ? 's' : ''} payment slip for <span className="text-white font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> is pending Admin verification. Your contribution and reserve allocation will credit only after approval.
+              </>
+            )}
           </p>
 
           {/* Detailed Receipt Card */}
@@ -632,23 +603,38 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
             </div>
 
             <div className="flex justify-between items-center text-[11px] text-[#8A8F9E] font-mono">
-              <span>NET RESERVE</span>
+              <span>BRONZE SUPPORT ({allocationPreview.allocationPercent}%)</span>
+              <span className="font-semibold text-amber-300">
+                ৳{allocationPreview.bronzeSupportAmount.toLocaleString()} BDT
+              </span>
+            </div>
+
+            <div className="flex justify-between items-center text-[11px] text-[#8A8F9E] font-mono">
+              <span>LENDING POOL SHARE</span>
               <span className="font-semibold text-white">
-                ৳{calculations.netReserveContribution.toLocaleString()} BDT
+                ৳{allocationPreview.lendingPoolAmount.toLocaleString()} BDT
               </span>
             </div>
 
             <div className="flex justify-between items-center text-[11px] text-[#8A8F9E] font-mono">
               <span>METHOD</span>
               <span className="font-semibold text-white capitalize">
-                {paymentMethod === 'bkash' ? 'bKash 01713710607' : paymentMethod === 'nagad' ? 'Nagad 01921801100' : paymentMethod === 'balance' ? 'Account Balance' : 'Desk Cash Counter #2'}
+                {selectedPackage.id === 'bronze'
+                  ? 'Free Tier'
+                  : paymentMethod === 'bkash'
+                  ? 'bKash 01713710607'
+                  : paymentMethod === 'nagad'
+                  ? 'Nagad 01921801100'
+                  : paymentMethod === 'balance'
+                  ? 'Account Balance'
+                  : 'Desk Cash Counter #2'}
               </span>
             </div>
 
             <div className="flex justify-between items-center text-[11px] text-[#8A8F9E] font-mono">
-              <span>TRX / PAYER</span>
-              <span className="font-semibold text-white truncate max-w-[170px]">
-                {paymentMethod === 'desk' ? (cashPayerName || 'Desk Cash') : (trxId || 'Pending verification')}
+              <span>STATUS</span>
+              <span className={`font-semibold ${receiptVerifiedImmediately ? 'text-emerald-400' : 'text-amber-300'}`}>
+                {receiptVerifiedImmediately ? 'VERIFIED' : 'PENDING ADMIN VERIFICATION'}
               </span>
             </div>
 
@@ -660,28 +646,33 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                 ৳{calculations.finalPayable.toLocaleString()} BDT
               </span>
             </div>
-
-            <div className="mt-1 text-[10px] font-mono text-emerald-300/80">
-              ✓ Verification queue: &lt;60 min • VIP sovereign priority • Terms: {termsAgreed ? 'AGREED' : 'PENDING'}
-            </div>
           </div>
 
-          {/* Mutual Reserve Notice Box */}
+          {/* Transparent Allocation Policy Box */}
           <div className="mt-3.5 w-full rounded-[14px] bg-emerald-500/10 border border-emerald-500/20 p-3 text-[11px] leading-[1.5] text-emerald-200/90">
             <div>
-              100% of your contribution is credited to T.U.T. mutual zero-usury lending liquidity reserve. You will receive confirmation once verified.
+              Allocation Policy: <strong className="text-white">{activePolicy.bronzeSupportAllocationPercent}%</strong> of verified contribution funds the separate <strong className="text-white">Bronze Support Reserve</strong> (free Bronze membership support) and <strong className="text-white">{activePolicy.lendingPoolAllocationPercent}%</strong> supports the Zero-Usury Lending Pool. Failed, pending, cancelled, or refunded payments do not count.
             </div>
-            <div className="mt-2 text-[10px] text-white/30 font-mono">
-              Ref: TUT-{submittedMemoId || Date.now().toString().slice(-6)} • Member {profile.memberId || 'TUTH-BR20 2684 91X'} • {selectedPackage.id.toUpperCase()} • {durationMonths}MO
+            <div className="mt-2 text-[10px] text-white/40 font-mono">
+              Ref: {submittedMemoId || `TUT-${Date.now().toString().slice(-6)}`} • Member {profile.memberId || 'Verified Member'} • {selectedPackage.id.toUpperCase()} • {durationMonths}MO
             </div>
           </div>
 
           {/* Action Buttons */}
           <div className="w-full space-y-2 mt-4">
+            {onOpenContributions && (
+              <button
+                type="button"
+                onClick={onOpenContributions}
+                className="w-full h-[46px] rounded-[24px] bg-[#EAD39C] text-[#141106] font-bold text-[12.5px] hover:brightness-105 transition shadow-lg cursor-pointer"
+              >
+                View Contribution &amp; Recognition Hub →
+              </button>
+            )}
             <button
               type="button"
               onClick={onBack}
-              className="w-full h-[48px] rounded-[24px] bg-white text-black font-bold text-[12.5px] hover:bg-white/90 transition shadow-lg cursor-pointer"
+              className="w-full h-[46px] rounded-[24px] bg-white text-black font-bold text-[12.5px] hover:bg-white/90 transition shadow-lg cursor-pointer"
             >
               Return to Dashboard →
             </button>
@@ -865,8 +856,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                 <h2 className="text-[17px] sm:text-[18px] font-bold tracking-tight text-white">
                   Invoice Summary
                 </h2>
-                <p className="text-[11px] text-white/45 mt-0.5">
-                  Apple-style breakdown • 100% to mutual reserve
+                <p className="text-[11px] text-white/50 mt-0.5">
+                  Transparent allocation: {activePolicy.bronzeSupportAllocationPercent}% Bronze Support Reserve • {activePolicy.lendingPoolAllocationPercent}% Lending Pool
                 </p>
               </div>
 
@@ -949,13 +940,26 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
                     <div className="h-px bg-white/[0.07] my-1.5" />
 
-                    <div className="flex justify-between items-center text-[10px]">
-                      <span className="text-[#8A8F9E] font-mono">
-                        Net Contribution to Mutual Lending Reserve
-                      </span>
-                      <span className="font-mono text-white/70">
-                        ৳{calculations.netReserveContribution.toLocaleString()}
-                      </span>
+                    <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2 space-y-1 text-[10px]">
+                      <div className="flex justify-between items-center">
+                        <span className="text-amber-300/90 font-mono">
+                          Bronze Support Reserve ({allocationPreview.allocationPercent}%)
+                        </span>
+                        <span className="font-mono font-bold text-amber-300 tabular-nums">
+                          ৳{allocationPreview.bronzeSupportAmount.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-[#8A8F9E] font-mono">
+                          Zero-Usury Lending Pool ({activePolicy.lendingPoolAllocationPercent}% + Buffer)
+                        </span>
+                        <span className="font-mono text-white/80 tabular-nums">
+                          ৳{allocationPreview.lendingPoolAmount.toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-[9px] text-white/45 pt-0.5">
+                        Verified paid fees only ({activePolicy.lateBufferIncludedInContribution ? 'Late buffer included' : 'Late buffer excluded from contribution base'}).
+                      </p>
                     </div>
 
                     {/* Total Box */}
@@ -1007,8 +1011,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                       REQUIRED
                     </span>
                   </div>
-                  <p className="text-[9.5px] leading-[1.4] text-white/50 mt-0.5">
-                    100% of proceeds fund the mutual zero-usury lending reserve. Members commit to scheduled repayment.
+                  <p className="text-[9.5px] leading-[1.4] text-white/55 mt-0.5">
+                    Proceeds split transparently between the Bronze Support Reserve ({activePolicy.bronzeSupportAllocationPercent}%) and the Zero-Usury Lending Pool ({activePolicy.lendingPoolAllocationPercent}%). Only verified payments count as contributions.
                   </p>
                   
                   {/* Option to see all terms and conditions */}
@@ -1727,6 +1731,161 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           );
         })}
       </div>
+
+      {/* YOUR CONTRIBUTION SECTION */}
+      <section
+        aria-labelledby="your-contribution-heading"
+        className="mt-6 rounded-3xl bg-[#0B1222]/95 border border-white/10 p-5 sm:p-6 shadow-xl space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-white/[0.08]">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-[#EAD39C] shrink-0">
+              <HeartHandshake className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 id="your-contribution-heading" className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+                  Your Contribution
+                </h2>
+                {contribOverview?.member?.publicAlias && (
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/[0.05] border border-white/10 text-slate-300">
+                    Public Alias: {contribOverview.member.publicAlias}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                Verified subscription payments sustain the T.U.T PLA ecosystem and fund free <strong className="text-slate-200">Bronze membership</strong> support. Under current Authority policy,{' '}
+                <strong className="text-[#EAD39C]">{activePolicy.bronzeSupportAllocationPercent}%</strong> of each verified contribution funds the separate <strong className="text-white">Bronze Support Reserve</strong> and{' '}
+                <strong className="text-slate-200">{activePolicy.lendingPoolAllocationPercent}%</strong> funds the Zero-Usury Lending Pool. Failed, cancelled, pending, or refunded payments never count.
+              </p>
+            </div>
+          </div>
+
+          {onOpenContributions && (
+            <button
+              type="button"
+              onClick={onOpenContributions}
+              className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#EAD39C] text-[#141106] font-bold text-xs hover:brightness-105 transition cursor-pointer shadow-md"
+            >
+              <Trophy className="w-4 h-4" />
+              <span>Contribution &amp; Recognition</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {contribLoading ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-20 rounded-2xl bg-slate-900/70 border border-white/[0.06] animate-pulse" />
+            ))}
+          </div>
+        ) : contribError ? (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-center justify-between gap-3">
+            <span>{contribError}</span>
+            <button
+              type="button"
+              onClick={loadContributionOverview}
+              className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 font-semibold text-xs cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* 4 Key Contribution Metrics */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/[0.07]">
+                <div className="text-[11px] font-medium text-slate-400">Lifetime Verified</div>
+                <div className="text-lg sm:text-xl font-black font-mono text-white tabular-nums mt-1">
+                  ৳{(contribOverview?.member?.lifetimeVerifiedAmount || 0).toLocaleString()}
+                </div>
+                <div className="text-[10.5px] font-mono text-emerald-400 mt-0.5 tabular-nums">
+                  {contribOverview?.member?.verifiedTxCount || 0} verified payments
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/[0.07]">
+                <div className="text-[11px] font-medium text-slate-400">This Month</div>
+                <div className="text-lg sm:text-xl font-black font-mono text-white tabular-nums mt-1">
+                  ৳{(contribOverview?.member?.monthlyVerifiedAmount || 0).toLocaleString()}
+                </div>
+                <div className="text-[10.5px] font-mono text-slate-400 mt-0.5">
+                  Cycle {contribOverview?.member?.currentMonthKey || format(new Date(), 'yyyy-MM')}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/[0.07]">
+                <div className="text-[11px] font-medium text-slate-400">This Year</div>
+                <div className="text-lg sm:text-xl font-black font-mono text-white tabular-nums mt-1">
+                  ৳{(contribOverview?.member?.yearlyVerifiedAmount || 0).toLocaleString()}
+                </div>
+                <div className="text-[10.5px] font-mono text-amber-300 mt-0.5 tabular-nums">
+                  Bronze Impact: ৳{(contribOverview?.member?.bronzeSupportAllocatedTotal || 0).toLocaleString()}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/[0.07]">
+                <div className="text-[11px] font-medium text-slate-400">Lifetime Leaderboard</div>
+                <div className="text-lg sm:text-xl font-black font-mono text-[#EAD39C] tabular-nums mt-1">
+                  {contribOverview?.member?.optedOut
+                    ? 'Private (Opted Out)'
+                    : contribOverview?.member?.ranks?.since_joining
+                    ? `#${contribOverview.member.ranks.since_joining}`
+                    : 'Unranked'}
+                </div>
+                <div className="text-[10.5px] font-mono text-slate-400 mt-0.5 tabular-nums">
+                  {contribOverview?.member?.totalPublicContributors
+                    ? `of ${contribOverview.member.totalPublicContributors} public contributors`
+                    : 'Verified paid tiers rank publicly'}
+                </div>
+              </div>
+            </div>
+
+            {/* Milestones + Next Milestone Preview */}
+            {contribOverview && (
+              <div className="rounded-2xl bg-slate-950/60 border border-white/[0.06] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-2 flex-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <Target className="w-4 h-4 text-[#EAD39C]" />
+                    <span>Contribution Milestones (Non-Financial Recognition Only)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {contribOverview.achievementCatalog.map((badge) => {
+                      const unlocked = contribOverview.member.unlockedAchievements.includes(badge.id);
+                      return (
+                        <div
+                          key={badge.id}
+                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 ${
+                            unlocked
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                              : 'bg-slate-900/80 border-white/[0.06] text-slate-500'
+                          }`}
+                          title={badge.description}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{badge.title}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {onOpenContributions && (
+                  <button
+                    type="button"
+                    onClick={onOpenContributions}
+                    className="shrink-0 inline-flex items-center gap-1.5 text-xs font-bold text-[#EAD39C] hover:underline cursor-pointer"
+                  >
+                    <span>Explore Full Smart Leaderboard &amp; History</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
     </div>
   );

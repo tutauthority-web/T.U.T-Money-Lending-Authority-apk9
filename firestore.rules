@@ -23,9 +23,9 @@ service cloud.firestore {
     // Collection: transactions
     // Fields:
     //   - userId: string (required)
-    //   - type: string (loan, deposit)
+    //   - type: string (loan, deposit, refund, pay_due, subscription, merchant_payment)
     //   - amount: number (required)
-    //   - status: string (pending, confirmed)
+    //   - status: string (pending, confirmed, settled, cancelled, rejected, refunded, partially_refunded)
     //   - timestamp: timestamp (required)
     //   - memoId: string
     //
@@ -146,6 +146,10 @@ service cloud.firestore {
              (!('lastReminderSent' in data) || (isNumeric(data.lastReminderSent) || data.lastReminderSent is string)) &&
              (!('subscriptionTier' in data) || (data.subscriptionTier is string)) &&
              (!('subscriptionMonths' in data) || isNumeric(data.subscriptionMonths)) &&
+             (!('refundedAmount' in data) || isNumeric(data.refundedAmount)) &&
+             (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 1000)) &&
+             (!('refundedAt' in data) || (data.refundedAt is string || data.refundedAt is timestamp)) &&
+             (!('refundedBy' in data) || (data.refundedBy is string && data.refundedBy.size() <= 200)) &&
              (!('isTransfer' in data) || data.isTransfer is bool) &&
              (!('transferType' in data) || (data.transferType is string && data.transferType in ['in', 'out'])) &&
              (!('transferRecipientName' in data) || (data.transferRecipientName is string && data.transferRecipientName.size() < 100)) &&
@@ -205,16 +209,6 @@ service cloud.firestore {
              (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 200));
     }
 
-    function isValidAuditLog(data) {
-      return data.keys().hasAll(['timestamp', 'actorEmail', 'actorName', 'action', 'details', 'severity']) &&
-             data.timestamp is timestamp &&
-             data.actorEmail is string && data.actorEmail.size() > 0 &&
-             data.actorName is string && data.actorName.size() > 0 &&
-             data.action is string && data.action.size() > 0 &&
-             data.details is string && data.details.size() > 0 &&
-             data.severity in ['info', 'warning', 'critical'];
-    }
-
     function isValidEmailLog(data) {
       return data.keys().hasAll(['to', 'recipientName', 'subject', 'body', 'status', 'timestamp', 'category']) &&
              data.to is string && data.to.size() > 0 && data.to.size() <= 200 &&
@@ -271,34 +265,6 @@ service cloud.firestore {
              (!('totalChats' in data) || isNumeric(data.totalChats));
     }
 
-    function isValidWorkforceTicket(data) {
-      return data.keys().hasAll(['userId', 'userName', 'priority', 'category', 'status', 'description', 'createdAt', 'updatedAt']) &&
-             data.userId is string &&
-             data.userName is string &&
-             data.priority in ['Low', 'Medium', 'High', 'Urgent'] &&
-             data.category in ['Loan Issue', 'Deposit Help', 'Security Block', 'General Help', 'Technical Error'] &&
-             data.status in ['Open', 'In Progress', 'Resolved'] &&
-             data.description is string &&
-             isNumeric(data.createdAt) &&
-             isNumeric(data.updatedAt) &&
-             (!('id' in data) || data.id is string) &&
-             (!('userEmail' in data) || data.userEmail is string) &&
-             (!('assignedDepartment' in data) || data.assignedDepartment is string) &&
-             (!('estimatedResponseTime' in data) || data.estimatedResponseTime is string);
-    }
-
-    function isValidWorkforceChat(data) {
-      return data.keys().hasAll(['userId', 'userName', 'employeeId', 'employeeName', 'messages', 'lastMessage', 'updatedAt', 'status']) &&
-             data.userId is string &&
-             data.userName is string &&
-             data.employeeId is string &&
-             data.employeeName is string &&
-             data.messages is list &&
-             data.lastMessage is string &&
-             isNumeric(data.updatedAt) &&
-             data.status in ['active', 'escalated'];
-    }
-
     function isValidTutCard(data) {
       return data.keys().hasAll(['userId', 'cardNumber', 'cardLast4', 'cardHash', 'expiryMonth', 'expiryYear', 'secretCodeHash', 'secretCodeSalt', 'isActive', 'isFrozen', 'perTxLimit', 'failedAttempts']) &&
              data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
@@ -353,6 +319,105 @@ service cloud.firestore {
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
+    // ===============================================================
+    // Contribution & Recognition + Bronze Support Reserve Validators
+    // ===============================================================
+
+    function hasValidContributionPolicy(data) {
+      return data.keys().hasAll(['bronzeSupportAllocationPercent', 'lendingPoolAllocationPercent', 'achievementThresholds']) &&
+             isNumeric(data.bronzeSupportAllocationPercent) &&
+             data.bronzeSupportAllocationPercent >= 0 &&
+             data.bronzeSupportAllocationPercent <= 100 &&
+             isNumeric(data.lendingPoolAllocationPercent) &&
+             data.lendingPoolAllocationPercent >= 0 &&
+             data.lendingPoolAllocationPercent <= 100 &&
+             data.bronzeSupportAllocationPercent + data.lendingPoolAllocationPercent <= 100 &&
+             data.achievementThresholds is map;
+    }
+
+    function hasValidContributionMember(data) {
+      return data.keys().hasAll(['uid', 'publicAlias', 'publicAliasDocId', 'optedOut', 'lifetimeVerifiedAmount', 'monthlyVerifiedAmount', 'yearlyVerifiedAmount', 'bronzeSupportAllocatedTotal', 'verifiedTxCount']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.publicAlias is string && data.publicAlias.matches('^TUT-\\*\\*\\*\\*[0-9A-Z]{2,6}$') &&
+             data.publicAliasDocId is string && data.publicAliasDocId.size() >= 8 && data.publicAliasDocId.size() <= 64 &&
+             data.optedOut is bool &&
+             isNumeric(data.lifetimeVerifiedAmount) && data.lifetimeVerifiedAmount >= 0 &&
+             isNumeric(data.monthlyVerifiedAmount) && data.monthlyVerifiedAmount >= 0 &&
+             isNumeric(data.yearlyVerifiedAmount) && data.yearlyVerifiedAmount >= 0 &&
+             isNumeric(data.bronzeSupportAllocatedTotal) && data.bronzeSupportAllocatedTotal >= 0 &&
+             isNumeric(data.verifiedTxCount) && data.verifiedTxCount >= 0 &&
+             (!('recentGrowthAmount' in data) || (isNumeric(data.recentGrowthAmount) && data.recentGrowthAmount >= 0)) &&
+             (!('consecutiveMonths' in data) || (isNumeric(data.consecutiveMonths) && data.consecutiveMonths >= 0)) &&
+             (!('unlockedAchievements' in data) || (data.unlockedAchievements is list && data.unlockedAchievements.size() <= 20));
+    }
+
+    function hasValidPublicLeaderboardEntry(data) {
+      return data.keys().hasAll(['aliasDocId', 'publicAlias', 'lifetimeVerifiedAmount', 'monthlyVerifiedAmount', 'yearlyVerifiedAmount', 'bronzeSupportAllocatedTotal', 'verifiedTxCount']) &&
+             !('uid' in data) &&
+             !('userId' in data) &&
+             !('email' in data) &&
+             !('name' in data) &&
+             !('userName' in data) &&
+             !('memberId' in data) &&
+             !('phone' in data) &&
+             !('accountNumber' in data) &&
+             data.aliasDocId is string && data.aliasDocId.size() >= 8 && data.aliasDocId.size() <= 64 &&
+             data.publicAlias is string && data.publicAlias.matches('^TUT-\\*\\*\\*\\*[0-9A-Z]{2,6}$') &&
+             isNumeric(data.lifetimeVerifiedAmount) && data.lifetimeVerifiedAmount >= 0 &&
+             isNumeric(data.monthlyVerifiedAmount) && data.monthlyVerifiedAmount >= 0 &&
+             isNumeric(data.yearlyVerifiedAmount) && data.yearlyVerifiedAmount >= 0 &&
+             isNumeric(data.bronzeSupportAllocatedTotal) && data.bronzeSupportAllocatedTotal >= 0 &&
+             isNumeric(data.verifiedTxCount) && data.verifiedTxCount >= 0 &&
+             (!('recentGrowthAmount' in data) || (isNumeric(data.recentGrowthAmount) && data.recentGrowthAmount >= 0)) &&
+             (!('unlockedAchievements' in data) || (data.unlockedAchievements is list && data.unlockedAchievements.size() <= 20));
+    }
+
+    function hasValidContributionRecord(data) {
+      return data.keys().hasAll(['recordId', 'idempotencyKey', 'sourceTxId', 'userId', 'grossAmount', 'refundedAmount', 'netVerifiedAmount', 'bronzeSupportAmount', 'status', 'verifiedAt']) &&
+             data.recordId is string && data.recordId.size() > 0 && data.recordId.size() <= 140 &&
+             data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 140 &&
+             data.sourceTxId is string && data.sourceTxId.size() > 0 && data.sourceTxId.size() <= 140 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             isNumeric(data.grossAmount) && data.grossAmount >= 0 &&
+             isNumeric(data.refundedAmount) && data.refundedAmount >= 0 && data.refundedAmount <= data.grossAmount &&
+             isNumeric(data.netVerifiedAmount) && data.netVerifiedAmount >= 0 && data.netVerifiedAmount <= data.grossAmount &&
+             isNumeric(data.bronzeSupportAmount) && data.bronzeSupportAmount >= 0 &&
+             data.status in ['verified', 'partially_refunded', 'refunded', 'reversed'];
+    }
+
+    function hasValidBronzeReserve(data) {
+      return data.keys().hasAll(['openingBalance', 'totalAllocations', 'historicalAllocations', 'totalExpenditures', 'totalRefundsReversed', 'totalAdjustments', 'availableBalance']) &&
+             isNumeric(data.openingBalance) && data.openingBalance >= 0 &&
+             isNumeric(data.totalAllocations) && data.totalAllocations >= 0 &&
+             isNumeric(data.historicalAllocations) && data.historicalAllocations >= 0 &&
+             isNumeric(data.totalExpenditures) && data.totalExpenditures >= 0 &&
+             isNumeric(data.totalRefundsReversed) && data.totalRefundsReversed >= 0 &&
+             isNumeric(data.totalAdjustments) &&
+             isNumeric(data.availableBalance) && data.availableBalance >= 0 &&
+             data.availableBalance == (data.openingBalance + data.totalAllocations + data.historicalAllocations - data.totalExpenditures - data.totalRefundsReversed + data.totalAdjustments);
+    }
+
+    function hasValidBronzeLedgerEntry(data) {
+      return data.keys().hasAll(['entryId', 'type', 'amount', 'signedDelta', 'balanceBefore', 'balanceAfter', 'referenceId', 'reason', 'timestamp']) &&
+             data.entryId is string && data.entryId.size() > 0 && data.entryId.size() <= 140 &&
+             data.type in ['allocation', 'historical_allocation', 'expenditure', 'partial_refund', 'full_refund', 'adjustment'] &&
+             isNumeric(data.amount) && data.amount >= 0 &&
+             isNumeric(data.signedDelta) &&
+             isNumeric(data.balanceBefore) && data.balanceBefore >= 0 &&
+             isNumeric(data.balanceAfter) && data.balanceAfter >= 0 &&
+             data.referenceId is string && data.referenceId.size() > 0 &&
+             data.reason is string && data.reason.size() > 0 && data.reason.size() <= 1000;
+    }
+
+    function hasValidBronzeGrant(data) {
+      return data.keys().hasAll(['grantId', 'category', 'amount', 'description', 'approvedBy', 'createdAt']) &&
+             data.grantId is string && data.grantId.size() > 0 && data.grantId.size() <= 128 &&
+             data.category in ['membership_subsidy', 'emergency_waiver', 'fee_relief', 'onboarding_support'] &&
+             isNumeric(data.amount) && data.amount > 0 && data.amount <= 1000000 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 1000 &&
+             data.approvedBy is string && data.approvedBy.size() > 0;
+    }
+
     match /users/{userId} {
       allow get: if isAuthenticated() && (
         isOwner(userId) || 
@@ -370,12 +435,10 @@ service cloud.firestore {
          (!('status' in request.resource.data) || request.resource.data.status == resource.data.status)
         ) ||
         (
-          // Allow updating own debt and repayment fields upon self loan settlement
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remainingDebt', 'totalRepaid', 'updatedAt'])
         ) ||
         (
-          // Non-owner can only increment totalDeposit (as in P2P transfer credit)
           request.resource.data.totalDeposit > resource.data.totalDeposit &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalDeposit', 'updatedAt'])
         )
@@ -399,7 +462,8 @@ service cloud.firestore {
     }
 
     match /transactions/{transactionId} {
-      allow read, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated() && isValidTransaction(request.resource.data) && (
         isAdmin() ||
         (
@@ -408,6 +472,19 @@ service cloud.firestore {
           (request.resource.data.type != 'merchant_payment' || (
             request.resource.data.paymentInstrument == 'tut_card' &&
             request.resource.data.status == 'confirmed'
+          )) &&
+          (request.resource.data.type != 'subscription' || (
+            request.resource.data.amount == 0 ||
+            request.resource.data.status == 'pending' ||
+            (
+              request.resource.data.method == 'Account Balance' &&
+              request.resource.data.status == 'confirmed' &&
+              request.resource.data.amount > 0 &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+            )
           ))
         ) ||
         (request.resource.data.isTransfer == true && request.resource.data.transferType == 'in' && request.resource.data.status == 'confirmed')
@@ -449,9 +526,176 @@ service cloud.firestore {
     }
 
     match /subscription_funds/{docId} {
-      allow read, list: if isAuthenticated();
-      allow create: if isAuthenticated();
+      allow read, list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
       allow update, delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Contribution & Recognition System Collections (Zero-PII Isolation)
+    // ===============================================================
+
+    match /contribution_settings/{settingId} {
+      allow read, list: if isAuthenticated();
+      allow create, update: if isAdmin() && hasValidContributionPolicy(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /contribution_members/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        hasValidContributionMember(request.resource.data) &&
+        request.resource.data.uid == userId &&
+        (
+          (
+            request.resource.data.lifetimeVerifiedAmount == 0 &&
+            request.resource.data.monthlyVerifiedAmount == 0 &&
+            request.resource.data.yearlyVerifiedAmount == 0 &&
+            request.resource.data.bronzeSupportAllocatedTotal == 0 &&
+            request.resource.data.verifiedTxCount == 0
+          ) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit <=
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.lifetimeVerifiedAmount
+          )
+        )
+      );
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        hasValidContributionMember(request.resource.data) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.publicAlias == resource.data.publicAlias &&
+        request.resource.data.publicAliasDocId == resource.data.publicAliasDocId &&
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optedOut', 'updatedAt']) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit <
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit &&
+            request.resource.data.lifetimeVerifiedAmount > resource.data.lifetimeVerifiedAmount &&
+            (request.resource.data.lifetimeVerifiedAmount - resource.data.lifetimeVerifiedAmount) <=
+              (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit)
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /contribution_public_leaderboard/{aliasDocId} {
+      allow read, list: if isAuthenticated();
+      allow create, update: if isAdmin() || (
+        isAuthenticated() &&
+        hasValidPublicLeaderboardEntry(request.resource.data) &&
+        request.resource.data.aliasDocId == aliasDocId &&
+        existsAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.publicAliasDocId == aliasDocId &&
+        getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.publicAlias == request.resource.data.publicAlias &&
+        getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.optedOut == false &&
+        request.resource.data.lifetimeVerifiedAmount == getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.lifetimeVerifiedAmount &&
+        request.resource.data.monthlyVerifiedAmount == getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.monthlyVerifiedAmount &&
+        request.resource.data.yearlyVerifiedAmount == getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.yearlyVerifiedAmount &&
+        request.resource.data.bronzeSupportAllocatedTotal == getAfter(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.bronzeSupportAllocatedTotal
+      );
+      allow delete: if isAdmin() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/contribution_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/contribution_members/$(request.auth.uid)).data.publicAliasDocId == aliasDocId
+      );
+    }
+
+    match /contribution_records/{recordId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (
+        isAuthenticated() &&
+        hasValidContributionRecord(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.paymentMethod == 'Account Balance' &&
+        request.resource.data.status == 'verified' &&
+        request.resource.data.isHistorical == false &&
+        request.resource.data.grossAmount > 0 &&
+        request.resource.data.refundedAmount == 0 &&
+        request.resource.data.netVerifiedAmount == request.resource.data.grossAmount &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.grossAmount
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    match /bronze_support_reserve/{reserveId} {
+      allow read, list: if isAuthenticated();
+      allow create, update: if isAdmin() || (
+        isAuthenticated() &&
+        reserveId == 'main' &&
+        hasValidBronzeReserve(request.resource.data) &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit <
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit &&
+        (
+          (
+            resource == null &&
+            request.resource.data.openingBalance == 0 &&
+            request.resource.data.historicalAllocations == 0 &&
+            request.resource.data.totalExpenditures == 0 &&
+            request.resource.data.totalRefundsReversed == 0 &&
+            request.resource.data.totalAdjustments == 0 &&
+            request.resource.data.totalAllocations <=
+              (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit)
+          ) ||
+          (
+            resource != null &&
+            request.resource.data.openingBalance == resource.data.openingBalance &&
+            request.resource.data.historicalAllocations == resource.data.historicalAllocations &&
+            request.resource.data.totalExpenditures == resource.data.totalExpenditures &&
+            request.resource.data.totalRefundsReversed == resource.data.totalRefundsReversed &&
+            request.resource.data.totalAdjustments == resource.data.totalAdjustments &&
+            request.resource.data.totalAllocations > resource.data.totalAllocations &&
+            (request.resource.data.totalAllocations - resource.data.totalAllocations) <=
+              (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit)
+          )
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /bronze_support_ledger/{entryId} {
+      allow read, list: if isAdmin();
+      allow create: if isAdmin() || (
+        isAuthenticated() &&
+        hasValidBronzeLedgerEntry(request.resource.data) &&
+        request.resource.data.type == 'allocation' &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.signedDelta == request.resource.data.amount &&
+        request.resource.data.actorUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit <=
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+      );
+      allow update, delete: if false;
+    }
+
+    match /bronze_support_grants/{grantId} {
+      allow read, list: if isAdmin();
+      allow create, update, delete: if isAdmin() && (request.method == 'delete' || hasValidBronzeGrant(request.resource.data));
+    }
+
+    match /contribution_migrations/{runId} {
+      allow read, list, create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /contribution_backups/{backupId} {
+      allow read, list, create: if isAdmin();
+      allow update, delete: if false;
     }
 
     match /audit_logs/{logId} {
@@ -506,18 +750,15 @@ service cloud.firestore {
                     request.resource.data.userId == resource.data.userId && (
         isAdmin() ||
         (
-          // Action 1: Freeze toggle & per-transaction spend cap (cannot alter Payment Key or lock state)
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isFrozen', 'perTxLimit', 'dailyLimit', 'updatedAt'])
         ) ||
         (
-          // Action 2: Failed attempt increment only (cannot lower failures or unlock)
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockedUntil', 'updatedAt']) &&
           request.resource.data.failedAttempts == resource.data.failedAttempts + 1
         ) ||
         (
-          // Action 3: Reset failed attempt counter after valid payment ONLY when not currently locked
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockedUntil', 'updatedAt']) &&
           resource.data.failedAttempts > 0 &&
@@ -526,7 +767,6 @@ service cloud.firestore {
           (!('lockedUntil' in resource.data) || resource.data.lockedUntil == 0 || request.time.toMillis() >= resource.data.lockedUntil)
         ) ||
         (
-          // Action 4: Smart Key Recovery (must increment recoveryCount & rotate recovery key)
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'secretCodeHash', 'secretCodeSalt', 'recoveryKeyHash', 'recoveryKeySalt',

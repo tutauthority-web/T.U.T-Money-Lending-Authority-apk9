@@ -8,7 +8,7 @@ import {
   ArrowUpRight, 
   ArrowDownLeft, 
   History as HistoryIcon, 
-  CreditCard, 
+  CreditCard,
   CheckCircle2, 
   AlertCircle, 
   Clock, 
@@ -56,7 +56,7 @@ import {
   LogOut,
   Bell,
   ChevronLeft,
-  KeyRound
+  Trophy
 } from 'lucide-react';
 import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -79,13 +79,10 @@ import { downloadReceiptPng, normalizeMemoCode } from '../utils/receiptGenerator
 import { CreditScoreModal } from './CreditScoreModal';
 import { MemberLoanHistoryCard } from './MemberLoanHistoryCard';
 import { BankingTierCard } from './BankingTierCard';
-import { TutCardKeyModal } from './TutCardKeyModal';
-import {
-  TutPayCardRecord,
-  deriveDeterministicCardNumber
-} from '../utils/tutPaymentEngine';
-import { SubscriptionHubView } from './SubscriptionHubView';
 import { TierEmblem } from './TierEmblems';
+import { SubscriptionHubView } from './SubscriptionHubView';
+import { ContributionRecognitionView } from './ContributionRecognitionView';
+import { purchaseSubscriptionWithBalanceViaApi } from '../utils/contributionApi';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import { db, auth } from '../firebase';
 import tutLogo from '../assets/images/tut_logo_1783437312744.jpg';
@@ -401,138 +398,6 @@ const BudgetCircle = ({ percentage, label, amount, color = 'blue' }: { percentag
   );
 };
 
-// Premium Virtual Luxury Card
-const VirtualBankCard = ({ profile, mode, setMode }: { profile: UserProfile, mode: 'debit' | 'credit', setMode: (m: 'debit' | 'credit') => void }) => {
-  const formatCardNumber = (memberId: string) => {
-    const rawId = memberId.replace(/\D/g, ''); 
-    const padded = (rawId + "8840127845689101").substring(0, 12);
-    return `5432 1278 ${padded.substring(0, 4)} ${padded.substring(4, 8)}`;
-  };
-
-  return (
-    <div className="space-y-5">
-      {/* Selector Pill - Matches Image #2 Debit/Credit tab exactly */}
-      <div className="flex justify-center">
-        <div className="bg-slate-900/80 p-1.5 rounded-full border border-white/5 flex gap-1 shadow-inner relative">
-          <button 
-            type="button"
-            onClick={() => setMode('debit')}
-            className={cn(
-              "px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest transition-all duration-300 cursor-pointer relative z-10",
-              mode === 'debit' ? "text-white bg-blue-600 shadow-md shadow-blue-900/40" : "text-blue-400/60 hover:text-white"
-            )}
-          >
-            Debit Card
-          </button>
-          <button 
-            type="button"
-            onClick={() => setMode('credit')}
-            className={cn(
-              "px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest transition-all duration-300 cursor-pointer relative z-10",
-              mode === 'credit' ? "text-white bg-indigo-600 shadow-md shadow-indigo-900/40" : "text-blue-400/60 hover:text-white"
-            )}
-          >
-            Credit Card
-          </button>
-        </div>
-      </div>
-
-      {/* Luxury Animated Metallic Card Mockup */}
-      <motion.div 
-        whileHover={{ scale: 1.01, y: -2 }}
-        whileTap={{ scale: 0.99 }}
-        className={cn(
-          "relative overflow-hidden rounded-[24px] p-6 text-white shadow-2xl transition-all duration-500 border border-white/10 group aspect-[1.586/1] w-full max-w-sm mx-auto flex flex-col justify-between",
-          mode === 'debit' 
-            ? "bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-900 shadow-blue-900/30" 
-            : "bg-gradient-to-br from-slate-900 via-indigo-950 to-blue-950 shadow-indigo-950/40"
-        )}
-      >
-        {/* Holographic Mesh Glow & Vector Rings */}
-        <div className="absolute top-0 right-0 -mr-12 -mt-12 w-44 h-44 bg-white/10 rounded-full blur-2xl group-hover:bg-white/15 transition-all duration-700" />
-        <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-44 h-44 bg-blue-400/10 rounded-full blur-2xl" />
-        
-        <svg className="absolute inset-0 w-full h-full opacity-10 pointer-events-none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M-50 120 C 50 60, 150 180, 400 90" stroke="white" strokeWidth="2.5" fill="none" />
-          <path d="M-50 150 C 70 80, 130 210, 400 120" stroke="white" strokeWidth="2" fill="none" />
-        </svg>
-
-        <div className="relative z-10 h-full flex flex-col justify-between">
-          {/* Card Top Block */}
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-[10px] font-mono tracking-widest text-blue-200/70 uppercase font-black">
-                T.U.T. PRIVATE RESERVE
-              </p>
-              <p className="text-[9px] font-mono tracking-[0.2em] text-amber-400 uppercase font-black mt-1">
-                {mode === 'debit' ? "SAVINGS PLATINUM" : "SECURED CAPITAL"}
-              </p>
-            </div>
-            
-            {/* Wireless & Shield Emblem */}
-            <div className="flex items-center gap-2.5">
-              <svg className="w-4 h-4 text-white/50" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10" strokeLinecap="round" />
-                <path d="M16 4a19.3 19.3 0 0 1 3 8 19.3 19.3 0 0 1-3 8" strokeLinecap="round" />
-                <path d="M8 8a9.3 9.3 0 0 1 1.5 4A9.3 9.3 0 0 1 8 16" strokeLinecap="round" />
-              </svg>
-              <div className="w-6 h-6 bg-white/10 rounded-md flex items-center justify-center border border-white/10 backdrop-blur-md">
-                <Shield className="w-3.5 h-3.5 text-white" />
-              </div>
-            </div>
-          </div>
-
-          {/* SIM Chip mockup */}
-          <div className="self-start my-1">
-            <div className="w-8 h-6 rounded-md bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 p-0.5 border border-amber-500/20 relative shadow-inner">
-              <div className="absolute inset-x-2 inset-y-1.5 border-l border-r border-amber-600/30" />
-              <div className="absolute inset-y-2 inset-x-1.5 border-t border-b border-amber-600/30" />
-            </div>
-          </div>
-
-          {/* Core Balance Info */}
-          <div className="text-left">
-            <span className="text-[9px] font-black uppercase tracking-widest text-blue-200/50">
-              {mode === 'debit' ? "Deposit & Savings" : "Outstanding Payable Debt"}
-            </span>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-sm font-black text-white/70">৳</span>
-              <h2 className="text-2xl font-black tracking-tight font-mono leading-none">
-                {mode === 'debit' ? profile.totalDeposit.toLocaleString() : profile.remainingDebt.toLocaleString()}
-              </h2>
-            </div>
-            {mode === 'credit' && (
-              <p className="text-[10px] font-black text-amber-400 uppercase tracking-wider mt-1">
-                Limit: <span className="text-white">৳ {(profile.borrowingLimit ?? 100000).toLocaleString()}</span>
-              </p>
-            )}
-          </div>
-
-          {/* Card Footer Block */}
-          <div className="flex justify-between items-end mt-3 border-t border-white/5 pt-2.5">
-            <div>
-              <p className="text-[9px] font-black text-blue-200/40 uppercase tracking-[0.12em] leading-none mb-1">
-                MEMBER ID
-              </p>
-              <p className="text-[10px] font-mono font-bold tracking-[0.1em] text-blue-100">
-                {formatCardNumber(profile.memberId)}
-              </p>
-            </div>
-            <div className="text-right">
-              <p className="text-[9px] font-black text-blue-200/40 uppercase tracking-[0.12em] leading-none mb-1">
-                CARDHOLDER
-              </p>
-              <p className="text-[9px] font-bold uppercase tracking-tight text-white truncate max-w-[120px]">
-                {profile.name}
-              </p>
-            </div>
-          </div>
-        </div>
-      </motion.div>
-    </div>
-  );
-};
-
 const DealCountdownBadge = () => {
   const [countdown, setCountdown] = useState({ h: 14, m: 32, s: 58 });
 
@@ -593,8 +458,8 @@ interface MemberDashboardProps {
   sendWorkflowNotification?: (type: string, email?: string, name?: string, meta?: any) => Promise<void>;
   onOpenNotifications?: () => void;
   unreadNotificationsCount?: number;
-  activeTab?: 'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets';
-  onTabChange?: (tab: 'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets') => void;
+  activeTab?: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets';
+  onTabChange?: (tab: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets') => void;
 }
 
 export function MemberDashboard({
@@ -623,7 +488,7 @@ export function MemberDashboard({
   activeTab,
   onTabChange
 }: MemberDashboardProps) {
-  const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets'>('dashboard');
+  const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const memberTab = activeTab ?? internalMemberTab;
 
   const [hideBalances, setHideBalances] = useState<boolean>(() => {
@@ -645,10 +510,9 @@ export function MemberDashboard({
   }, []);
 
   // Instant scroll reset on tab change prevents layout-vs-scroll stutter
-  const navigateTab = useCallback((newTab: 'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets') => {
+  const navigateTab = useCallback((newTab: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets') => {
     setVaultModalType(null);
     setShowCreditModal(false);
-    setShowCardSecurityModal(false);
     if (memberTab === newTab) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -666,7 +530,7 @@ export function MemberDashboard({
   // Listen for cross-component tab navigation (e.g. from Notification Center)
   useEffect(() => {
     const handleExternalTabNav = (e: Event) => {
-      const customEvent = e as CustomEvent<'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets'>;
+      const customEvent = e as CustomEvent<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>;
       if (customEvent.detail) {
         navigateTab(customEvent.detail);
       }
@@ -679,20 +543,10 @@ export function MemberDashboard({
   const pendingTransactions = useMemo(() => transactions.filter(t => t.status === 'pending'), [transactions]);
   const confirmedTransactions = useMemo(() => transactions.filter(t => t.status === 'confirmed'), [transactions]);
 
-  // Wallet & Card Management States
+  // Wallet & Waitlist Card Management States (Card Payment System paused)
   const [wallets, setWallets] = useState<any[]>([]);
   const [cards, setCards] = useState<any[]>([]);
   const [walletLoading, setWalletLoading] = useState(true);
-  const [tutCard, setTutCard] = useState<TutPayCardRecord | null>(null);
-  const [tutCardLoaded, setTutCardLoaded] = useState(false);
-  const [showCardSecurityModal, setShowCardSecurityModal] = useState(false);
-  const [pinGateOpen, setPinGateOpen] = useState(false);
-
-  useEffect(() => {
-    if (tutCardLoaded && !tutCard?.secretCodeHash) {
-      setPinGateOpen(true);
-    }
-  }, [tutCardLoaded, tutCard?.secretCodeHash]);
 
   useEffect(() => {
     if (!profile?.uid) return;
@@ -723,54 +577,26 @@ export function MemberDashboard({
       setWalletLoading(false);
     });
 
-    // Real-time listener for cards subcollection
+    // Real-time listener for Beta waitlist cards subcollection
     const cardsRef = collection(db, 'users', profile.uid, 'cards');
     const unsubscribeCards = onSnapshot(cardsRef, (snapshot) => {
-      const cardsList = snapshot.docs.map(docSnapshot => {
-        const data = docSnapshot.data();
-        let dateAddedObj = new Date();
-        if (data.dateAdded) {
-          if (typeof data.dateAdded.toDate === 'function') {
-            dateAddedObj = data.dateAdded.toDate();
-          } else {
-            dateAddedObj = new Date(data.dateAdded);
-          }
-        }
-        return {
-          id: docSnapshot.id,
-          ...data,
-          dateAdded: dateAddedObj
-        };
-      });
+      const cardsList = snapshot.docs.map(docSnapshot => ({
+        id: docSnapshot.id,
+        ...docSnapshot.data()
+      }));
       setCards(cardsList);
     }, (error) => {
-      console.error("Error listening to cards:", error);
-    });
-
-    // Real-time listener for payable T.U.T. Card security record
-    const tutCardRef = doc(db, 'tut_cards', profile.uid);
-    const unsubscribeTutCard = onSnapshot(tutCardRef, (snap) => {
-      if (snap.exists()) {
-        setTutCard(snap.data() as TutPayCardRecord);
-      } else {
-        setTutCard(null);
-      }
-      setTutCardLoaded(true);
-    }, (error) => {
-      console.warn("Notice listening to T.U.T. Card:", error);
-      setTutCardLoaded(true);
+      console.error("Error listening to beta cards:", error);
     });
 
     return () => {
       unsubscribeWallets();
       unsubscribeCards();
-      unsubscribeTutCard();
     };
   }, [profile?.uid]);
 
   const [copiedCouponId, setCopiedCouponId] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [cardMode, setCardMode] = useState<'debit' | 'credit'>('debit');
 
   // Vault specific & pending inspection states
   const [docSearch, setDocSearch] = useState('');
@@ -804,7 +630,7 @@ export function MemberDashboard({
   const [instantBuySuccess, setInstantBuySuccess] = useState(false);
   const [instantBuyError, setInstantBuyError] = useState<string | null>(null);
   const [showCancelConfirmModal, setShowCancelConfirmModal] = useState(false);
-  const [cardTextureMode, setCardTextureMode] = useState<'auto' | 'standard' | 'bronze' | 'silver' | 'gold'>('auto');
+  const [cardTextureMode, setCardTextureMode] = useState<'auto' | 'bronze' | 'silver' | 'gold'>('auto');
   const [lockedSheenTier, setLockedSheenTier] = useState<'bronze' | 'silver' | 'gold' | null>(null);
   const [targetSubscriptionTier, setTargetSubscriptionTier] = useState<'bronze' | 'silver' | 'gold' | undefined>(undefined);
 
@@ -828,130 +654,26 @@ export function MemberDashboard({
     setIsProcessingInstantBuy(true);
     setInstantBuyError(null);
     try {
-      const today = new Date();
-      let expiresAt = new Date();
-      
-      // If user has active subscription, extend from existing expiry date
-      if (profile.subscriptionStatus === 'active' && profile.subscriptionExpiresAt) {
-        const currentExp = new Date(profile.subscriptionExpiresAt);
-        if (currentExp > today) {
-          expiresAt = new Date(currentExp);
-        }
-      }
-      
-      // Add months
-      expiresAt.setMonth(expiresAt.getMonth() + monthsCount);
-      
-      // Calculate borrowing limit
-      let baseLimit = 500;
-      if (tier === 'silver') baseLimit = 1500;
-      if (tier === 'gold') baseLimit = 2500;
-      
-      const wasOnTime = today.getDate() <= 5;
-      const currentStreak = profile.continuousSubscriptionMonths || 0;
-      const newStreak = currentStreak + (wasOnTime ? monthsCount : 1);
-      if (newStreak >= 3) {
-        baseLimit += 500;
-      }
-      if (monthsCount === 12) {
-        baseLimit += 500; // Annual VIP loyalty bonus
-      }
-      
-      const newDeposit = Math.max(0, (profile.totalDeposit || 0) - pricing.price);
-      
-      // 1. Update user profile in Firestore
-      await updateDoc(doc(db, 'users', profile.uid), {
-        totalDeposit: newDeposit,
-        subscriptionStatus: 'active',
-        subscriptionTier: tier,
-        subscriptionExpiresAt: expiresAt.toISOString(),
-        continuousSubscriptionMonths: newStreak,
-        borrowingLimit: baseLimit,
-        autoRenewSubscription: true,
-        lastSubscriptionPaidAt: serverTimestamp()
-      });
-      
-      // 2. Add approved transaction with unified IDs
-      const subTrxId = `SUB-AUTO-${Date.now().toString(36).toUpperCase()}`;
-      const subMemoId = `TUT-SUB-${Date.now().toString().slice(-6)}`;
-      await addDoc(collection(db, 'transactions'), {
-        userId: profile.uid,
-        userName: profile.name,
-        type: 'subscription',
-        amount: pricing.price,
-        method: 'Account Balance',
-        accountNumber: profile.memberId || 'INTERNAL-WALLET',
-        transactionId: subTrxId,
-        memoId: subMemoId,
-        status: 'confirmed',
-        subscriptionTier: tier,
-        subscriptionMonths: monthsCount,
-        approvedAt: serverTimestamp(),
-        timestamp: serverTimestamp()
-      });
-      
-      // 3. Update system reserve
-      try {
-        const fundsDocRef = doc(db, 'system_controls', 'funds');
-        await setDoc(fundsDocRef, {
-          personalFund: increment(pricing.price),
-          subscriptionFund: increment(pricing.price),
-          totalReserve: increment(pricing.price),
-          lastUpdated: serverTimestamp()
-        }, { merge: true });
-
-        const reservesDocRef = doc(db, 'system_controls', 'reserves');
-        await setDoc(reservesDocRef, {
-          primaryTarget: increment(pricing.price),
-          subscriptionReserveContribution: increment(pricing.price),
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-      } catch (e) {
-        console.warn("Reserve funds sync note:", e);
-      }
-      
-      // 4. Record detailed subscription fee fund entry (which user paid)
-      try {
-        await addDoc(collection(db, 'subscription_funds'), {
-          userId: profile.uid,
-          userName: profile.name || 'Member',
-          userEmail: profile.email || '',
-          userPhone: profile.phone || '',
-          memberId: profile.memberId || 'N/A',
-          tier: tier,
-          tierName: tier === 'gold' ? 'Gold Sovereign' : tier === 'silver' ? 'Silver Executive' : 'Bronze',
-          amount: pricing.price,
-          durationMonths: monthsCount,
-          paymentMethod: 'Account Balance',
-          accountNumber: profile.memberId || 'INTERNAL-WALLET',
-          transactionId: subTrxId,
-          memoId: subMemoId,
-          allocatedToReserve: true,
-          reserveDestination: 'Main Zero-Usury Lending Liquidity Reserve',
-          status: 'confirmed',
-          timestamp: serverTimestamp(),
-          createdAt: new Date().toISOString()
+      if (tier === 'bronze') {
+        await updateDoc(doc(db, 'users', profile.uid), {
+          subscriptionStatus: 'active',
+          subscriptionTier: 'bronze',
+          borrowingLimit: 500,
+          updatedAt: serverTimestamp()
         });
-      } catch (e) {
-        console.warn("Subscription funds record note:", e);
+        setInstantBuySuccess(true);
+        setShowSubPaymentMode(false);
+        addToast?.('Charter Activated', 'Free Bronze charter activated! ৳500 BDT limit unlocked.', 'success');
+        return;
       }
 
-      // 5. Audit log
-      try {
-        await addDoc(collection(db, 'audit_logs'), {
-          action: 'instant_subscription_activated',
-          performedBy: profile.uid,
-          actorEmail: profile.email || 'member@tut.org',
-          userName: profile.name,
-          amount: pricing.price,
-          tier: tier,
-          timestamp: serverTimestamp()
-        });
-      } catch (e) {
-        console.warn("Audit log note:", e);
-      }
+      const idempotencyKey = `SUB_BAL_${profile.uid.slice(0, 6)}_${Date.now()}`;
+      const result = await purchaseSubscriptionWithBalanceViaApi({
+        tier,
+        durationMonths: monthsCount,
+        idempotencyKey
+      });
 
-      // 6. Email notification & Chief Admin copy
       if (sendWorkflowNotification) {
         sendWorkflowNotification(
           'subscription_confirmed',
@@ -965,17 +687,17 @@ export function MemberDashboard({
             amount: pricing.price,
             method: 'Account Balance',
             accountNumber: profile.memberId || 'INTERNAL-WALLET',
-            transactionId: subTrxId,
-            memoId: subMemoId,
+            transactionId: result.transactionRef,
+            memoId: result.memoId,
             subscriptionMonths: monthsCount
           }
         ).catch(() => {});
       }
-      
+
       setInstantBuySuccess(true);
       setShowSubPaymentMode(false);
       if (addToast) {
-        addToast('Charter Activated', `Congratulations! Your ${tier.toUpperCase()} tier is active! ৳${baseLimit.toLocaleString()} BDT limit unlocked.`, 'success');
+        addToast('Charter Activated', `Your ${tier.toUpperCase()} tier is verified! ৳${result.newBorrowLimit.toLocaleString()} BDT limit unlocked.`, 'success');
       }
     } catch (err: any) {
       console.error("Instant subscription purchase failed:", err);
@@ -1058,11 +780,6 @@ export function MemberDashboard({
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
-  const openCardSecurityPage = useCallback(() => {
-    setShowCardSecurityModal(true);
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, []);
-
   // Global Escape key listener for smart instant modal/sub-page dismissal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1072,7 +789,6 @@ export function MemberDashboard({
         else if (activeStoryModal) setActiveStoryModal(null);
         else if (activePromoVideoModal) setActivePromoVideoModal(null);
         else if (selectedDoc) setSelectedDoc(null);
-        else if (showCardSecurityModal) setShowCardSecurityModal(false);
         else if (showCreditModal) setShowCreditModal(false);
         else if (vaultModalType) setVaultModalType(null);
         else if (showTransferModal) setShowTransferModal(false);
@@ -1082,17 +798,17 @@ export function MemberDashboard({
         else if (showEditWalletModal) setShowEditWalletModal(false);
         else if (showAddCardModal) setShowAddCardModal(false);
         else if (showOtpModal) setShowOtpModal(false);
-        else if (showCancelConfirmModal) setShowCancelConfirmModal(false);
         else if (lockedSheenTier) setLockedSheenTier(null);
+        else if (showCancelConfirmModal) setShowCancelConfirmModal(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     selectedPendingTx, selectedDealMemo, activeStoryModal, activePromoVideoModal, selectedDoc,
-    showCardSecurityModal, showCreditModal, vaultModalType, showTransferModal, showQrModal, showPinModal,
+    showCreditModal, vaultModalType, showTransferModal, showQrModal, showPinModal,
     showAddWalletModal, showEditWalletModal, showAddCardModal, showOtpModal,
-    showCancelConfirmModal, lockedSheenTier
+    lockedSheenTier, showCancelConfirmModal
   ]);
 
   // Member Loan Summary using individual loan payment allocation engine
@@ -1612,63 +1328,49 @@ export function MemberDashboard({
     }
   };
 
-  // 6. Add Bank Card (Beta Waitlist)
+  // 6. Beta Waitlist Card Registration (Non-payable waitlist preview)
   const handleAddCard = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile?.uid) return;
-    
-    // Simple validation
-    const digitsOnly = addCardNumber.replace(/\s/g, '');
-    if (digitsOnly.length < 12 || digitsOnly.length > 19) {
-      showLocalToast("Invalid credit card number.", "danger");
+    const cleanDigits = addCardNumber.replace(/\D/g, '');
+    if (cleanDigits.length < 12) {
+      showLocalToast("Please enter a valid 16-digit waitlist card number.", "danger");
       return;
     }
     if (!addCardHolder.trim()) {
       showLocalToast("Cardholder name is required.", "danger");
       return;
     }
-    if (!/^\d{2}\/\d{2}$/.test(addCardExpiry)) {
-      showLocalToast("Expiry date must be in MM/YY format.", "danger");
-      return;
-    }
 
     try {
-      const last4 = digitsOnly.slice(-4);
-      // Mask card with standard banking bullet circles as requested
-      const maskedCard = `${addCardType === 'Visa' ? '4' : '5'}••• •••• •••• ${last4}`;
-
-      const cardPayload = {
-        cardType: addCardType,
-        holderName: addCardHolder.toUpperCase().trim(),
-        cardNumber: maskedCard,
-        expiryDate: addCardExpiry.trim(),
-        dateAdded: serverTimestamp()
-      };
-
-      await addDoc(collection(db, 'users', profile.uid, 'cards'), cardPayload);
+      await addDoc(collection(db, 'users', profile.uid, 'cards'), {
+        type: addCardType,
+        holderName: addCardHolder.trim().toUpperCase(),
+        last4: cleanDigits.slice(-4),
+        maskedNumber: `•••• •••• •••• ${cleanDigits.slice(-4)}`,
+        expiry: addCardExpiry.trim() || '12/28',
+        status: 'beta_waitlist',
+        createdAt: serverTimestamp()
+      });
       setShowAddCardModal(false);
-      
-      // Clear inputs
       setAddCardHolder('');
       setAddCardNumber('');
       setAddCardExpiry('');
-
-      showLocalToast("Your account has been added to the Visa/Mastercard Beta waitlist!", "success");
+      showLocalToast(`${addCardType} card registered for Bank Cards Protocol Beta waitlist.`, "success");
     } catch (err) {
-      console.error("Error adding card:", err);
-      showLocalToast("Could not submit card. Check security protocols.", "danger");
+      console.error("Error adding beta waitlist card:", err);
+      showLocalToast("Could not register card for Beta waitlist.", "danger");
     }
   };
 
-  // 7. Remove Card waitlist
   const handleRemoveCard = async (cardId: string) => {
     if (!profile?.uid) return;
-    if (!confirm("Remove this card from the Beta waitlist?")) return;
     try {
       await deleteDoc(doc(db, 'users', profile.uid, 'cards', cardId));
-      showLocalToast("Card waitlist entry cancelled.", "success");
+      showLocalToast("Waitlist card removed.", "info");
     } catch (err) {
-      console.error("Error removing card:", err);
+      console.error("Error removing beta card:", err);
+      showLocalToast("Failed to remove waitlist card.", "danger");
     }
   };
   
@@ -1957,7 +1659,7 @@ export function MemberDashboard({
       "space-y-4 pb-24 md:pb-8 text-left mx-auto px-1 sm:px-3 lg:px-4 relative",
       memberTab === 'partners'
         ? "w-full max-w-5xl xl:max-w-6xl"
-        : (memberTab === 'memos' || memberTab === 'subscription')
+        : (memberTab === 'memos' || memberTab === 'subscription' || memberTab === 'contributions')
           ? "w-full max-w-6xl xl:max-w-7xl"
           : memberTab === 'wallets'
             ? "w-full max-w-4xl xl:max-w-5xl"
@@ -1965,7 +1667,7 @@ export function MemberDashboard({
     )}>
       
       {/* Top Executive Banking Bar - Visible on Home (dashboard) tab when not inside a sub-page */}
-      {memberTab === 'dashboard' && !showCreditModal && !showCardSecurityModal && (() => {
+      {memberTab === 'dashboard' && !showCreditModal && (() => {
         const hour = new Date().getHours();
         const timeGreeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
         return (
@@ -2059,23 +1761,7 @@ export function MemberDashboard({
 
       {/* Dynamic Tab Panel Views */}
       <div key={memberTab} className="mt-1 min-h-[40vh] animate-fade-in">
-        {showCardSecurityModal && !(pinGateOpen && !tutCard?.secretCodeHash) ? (
-          <TutCardKeyModal
-            isOpen={true}
-            inlinePage={true}
-            backLabel={memberTab === 'wallets' ? 'Back to Wallets' : memberTab === 'memos' ? 'Back to My Vault' : 'Back'}
-            onClose={() => {
-              setShowCardSecurityModal(false);
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-            }}
-            mandatoryMode={false}
-            db={db}
-            user={auth.currentUser}
-            profile={profile}
-            tutCard={tutCard}
-            addToast={addToast}
-          />
-        ) : showCreditModal ? (
+        {showCreditModal ? (
           <CreditScoreModal
             isOpen={true}
             inlinePage={true}
@@ -2091,87 +1777,91 @@ export function MemberDashboard({
           />
         ) : (
         <>
-        {/* TAB 1: HOME (Dashboard, virtual card, toggles, recent activity) */}
+        {/* TAB 1: HOME (Dashboard, limits, actions, recent activity) */}
         {memberTab === 'dashboard' && (
           <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0 items-start">
-            {/* Left Executive Column: Virtual Card, Limits & Actions */}
+            {/* Left Executive Column: Virtual Balance Card, Limits & Actions */}
             <div className="lg:col-span-5 space-y-4">
-              {/* Card Finish Selector & Tier Upgrade */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 mb-1.5">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-medium text-slate-400 whitespace-nowrap">Card Finish</span>
-                <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-white/[0.08] text-[10px] font-semibold">
-                  {(['auto', 'bronze', 'silver', 'gold'] as const).map((mode) => {
-                    const tierRankMap: Record<string, number> = { standard: 0, bronze: 1, silver: 2, gold: 3 };
-                    const userCurrentTier = (profile.subscriptionTier || (profile.subscriptionStatus === 'active' ? 'bronze' : 'standard'));
-                    const isMaxTierUser = userCurrentTier === 'gold';
-                    const isLocked = mode !== 'auto' && !isMaxTierUser && (tierRankMap[mode] > tierRankMap[userCurrentTier]);
 
-                    const handleSheenClick = () => {
-                      if (mode === 'auto') {
-                        setCardTextureMode('auto');
-                        return;
-                      }
-                      if (isMaxTierUser || tierRankMap[mode] <= tierRankMap[userCurrentTier]) {
-                        setCardTextureMode(mode);
-                      } else {
-                        setLockedSheenTier(mode);
-                      }
-                    };
+            {/* Balance Card & Interactive Finish Selector */}
+            {(() => {
+              const activeTier = profile.subscriptionStatus === 'active' ? (profile.subscriptionTier || 'standard') : 'standard';
+              const unlockedModes: Array<'auto' | 'bronze' | 'silver' | 'gold'> = ['auto'];
+              if (activeTier === 'bronze' || activeTier === 'silver' || activeTier === 'gold') unlockedModes.push('bronze');
+              if (activeTier === 'silver' || activeTier === 'gold') unlockedModes.push('silver');
+              if (activeTier === 'gold') unlockedModes.push('gold');
 
-                    return (
+              const resolvedCardTier: 'gold' | 'silver' | 'bronze' | 'standard' =
+                cardTextureMode === 'auto'
+                  ? (profile.subscriptionTier === 'gold' || profile.subscriptionTier === 'silver' || profile.subscriptionTier === 'bronze'
+                      ? profile.subscriptionTier
+                      : 'standard')
+                  : cardTextureMode;
+
+              return (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-semibold text-slate-400 mr-0.5">Card Finish:</span>
+                      {(['auto', 'bronze', 'silver', 'gold'] as const).map((mode) => {
+                        const isUnlocked = unlockedModes.includes(mode);
+                        const isSelected = cardTextureMode === mode;
+                        const label = mode === 'auto' ? 'Auto' : mode === 'bronze' ? 'Bronze' : mode === 'silver' ? 'Silver' : 'Gold';
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              if (!isUnlocked && mode !== 'auto') {
+                                setLockedSheenTier(mode);
+                                return;
+                              }
+                              setCardTextureMode(mode);
+                            }}
+                            className={cn(
+                              "px-2.5 py-1 rounded-lg text-[10.5px] font-semibold transition-all inline-flex items-center gap-1 cursor-pointer border",
+                              isSelected
+                                ? "bg-amber-500/15 text-[#EAD39C] border-amber-500/40 shadow-sm"
+                                : isUnlocked
+                                ? "bg-slate-900/70 text-slate-300 border-white/[0.08] hover:border-white/20 hover:text-white"
+                                : "bg-slate-950/60 text-slate-500 border-white/[0.05] hover:border-amber-500/25 hover:text-slate-300"
+                            )}
+                          >
+                            {!isUnlocked && <Lock className="w-2.5 h-2.5 text-slate-500" />}
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {profile.subscriptionStatus !== 'active' && (
                       <button
-                        key={mode}
                         type="button"
-                        onClick={handleSheenClick}
-                        className={cn(
-                          "px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 capitalize",
-                          cardTextureMode === mode
-                            ? "bg-slate-800 text-white shadow-xs border border-white/10"
-                            : isLocked
-                            ? "text-slate-500 hover:text-[#DFC07C]"
-                            : "text-slate-400 hover:text-white"
-                        )}
-                        title={isLocked ? `Upgrade to ${mode} to unlock finish` : undefined}
+                        onClick={() => setMemberTab('subscription')}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EAD39C] hover:text-amber-200 transition-colors cursor-pointer"
                       >
-                        <span>{mode === 'auto' ? 'Auto' : mode}</span>
-                        {isLocked && <Lock className="w-2.5 h-2.5 text-[#C8A65E]/80" />}
+                        <Crown className="w-3 h-3 text-[#DFC07C]" />
+                        <span>Unlock Tiers</span>
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {profile.subscriptionStatus !== 'active' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTargetSubscriptionTier(undefined);
-                    setMemberTab('subscription');
-                  }}
-                  className="text-[10px] font-semibold text-[#EAD39C] hover:text-white flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Crown className="w-3 h-3 text-[#DFC07C]" />
-                  <span>Unlock Tiers</span>
-                </button>
-              )}
-            </div>
+                    )}
+                  </div>
 
-            {/* Premium Banking Virtual Card with Tier Textures */}
-            <BankingTierCard
-              tier={cardTextureMode === 'auto' ? (profile.subscriptionTier || 'standard') : cardTextureMode}
-              status={profile.subscriptionStatus}
-              name={profile.name}
-              memberId={profile.memberId}
-              memberUid={profile.uid}
-              totalDeposit={profile.totalDeposit}
-              remainingDebt={profile.remainingDebt}
-              subscriptionExpiresAt={profile.subscriptionExpiresAt}
-              tutCard={tutCard}
-              showDetailsToggle={true}
-              hideBalances={hideBalances}
-              onCardClick={() => setMemberTab('subscription')}
-              onManageSecurity={() => setMemberTab('memos')}
-            />
+                  <BankingTierCard
+                    tier={resolvedCardTier}
+                    status={profile.subscriptionStatus}
+                    name={profile.name}
+                    memberId={profile.memberId}
+                    memberUid={profile.uid}
+                    totalDeposit={profile.totalDeposit || 0}
+                    remainingDebt={remainingDebtVal}
+                    subscriptionExpiresAt={profile.subscriptionExpiresAt}
+                    showDetailsToggle={true}
+                    hideBalances={hideBalances}
+                    onCardClick={() => setMemberTab('subscription')}
+                  />
+                </div>
+              );
+            })()}
 
             {/* Membership & Limits Box - Smart Color-Changing Borrowing Limit System */}
             {(() => {
@@ -2419,61 +2109,8 @@ export function MemberDashboard({
             </a>
             </div>
 
-            {/* Right Operations Column: Financial Snapshot, Pending Queue & Activity Ledger */}
+            {/* Right Operations Column: Pending Queue & Activity Ledger */}
             <div className="lg:col-span-7 space-y-4">
-            {/* Compact Financial Position Strip */}
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => onRequestAction('deposit')}
-                className="p-3 rounded-2xl bg-[#0B1222] border border-white/[0.07] hover:border-emerald-500/35 text-left transition-colors cursor-pointer group tap-interactive"
-              >
-                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Vault Balance</span>
-                <p className="text-sm sm:text-base font-extrabold text-emerald-400 font-mono tabular-nums mt-0.5 truncate">
-                  {hideBalances ? '৳ •••••' : `৳${totalDepositsVal.toLocaleString()}`}
-                </p>
-                <span className="text-[10px] text-slate-400 group-hover:text-emerald-300 transition-colors inline-flex items-center gap-0.5 mt-0.5">
-                  Add funds <ChevronRight className="w-2.5 h-2.5" />
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onRequestAction(remainingDebtVal > 0 ? 'pay_due' : 'loan')}
-                className={cn(
-                  "p-3 rounded-2xl bg-[#0B1222] border text-left transition-colors cursor-pointer group tap-interactive",
-                  remainingDebtVal > 0
-                    ? "border-amber-500/25 hover:border-amber-400/50"
-                    : "border-white/[0.07] hover:border-blue-500/35"
-                )}
-              >
-                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Active Debt</span>
-                <p className={cn(
-                  "text-sm sm:text-base font-extrabold font-mono tabular-nums mt-0.5 truncate",
-                  remainingDebtVal > 0 ? "text-amber-300" : "text-slate-200"
-                )}>
-                  {hideBalances ? '৳ •••••' : `৳${remainingDebtVal.toLocaleString()}`}
-                </p>
-                <span className="text-[10px] text-slate-400 group-hover:text-white transition-colors inline-flex items-center gap-0.5 mt-0.5 truncate max-w-full">
-                  {remainingDebtVal > 0 ? repaymentDueMeta.label : 'Clear · Zero due'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onRequestAction('loan')}
-                className="p-3 rounded-2xl bg-[#0B1222] border border-white/[0.07] hover:border-blue-500/35 text-left transition-colors cursor-pointer group tap-interactive"
-              >
-                <span className="text-[10.5px] font-medium text-slate-400 block truncate">Borrow Limit</span>
-                <p className="text-sm sm:text-base font-extrabold text-blue-400 font-mono tabular-nums mt-0.5 truncate">
-                  {hideBalances ? '৳ •••••' : `৳${availableLimitVal.toLocaleString()}`}
-                </p>
-                <span className="text-[10px] text-slate-400 group-hover:text-blue-300 transition-colors inline-flex items-center gap-0.5 mt-0.5">
-                  Request loan <ChevronRight className="w-2.5 h-2.5" />
-                </span>
-              </button>
-            </div>
-
             {/* Awaiting Pending Verification Queue */}
             {pendingTransactions.length > 0 && (
               <div className="space-y-2">
@@ -2831,66 +2468,6 @@ export function MemberDashboard({
                   <span className="text-[9px] font-bold text-purple-300 underline uppercase tracking-wider hidden sm:inline ml-1">Details →</span>
                 </div>
               </div>
-
-              {/* 2. CARD KEY MANAGEMENT SECTION (DIRECTLY UNDER REPAYMENT CARD) */}
-              {(() => {
-                const pan =
-                  tutCard?.cardNumber || deriveDeterministicCardNumber(profile.uid, profile.memberId);
-                const last4 = pan.slice(-4);
-                const hasPin = Boolean(tutCard?.secretCodeHash);
-                return (
-                  <div className="gold-rim-card p-4 rounded-xl transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={cn(
-                          'w-9 h-9 rounded-xl border flex items-center justify-center shrink-0',
-                          tutCard?.isFrozen
-                            ? 'bg-rose-500/12 border-rose-500/35 text-rose-400'
-                            : 'bg-[#DFC07C]/15 border-[#DFC07C]/35 text-[#EAD39C]'
-                        )}
-                      >
-                        <KeyRound className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <h3 className="font-bold text-white tracking-tight">Card Key Management</h3>
-                          <span aria-hidden="true" className="text-slate-600">·</span>
-                          <span className="font-mono tabular-nums text-[11px] text-slate-300">
-                            •••• {last4}
-                          </span>
-                          <span aria-hidden="true" className="text-slate-600">·</span>
-                          <span
-                            className={cn(
-                              'text-[11px] font-semibold',
-                              tutCard?.isFrozen
-                                ? 'text-rose-400'
-                                : hasPin
-                                ? 'text-emerald-400'
-                                : 'text-[#EAD39C]'
-                            )}
-                          >
-                            {tutCard?.isFrozen ? 'Frozen' : hasPin ? 'PIN Active & Locked' : 'PIN Required'}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {hasPin
-                            ? `Per-transaction cap ৳${(tutCard?.perTxLimit || 50000).toLocaleString()} · Direct overwrite locked, smart recovery available`
-                            : 'Set your mandatory 6-digit Card PIN and save a Master Recovery Key'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={openCardSecurityPage}
-                      className="w-full sm:w-auto py-2 px-4 rounded-xl gold-cta-gradient text-[#090E1A] text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap"
-                    >
-                      <span>{hasPin ? 'Manage Key & Recovery' : 'Set Card PIN'}</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })()}
 
               {/* Grid 1: 3-COLUMN STATS OVERVIEW (TOTAL LOAN, TOTAL DEPOSITS, CREDIT SCORE) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -4063,7 +3640,18 @@ export function MemberDashboard({
             addToast={addToast || ((title: string, msg: string, type: any) => console.log(title, msg, type))}
             sendWorkflowNotification={sendWorkflowNotification}
             onRequestAction={onRequestAction}
+            onOpenContributions={() => navigateTab('contributions')}
             initialTier={targetSubscriptionTier}
+          />
+        )}
+
+        {/* TAB 3B: CONTRIBUTION & RECOGNITION HUB */}
+        {memberTab === 'contributions' && (
+          <ContributionRecognitionView
+            profile={profile}
+            onBack={() => setMemberTab('dashboard')}
+            onOpenSubscription={() => navigateTab('subscription')}
+            addToast={addToast}
           />
         )}
 
@@ -5334,10 +4922,10 @@ export function MemberDashboard({
               </motion.div>
             )}
 
-            {/* Dual Column Layout */}
+            {/* 2-Column Split Layout on Desktop */}
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
               
-              {/* LEFT COLUMN: ACTIVE DIGITAL WALLETS (bKash / Nagad only) */}
+              {/* ACTIVE DIGITAL WALLETS (bKash / Nagad) */}
               <div className="bg-slate-900/40 border border-white/5 rounded-3xl p-6 space-y-5">
                 <div className="flex items-center justify-between border-b border-white/5 pb-3">
                   <div className="flex items-center gap-2.5">
@@ -5505,140 +5093,74 @@ export function MemberDashboard({
                 </div>
               </div>
 
-              {/* RIGHT COLUMN: BANK CARDS (BETA WAITLIST SECTION) */}
-              <div className="bg-slate-900/40 border border-white/5 rounded-3xl p-6 space-y-5">
+              {/* BANK CARDS PROTOCOL (BETA / COMING SOON) */}
+              <div className="bg-slate-900/40 border border-white/5 rounded-3xl p-6 space-y-5 relative overflow-hidden">
                 <div className="flex items-center justify-between border-b border-white/5 pb-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400 shadow-inner">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shadow-inner">
                       <CreditCard className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight">Bank Cards Protocol</h3>
-                        <span className="text-[7.5px] font-black text-amber-400 uppercase tracking-widest bg-amber-500/15 px-1.5 py-0.5 rounded leading-none border border-amber-500/20">BETA</span>
-                      </div>
-                      <p className="text-[8px] text-slate-500 font-bold uppercase tracking-widest leading-none mt-0.5">International Visa/Mastercard Integration</p>
+                      <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight">Bank Cards Protocol</h3>
+                      <p className="text-[8px] text-slate-500 font-bold uppercase tracking-widest leading-none mt-0.5">Visa · Mastercard global settlement</p>
                     </div>
                   </div>
-                  <span className="text-[8px] font-mono text-amber-500 font-extrabold uppercase tracking-widest">COMING SOON</span>
-                </div>
-
-                {/* Active Payable T.U.T. Card Security Shortcut */}
-                <div className="p-4 bg-emerald-500/10 border border-emerald-500/25 rounded-2xl flex items-center justify-between gap-3 text-left">
-                  <div className="flex items-start gap-3">
-                    <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <h4 className="text-[11px] font-black text-emerald-300 uppercase tracking-wider leading-none">
-                        T.U.T. Member Card & Wallet Pay Active
-                      </h4>
-                      <p className="text-[10px] text-slate-300 font-semibold leading-normal">
-                        Your 16-digit T.U.T. Card is live for paying partner apps using your Card Number & 6-digit Secret Code or direct Wallet balance.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openCardSecurityPage}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 cursor-pointer transition-colors"
-                  >
-                    Manage Card
-                  </button>
-                </div>
-
-                {/* Professional Beta restriction notification banner */}
-                <div className="p-4 bg-amber-500/5 border border-amber-500/15 rounded-2xl flex gap-3 text-left">
-                  <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <h4 className="text-[10.5px] font-black text-amber-400 uppercase tracking-wider leading-none">External Bank Cards Beta</h4>
-                    <p className="text-[10px] text-slate-300 font-bold leading-normal">
-                      Third-party Visa/Mastercard linking is in waitlist Beta. Use your T.U.T. Card above for instant verified transactions.
-                    </p>
-                  </div>
+                  <span className="text-[8px] font-black text-amber-400 uppercase tracking-widest bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/25">
+                    BETA · COMING SOON
+                  </span>
                 </div>
 
                 <div className="space-y-4">
-                  {cards.length === 0 ? (
-                    <div className="py-12 text-center bg-slate-950/20 border border-dashed border-white/5 rounded-3xl space-y-3">
-                      <CreditCard className="w-8 h-8 text-slate-600 mx-auto" />
-                      <p className="text-[10.5px] text-slate-400 font-bold">No debit or credit cards linked</p>
-                      <button
-                        onClick={() => setShowAddCardModal(true)}
-                        className="px-4 py-2 bg-orange-500/10 border border-orange-500/20 hover:bg-orange-500/25 text-orange-400 font-black text-[9px] uppercase tracking-widest rounded-xl transition-all cursor-pointer"
-                      >
-                        Join Beta Waitlist
-                      </button>
+                  <div className="p-4 rounded-2xl bg-slate-950/60 border border-amber-500/15 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-blue-600/20 border border-blue-500/30 text-[9px] font-black text-blue-300 tracking-wider">VISA</span>
+                        <span className="px-2 py-0.5 rounded bg-rose-600/20 border border-rose-500/30 text-[9px] font-black text-rose-300 tracking-wider">MASTERCARD</span>
+                      </div>
+                      <span className="text-[8.5px] font-mono text-slate-400 uppercase">Restricted Beta</span>
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {cards.map((c) => {
-                        const isVisa = c.cardType === 'Visa';
-                        return (
-                          <div 
-                            key={c.id}
-                            className="h-32 rounded-2xl p-4.5 flex flex-col justify-between relative overflow-hidden shadow-xl border border-white/10 group select-none"
-                            style={{
-                              background: isVisa 
-                                ? 'linear-gradient(135deg, #091a45 0%, #163c96 50%, #06102b 100%)' 
-                                : 'linear-gradient(135deg, #1f1406 0%, #3e2608 50%, #120b02 100%)'
-                            }}
-                          >
-                            {/* Card Chip decoration */}
-                            <div className="absolute top-4 left-4 w-7 h-5.5 rounded bg-amber-500/25 border border-amber-400/25 flex items-center justify-center overflow-hidden">
-                              <div className="grid grid-cols-3 gap-[1px] w-full h-full p-0.5 opacity-60">
-                                <div className="border-r border-amber-400/20"></div>
-                                <div className="border-r border-amber-400/20"></div>
-                                <div></div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Third-party Visa & Mastercard linking is currently in waitlist Beta. Please use your verified bKash or Nagad wallets for instant deposits and withdrawals.
+                    </p>
+                  </div>
+
+                  {cards.length > 0 && (
+                    <div className="space-y-2.5">
+                      {cards.map((c) => (
+                        <div key={c.id} className="rounded-2xl bg-slate-950/40 border border-white/10 p-3.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center text-amber-300 shrink-0">
+                              <CreditCard className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-black text-white">{c.type || 'Card'}</span>
+                                <span className="text-[8px] font-bold uppercase tracking-wider text-amber-400 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded">Waitlist</span>
                               </div>
+                              <p className="text-[10px] font-mono text-slate-400 truncate mt-0.5">{c.maskedNumber || `•••• ${c.last4 || '0000'}`} · {c.holderName}</p>
                             </div>
-
-                            {/* Watermark branding */}
-                            <div className="absolute -bottom-10 -right-10 w-28 h-28 bg-white/5 rounded-full blur-xl group-hover:scale-110 transition-transform pointer-events-none" />
-
-                            {/* Beta label on upper right */}
-                            <div className="flex justify-between items-start self-end leading-none">
-                              <span className="text-[8px] font-black text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded border border-amber-500/20 select-none uppercase tracking-widest">BETA</span>
-                            </div>
-
-                            {/* Masked Card Number */}
-                            <div className="text-left font-mono font-black text-[13px] text-white tracking-widest my-2 drop-shadow-md select-none">
-                              {c.cardNumber}
-                            </div>
-
-                            {/* Holder & Expiry details */}
-                            <div className="flex justify-between items-end border-t border-white/5 pt-2 select-none">
-                              <div className="text-left min-w-0">
-                                <span className="text-[6.5px] font-black text-white/45 uppercase tracking-widest block leading-none">Cardholder</span>
-                                <span className="text-[9.5px] font-mono font-black text-white truncate block uppercase leading-none mt-1">{c.holderName}</span>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <span className="text-[6.5px] font-black text-white/45 uppercase tracking-widest block leading-none">Expires</span>
-                                <span className="text-[9.5px] font-mono font-black text-white block leading-none mt-1">{c.expiryDate}</span>
-                              </div>
-                            </div>
-
-                            {/* Unlink Beta Waitlist trigger */}
-                            <button
-                              onClick={() => handleRemoveCard(c.id)}
-                              className="absolute top-2 right-2 w-5 h-5 rounded-full bg-slate-950/40 hover:bg-rose-500/20 border border-white/5 hover:border-rose-500/30 text-slate-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer text-[9px] font-bold"
-                              title="Cancel waitlist status"
-                            >
-                              ✕
-                            </button>
                           </div>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCard(c.id)}
+                            className="p-1.5 text-slate-500 hover:text-rose-400 transition-colors cursor-pointer"
+                            title="Remove from waitlist"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
 
-                  {/* Join Beta Waitlist Dotted trigger */}
                   <button
+                    type="button"
                     onClick={() => setShowAddCardModal(true)}
-                    className="w-full py-5 border-2 border-dashed border-white/5 hover:border-orange-500/20 hover:bg-orange-500/[0.01] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none"
+                    className="w-full py-4 border-2 border-dashed border-amber-500/20 hover:border-amber-500/40 hover:bg-amber-500/[0.03] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none"
                   >
-                    <Plus className="w-5 h-5 text-orange-400/60" />
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Join Bank Cards Waitlist</span>
+                    <Plus className="w-4 h-4 text-amber-400/75" />
+                    <span className="text-[10px] font-black uppercase tracking-widest text-amber-300">Join Bank Cards Beta Waitlist</span>
                   </button>
-
                 </div>
               </div>
 
@@ -5912,7 +5434,7 @@ export function MemberDashboard({
               )}
             </AnimatePresence>
 
-            {/* ADD BANK CARD (BETA) MODAL */}
+            {/* ADD BETA WAITLIST CARD MODAL */}
             <AnimatePresence>
               {showAddCardModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-md">
@@ -5923,6 +5445,7 @@ export function MemberDashboard({
                     className="relative w-full max-w-sm bg-slate-900 border border-white/10 rounded-3xl p-6 space-y-4 shadow-2xl text-left"
                   >
                     <button
+                      type="button"
                       onClick={() => setShowAddCardModal(false)}
                       className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
                     >
@@ -5930,104 +5453,76 @@ export function MemberDashboard({
                     </button>
 
                     <div className="flex items-center gap-2 border-b border-white/5 pb-3">
-                      <div className="w-7 h-7 rounded-lg bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400">
+                      <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
                         <CreditCard className="w-4 h-4" />
                       </div>
                       <div>
-                        <h4 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight">Join Bank Card Beta</h4>
-                        <p className="text-[8px] text-slate-500 font-bold uppercase tracking-widest mt-0.5">International Gateway Waitlist Registration</p>
+                        <h4 className="text-xs sm:text-sm font-black text-white uppercase tracking-tight">Bank Cards Beta Waitlist</h4>
+                        <p className="text-[8px] text-slate-500 font-bold uppercase tracking-widest mt-0.5">Reserve priority protocol onboarding</p>
                       </div>
                     </div>
 
-                    <form onSubmit={handleAddCard} className="space-y-4 font-sans">
-                      {/* Card Type */}
-                      <div className="space-y-1.5">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Card Issuer</label>
-                        <div className="grid grid-cols-2 gap-3">
+                    <form onSubmit={handleAddCard} className="space-y-3.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['Visa', 'Mastercard'] as const).map((cardNet) => (
                           <button
+                            key={cardNet}
                             type="button"
-                            onClick={() => setAddCardType('Visa')}
+                            onClick={() => setAddCardType(cardNet)}
                             className={cn(
-                              "py-2.5 rounded-xl border font-black text-[10.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer",
-                              addCardType === 'Visa' 
-                                ? "bg-sky-500/15 border-sky-500/40 text-sky-400" 
-                                : "bg-slate-950 border-white/5 text-slate-400 hover:border-white/10"
+                              "py-2.5 rounded-xl border text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
+                              addCardType === cardNet
+                                ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
+                                : "bg-slate-950 border-white/10 text-slate-400 hover:text-white"
                             )}
                           >
-                            Visa
+                            {cardNet}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setAddCardType('Mastercard')}
-                            className={cn(
-                              "py-2.5 rounded-xl border font-black text-[10.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer",
-                              addCardType === 'Mastercard' 
-                                ? "bg-amber-500/15 border-amber-500/40 text-amber-500" 
-                                : "bg-slate-950 border-white/5 text-slate-400 hover:border-white/10"
-                            )}
-                          >
-                            Mastercard
-                          </button>
-                        </div>
+                        ))}
                       </div>
 
-                      {/* Cardholder Name */}
                       <div className="space-y-1">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Cardholder Name (Uppercase)</label>
+                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Cardholder Name</label>
                         <input
                           type="text"
                           required
                           value={addCardHolder}
                           onChange={(e) => setAddCardHolder(e.target.value)}
-                          placeholder="TASIN ULLAH TUSHER"
-                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white font-mono font-black uppercase tracking-wide focus:outline-none focus:border-orange-500 transition-all placeholder:text-slate-700"
+                          placeholder="FULL LEGAL NAME"
+                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white font-bold uppercase focus:outline-none focus:border-amber-500"
                         />
                       </div>
 
-                      {/* Card Number */}
                       <div className="space-y-1">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">16-Digit Card Number</label>
+                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Card Number (Waitlist Reference)</label>
                         <input
                           type="text"
                           required
                           maxLength={19}
                           value={addCardNumber}
-                          onChange={(e) => {
-                            // Automatically format card digits in clusters of 4
-                            let v = e.target.value.replace(/\D/g, '');
-                            let formatted = v.match(/.{1,4}/g)?.join(' ') || v;
-                            setAddCardNumber(formatted);
-                          }}
-                          placeholder="4111 2222 3333 4444"
-                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono font-black text-white focus:outline-none focus:border-orange-500 transition-all placeholder:text-slate-700"
+                          onChange={(e) => setAddCardNumber(e.target.value.replace(/[^\d\s]/g, ''))}
+                          placeholder="4532 •••• •••• 1234"
+                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-500"
                         />
                       </div>
 
-                      {/* Expiry MM/YY */}
                       <div className="space-y-1">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Expiry Date (MM/YY)</label>
+                        <label className="text-[9px] font-black uppercase tracking-widest text-slate-400">Expiry (MM/YY)</label>
                         <input
                           type="text"
-                          required
                           maxLength={5}
                           value={addCardExpiry}
-                          onChange={(e) => {
-                            let v = e.target.value.replace(/\D/g, '');
-                            if (v.length > 2) {
-                              v = v.slice(0, 2) + '/' + v.slice(2, 4);
-                            }
-                            setAddCardExpiry(v);
-                          }}
-                          placeholder="09/30"
-                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono font-black text-white focus:outline-none focus:border-orange-500 transition-all placeholder:text-slate-700"
+                          onChange={(e) => setAddCardExpiry(e.target.value)}
+                          placeholder="12/28"
+                          className="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-500"
                         />
                       </div>
 
                       <button
                         type="submit"
-                        className="w-full py-3.5 bg-orange-600 hover:bg-orange-500 text-white font-black text-[10px] uppercase tracking-widest rounded-2xl transition-all shadow-md cursor-pointer mt-2"
+                        className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-slate-950 font-black text-[10px] uppercase tracking-widest rounded-2xl transition-all cursor-pointer"
                       >
-                        Register Waitlist Position
+                        Register Beta Waitlist
                       </button>
                     </form>
                   </motion.div>
@@ -6228,7 +5723,7 @@ export function MemberDashboard({
                     </button>
                   )}
 
-                  {/* Action 4: Download Card */}
+                  {/* Action 4: Download Certificate */}
                   <button
                     onClick={() => {
                       setSelectedDoc({
@@ -6259,7 +5754,7 @@ export function MemberDashboard({
                     <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Change<br />PIN</span>
                   </button>
 
-                  {/* Action 6: Manage Wallets */}
+                  {/* Action 6: Manage Wallets & Beta Cards */}
                   <button
                     onClick={() => setMemberTab('wallets')}
                     className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-pink-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
@@ -6616,7 +6111,7 @@ export function MemberDashboard({
                       <CreditCard className="w-4 h-4" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Manage Accounts & Documents</div>
+                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Manage Accounts & Cards</div>
                       <div className="text-[9px] text-slate-400 font-medium">Cards · Linked bank accounts</div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
@@ -7007,23 +6502,20 @@ export function MemberDashboard({
                           </button>
                         </div>
 
-                        {/* Option 3: Card */}
+                        {/* Option 3: Bank Cards Waitlist */}
                         <div className="p-3.5 rounded-2xl bg-slate-950/50 border border-white/5 flex items-center justify-between">
-                          <div className="flex items-center gap-2.5 opacity-50">
-                            <span className="w-6 h-6 rounded bg-slate-800 flex items-center justify-center text-white text-[9px] font-black">💳</span>
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-6 h-6 rounded bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                              <CreditCard className="w-3.5 h-3.5" />
+                            </span>
                             <div>
                               <p className="text-[10px] font-black text-white leading-none">Visa / Mastercard Card</p>
-                              <p className="text-[8px] font-mono text-slate-500 mt-1">No Card Connected</p>
+                              <p className="text-[8px] font-mono text-slate-500 mt-1">Beta Waitlist Protocol</p>
                             </div>
                           </div>
-                          <button
-                            onClick={() => {
-                              if (addToast) addToast('Gateway Tier Notice', 'Credit card gateway is currently restricted to T.U.T Gold Elite Tier members. Standard tier must use local wallets.', 'warning');
-                            }}
-                            className="text-[7.5px] font-black text-slate-400 bg-white/5 border border-white/5 hover:bg-white/10 px-2 py-1 rounded leading-none cursor-pointer"
-                          >
+                          <span className="text-[7.5px] font-black text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded leading-none">
                             RESTRICTED
-                          </button>
+                          </span>
                         </div>
                       </div>
 
@@ -7055,6 +6547,7 @@ export function MemberDashboard({
           { id: 'dashboard', label: 'Home', icon: Home },
           { id: 'memos', label: 'Vault', icon: FileText, badge: pendingTransactions.length },
           { id: 'subscription', label: 'Premium', icon: Award },
+          { id: 'contributions', label: 'Impact', icon: Trophy },
           { id: 'partners', label: 'Deals', icon: Briefcase },
           { id: 'profile', label: 'Profile', icon: User }
         ].map(item => {
@@ -7066,7 +6559,7 @@ export function MemberDashboard({
               type="button"
               onClick={() => navigateTab(item.id as any)}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 min-h-[48px] px-3 transition-colors relative cursor-pointer text-center min-w-[60px] tap-interactive rounded-xl",
+                "flex flex-col items-center justify-center gap-1 min-h-[48px] px-1.5 transition-colors relative cursor-pointer text-center min-w-[50px] tap-interactive rounded-xl",
                 isSelected ? "text-blue-400 bg-blue-500/10" : "text-slate-400 hover:text-slate-200"
               )}
             >
@@ -7318,64 +6811,6 @@ export function MemberDashboard({
         )}
       </Modal>
 
-      {/* Locked Tier Sheen Upgrade Prompt Modal */}
-      <AnimatePresence>
-        {lockedSheenTier && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="w-full max-w-sm rounded-2xl bg-slate-950 border border-white/10 p-5 shadow-2xl space-y-4 text-center"
-            >
-              <div className="w-12 h-12 rounded-xl bg-slate-900 border border-white/10 mx-auto flex items-center justify-center">
-                <TierEmblem tier={lockedSheenTier} size={28} />
-              </div>
-              <div className="space-y-1">
-                <span
-                  className={`text-[10px] font-black uppercase tracking-widest font-mono ${
-                    lockedSheenTier === 'gold'
-                      ? 'text-[#EAD39C]'
-                      : lockedSheenTier === 'silver'
-                        ? 'text-slate-300'
-                        : 'text-[#E6BFA0]'
-                  }`}
-                >
-                  Tier Upgrade Required
-                </span>
-                <h3 className="text-base font-black text-white uppercase">
-                  Unlock {lockedSheenTier === 'gold' ? 'Sovereign Gold' : lockedSheenTier === 'silver' ? 'Executive Silver' : 'Bronze Reserve'} Finish
-                </h3>
-                <p className="text-xs text-slate-300">
-                  This card finish and its authorized credit limit of <strong className="text-emerald-400 font-mono">৳{lockedSheenTier === 'gold' ? '2,500' : lockedSheenTier === 'silver' ? '1,500' : '500'} BDT</strong> require an active {lockedSheenTier.toUpperCase()} membership plan.
-                </p>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTargetSubscriptionTier(lockedSheenTier);
-                    setLockedSheenTier(null);
-                    setMemberTab('subscription');
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-[0_4px_16px_rgba(37,99,235,0.3)] cursor-pointer"
-                >
-                  <span>Upgrade to {lockedSheenTier.toUpperCase()}</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLockedSheenTier(null)}
-                  className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white font-bold text-xs uppercase transition-colors cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
       <AnimatePresence>
         {showCancelConfirmModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in">
@@ -7426,29 +6861,64 @@ export function MemberDashboard({
         )}
       </AnimatePresence>
 
-      {/* Initial Card PIN Verification Loading Guard */}
-      {!tutCardLoaded && (
-        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center gap-3">
-          <div className="w-6 h-6 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-medium text-slate-300">Verifying card security...</p>
-        </div>
-      )}
+      {/* Locked Tier Sheen Upgrade Prompt Modal */}
+      <AnimatePresence>
+        {lockedSheenTier && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              className="relative w-full max-w-md bg-[#0B1222] border border-amber-500/25 rounded-3xl p-6 shadow-2xl space-y-4 text-left"
+            >
+              <button
+                type="button"
+                onClick={() => setLockedSheenTier(null)}
+                className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
 
-      {/* Mandatory Initial Card PIN Gate (blocks until 6-digit PIN is activated once) */}
-      <TutCardKeyModal
-        isOpen={pinGateOpen}
-        onClose={() => {
-          if (!tutCard?.secretCodeHash) return;
-          setPinGateOpen(false);
-        }}
-        mandatoryMode={tutCardLoaded && !tutCard?.secretCodeHash}
-        onSignOut={() => signOut(auth)}
-        db={db}
-        user={auth.currentUser}
-        profile={profile}
-        tutCard={tutCard}
-        addToast={addToast}
-      />
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
+                  <TierEmblem tier={lockedSheenTier} size={28} />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">Locked Balance Card Finish</span>
+                  <h4 className="text-base font-black text-white capitalize tracking-tight">
+                    {lockedSheenTier === 'gold' ? 'Gold Sovereign Finish' : lockedSheenTier === 'silver' ? 'Silver Executive Finish' : 'Bronze Reserve Finish'}
+                  </h4>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Unlock the <strong className="text-white uppercase">{lockedSheenTier}</strong> metallic finish along with expanded borrowing limits and reduced service charges by activating your <strong className="text-[#EAD39C] uppercase">{lockedSheenTier}</strong> membership charter.
+              </p>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLockedSheenTier(null)}
+                  className="w-1/2 py-2.5 rounded-xl border border-white/10 hover:border-white/20 text-slate-300 font-bold text-xs uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetSubscriptionTier(lockedSheenTier);
+                    setLockedSheenTier(null);
+                    setMemberTab('subscription');
+                  }}
+                  className="w-1/2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer"
+                >
+                  View {lockedSheenTier} Plan
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

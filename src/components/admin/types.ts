@@ -12,6 +12,7 @@ export type AdminSection =
   | 'transactions'
   | 'reserve'
   | 'deposits'
+  | 'contributions'
   | 'ads'
   | 'notifications'
   | 'email_hub'

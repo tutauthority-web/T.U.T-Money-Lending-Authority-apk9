@@ -15,7 +15,6 @@ import {
   Check,
   Plus,
   ShieldCheck,
-  ExternalLink,
   AlertCircle,
   PauseCircle,
   PlayCircle,
@@ -66,8 +65,9 @@ export const AdminPaymentGatewayView: React.FC<AdminPaymentGatewayViewProps> = (
   const [gatewayStatus, setGatewayStatus] = useState<{
     checked: boolean;
     online: boolean;
+    paused: boolean;
     persistentSecret: boolean | null;
-  }>({ checked: false, online: false, persistentSecret: null });
+  }>({ checked: false, online: false, paused: true, persistentSecret: null });
 
   const baseOrigin = PRIMARY_VERCEL_GATEWAY_URL;
 
@@ -86,9 +86,11 @@ export const AdminPaymentGatewayView: React.FC<AdminPaymentGatewayViewProps> = (
     fetch('/api/gateway/public-config')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        const isPaused = data?.status === 'paused' || data?.cardPaymentsEnabled === false;
         setGatewayStatus({
           checked: true,
-          online: Boolean(data?.gateway?.checkoutUrl),
+          online: Boolean(data?.cardPaymentsEnabled && data?.gateway?.checkoutUrl),
+          paused: isPaused,
           persistentSecret:
             typeof data?.persistentSigningSecretConfigured === 'boolean'
               ? data.persistentSigningSecretConfigured
@@ -96,7 +98,7 @@ export const AdminPaymentGatewayView: React.FC<AdminPaymentGatewayViewProps> = (
         });
       })
       .catch(() => {
-        setGatewayStatus({ checked: true, online: false, persistentSecret: null });
+        setGatewayStatus({ checked: true, online: false, paused: true, persistentSecret: null });
       });
   }, []);
 
@@ -313,6 +315,19 @@ if (token) {
         </button>
       </div>
 
+      {/* Temporarily Stopped Notice */}
+      <div className="p-4 rounded-2xl bg-amber-500/12 border border-amber-500/35 flex items-start gap-3">
+        <PauseCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1 text-xs">
+          <p className="font-bold text-amber-200">
+            Card Payment Options &amp; Gateway Temporarily Stopped
+          </p>
+          <p className="text-slate-300 leading-relaxed">
+            All member-facing virtual cards, Card Key PIN prompts, Bank Cards beta lists, hosted checkout routes (<code className="font-mono text-amber-200">/pay</code>), and active gateway APIs are disabled and hidden from the user dashboard. Historical records remain preserved below for audit continuity until re-enabled.
+          </p>
+        </div>
+      </div>
+
       {/* Diagnostic Banner */}
       <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/25 flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
@@ -322,6 +337,8 @@ if (token) {
             <span className={gatewayStatus.online ? 'text-emerald-300' : 'text-amber-300'}>
               {!gatewayStatus.checked
                 ? 'Checking...'
+                : gatewayStatus.paused
+                ? 'Temporarily Paused (503 on Checkout/Verify)'
                 : gatewayStatus.online
                 ? 'API Online'
                 : 'Push Latest Code to Vercel to Activate /api/gateway/*'}
@@ -565,15 +582,10 @@ if (token) {
               External Card Payments Ledger ({externalCardPayments.length})
             </h3>
           </div>
-          <a
-            href={`${PRIMARY_VERCEL_GATEWAY_URL}/pay?amount=49&merchant=Test+Checkout`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] font-bold text-amber-300 hover:text-amber-200 flex items-center gap-1"
-          >
-            <span>Test Hosted Checkout</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <span className="text-[11px] font-bold text-amber-300/90 flex items-center gap-1">
+            <PauseCircle className="w-3.5 h-3.5" />
+            <span>Hosted Checkout Paused</span>
+          </span>
         </div>
 
         {externalCardPayments.length === 0 ? (

@@ -14,7 +14,8 @@ import {
   UserCheck,
   Sparkles,
   Megaphone,
-  KeyRound
+  KeyRound,
+  Trophy
 } from 'lucide-react';
 import { AdminSection } from './types';
 
@@ -55,6 +56,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     { id: 'transactions' as AdminSection, label: 'Transactions', icon: CreditCard },
     { id: 'reserve' as AdminSection, label: 'Reserve Pool', icon: Landmark },
     { id: 'deposits' as AdminSection, label: 'Deposits', icon: PiggyBank },
+    { id: 'contributions' as AdminSection, label: 'Contributions', icon: Trophy },
     { id: 'ads' as AdminSection, label: 'Ad Control', icon: Megaphone, badge: activeAdsCount },
     { id: 'workforce' as AdminSection, label: 'AI Officers (2)', icon: Sparkles },
     { id: 'notifications' as AdminSection, label: 'Notifications', icon: Bell, badge: unreadNotificationsCount },

@@ -8,7 +8,8 @@ import {
   ArrowRight, 
   Clock, 
   CheckCircle2,
-  DollarSign
+  DollarSign,
+  HeartHandshake
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -17,8 +18,12 @@ interface AdminReserveViewProps {
   totalAllocated: number; // Outstanding loans
   targetAmount?: number;
   totalDeposits: number;
+  bronzeReserveAvailable?: number;
+  bronzeReserveAllocations?: number;
+  bronzeReserveExpenditures?: number;
   onUpdateReserveFund?: (newAmount: number) => Promise<void>;
   onOpenAdvancedReserve?: () => void;
+  onOpenContributions?: () => void;
 }
 
 export const AdminReserveView: React.FC<AdminReserveViewProps> = ({
@@ -26,8 +31,12 @@ export const AdminReserveView: React.FC<AdminReserveViewProps> = ({
   totalAllocated,
   targetAmount = 500000,
   totalDeposits,
+  bronzeReserveAvailable = 0,
+  bronzeReserveAllocations = 0,
+  bronzeReserveExpenditures = 0,
   onUpdateReserveFund,
-  onOpenAdvancedReserve
+  onOpenAdvancedReserve,
+  onOpenContributions
 }) => {
   const [showAdjustModal, setShowAdjustModal] = useState(false);
   const [adjustmentType, setAdjustmentType] = useState<'set' | 'add' | 'subtract'>('set');
@@ -154,6 +163,57 @@ export const AdminReserveView: React.FC<AdminReserveViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5 font-normal">
               Used only in emergency under mutual agreement
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* CARD 3: BRONZE SUPPORT RESERVE (SEGREGATED LEDGER) */}
+      <div className="bg-[#0C152E]/95 border border-emerald-500/25 rounded-xl p-4 sm:p-5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3.5 border-b border-[#16274E]/70">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+              <HeartHandshake className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-white tracking-normal">
+                Bronze Support Reserve <span className="text-[10px] font-medium text-emerald-400 ml-1.5">(Segregated Fund)</span>
+              </h2>
+              <div className="text-[11px] text-slate-400">
+                Separated from primary lending pool, member deposits, loans &amp; repayments
+              </div>
+            </div>
+          </div>
+
+          {onOpenContributions && (
+            <button
+              onClick={onOpenContributions}
+              className="px-2.5 py-1 rounded-md text-xs font-medium text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 flex items-center gap-1.5 transition-colors self-start sm:self-auto cursor-pointer"
+            >
+              Open Bronze Reserve &amp; Ledger <ArrowRight className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+          <div className="p-3 rounded-lg bg-[#090F24] border border-[#16274E]/70">
+            <div className="text-[11px] font-semibold text-slate-400">Verified Allocations</div>
+            <div className="text-lg font-bold font-mono text-white mt-0.5">
+              ৳ {bronzeReserveAllocations.toLocaleString()}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#090F24] border border-[#16274E]/70">
+            <div className="text-[11px] font-semibold text-slate-400">Bronze Support Spent</div>
+            <div className="text-lg font-bold font-mono text-amber-300 mt-0.5">
+              ৳ {bronzeReserveExpenditures.toLocaleString()}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#090F24] border border-emerald-500/25">
+            <div className="text-[11px] font-semibold text-slate-400">Available Segregated Balance</div>
+            <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">
+              ৳ {bronzeReserveAvailable.toLocaleString()}
             </div>
           </div>
         </div>

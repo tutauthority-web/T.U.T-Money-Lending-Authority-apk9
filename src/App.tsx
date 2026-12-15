@@ -20,6 +20,12 @@ import { syncOfficialFinancialStatus } from './utils/financialSyncEngine';
 import { buildMemberDueRadar } from './utils/loanAllocationEngine';
 import { AutoEmailEngineState } from './components/admin/types';
 import { TutPaymentCheckout, TutCheckoutRequest } from './components/TutPaymentCheckout';
+
+const CARD_PAYMENT_SYSTEM_ENABLED = false;
+import {
+  submitExternalSubscriptionSlipViaApi,
+  verifySubscriptionTransactionViaApi
+} from './utils/contributionApi';
 import {
   normalizeMemoCode,
   computeLedgerChecksum,
@@ -131,7 +137,8 @@ import {
   ShieldCheck,
   Scale,
   Home,
-  Download
+  Download,
+  Trophy
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { 
@@ -2905,7 +2912,7 @@ export default function App() {
   const [subTrxId, setSubTrxId] = useState('');
   const [subWallet, setSubWallet] = useState<'Bkash' | 'Nagad' | 'Recharge' | 'Cash'>('Bkash');
   const [showSubPaymentMode, setShowSubPaymentMode] = useState(false);
-  const [activeMemberTab, setActiveMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets'>('dashboard');
+  const [activeMemberTab, setActiveMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const pendingMemberTxCount = useMemo(() => transactions.filter((t) => t.status === 'pending').length, [transactions]);
   const [activeTransactionView, setActiveTransactionView] = useState<'loan' | 'deposit' | 'pay_due' | 'refund' | 'transfer' | 'subscription' | null>(null);
 
@@ -4805,49 +4812,47 @@ export default function App() {
     const pricing = getSubscriptionPricing(selectedSubTier, profile);
     
     try {
-      const payload: any = {
-        userId: user.uid,
-        userName: profile.name,
-        type: 'subscription',
-        amount: pricing.price,
-        method: subWallet,
+      if (selectedSubTier === 'bronze' || pricing.price <= 0) {
+        await updateDoc(doc(db, 'users', user.uid), {
+          subscriptionStatus: 'active',
+          subscriptionTier: 'bronze',
+          borrowingLimit: 500,
+          updatedAt: serverTimestamp()
+        });
+        addToast('Bronze Activated', 'Free Bronze tier unlocked.', 'success');
+        setShowSubPaymentMode(false);
+        return;
+      }
+
+      const methodKey = subWallet === 'Nagad' ? 'nagad' : subWallet === 'Cash' ? 'desk' : 'bkash';
+      const result = await submitExternalSubscriptionSlipViaApi({
+        tier: selectedSubTier,
+        durationMonths: pricing.months || 1,
+        paymentMethod: methodKey,
         accountNumber: subSenderMobile,
-        transactionId: subTrxId,
-        status: 'pending',
-        subscriptionTier: selectedSubTier,
-        subscriptionMonths: pricing.months,
-        timestamp: serverTimestamp()
-      };
-      
-      console.log("Submitting subscription transaction payload:", payload);
-      const docRef = await addDoc(collection(db, 'transactions'), payload);
-      
-      // Update local profile status to 'pending_approval'
-      await updateDoc(doc(db, 'users', user.uid), {
-        subscriptionStatus: 'pending_approval',
-        subscriptionTier: selectedSubTier
+        transactionId: subTrxId
       });
       
       await sendWorkflowNotification('subscription_request', profile.email || user.email || undefined, profile.name, {
         uid: user.uid,
         memberId: profile.memberId,
         type: 'subscription',
-        amount: pricing.price,
+        amount: result.amount,
         tier: selectedSubTier,
         subscriptionMonths: pricing.months,
         method: subWallet,
         accountNumber: subSenderMobile,
-        transactionId: subTrxId
+        transactionId: result.transactionId,
+        memoId: result.memoId
       });
       
-      addToast('Purchase Request Submitted', 'Your subscription payment is currently being verified by the Admin. Once verified, your limits will instantly unlock.', 'success');
+      addToast('Purchase Request Submitted', 'Your subscription payment is currently being verified by the Admin. Once verified, your limits and contribution will unlock.', 'success');
       
-      // Reset form fields
       setSubSenderMobile('');
       setSubTrxId('');
       setShowSubPaymentMode(false);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'transactions');
+    } catch (error: any) {
+      addToast('Submission Failed', error?.message || 'Could not submit subscription request.', 'warning');
     }
   };
 
@@ -4977,6 +4982,25 @@ export default function App() {
       if (!userSnap.exists()) return;
       const userData = userSnap.data() as UserProfile;
 
+      // Authoritative Server Verification & Reserve Split for Subscription Transactions
+      if (tx.type === 'subscription') {
+        const verified = await verifySubscriptionTransactionViaApi(tx.id, notes);
+        await sendWorkflowNotification('transaction_confirmed', userData.email, userData.name, {
+          uid: tx.userId,
+          memberId: userData.memberId,
+          amount: tx.amount,
+          type: tx.type,
+          memoId: verified.memoId || memoId,
+          method: tx.method,
+          accountNumber: tx.accountNumber,
+          transactionId: tx.transactionId,
+          tier: tx.subscriptionTier,
+          subscriptionMonths: tx.subscriptionMonths,
+          notes: notes || ''
+        });
+        return;
+      }
+
       let updates: any = {};
       if (tx.type === 'loan') {
         updates.totalLoan = (userData.totalLoan || 0) + tx.amount;
@@ -4989,55 +5013,6 @@ export default function App() {
       } else if (tx.type === 'pay_due') {
         updates.remainingDebt = Math.max(0, (userData.remainingDebt || 0) - tx.amount);
         updates.totalRepaid = (userData.totalRepaid || 0) + tx.amount;
-      } else if (tx.type === 'subscription') {
-        const tier = tx.subscriptionTier || 'bronze';
-        const months = tx.subscriptionMonths || 1;
-        const today = new Date();
-        let expiresAt = new Date();
-        if (userData.subscriptionStatus === 'active' && userData.subscriptionExpiresAt) {
-          const currentExp = new Date(userData.subscriptionExpiresAt);
-          if (currentExp > today) {
-            expiresAt = new Date(currentExp);
-          }
-        }
-        expiresAt.setDate(expiresAt.getDate() + ((months || 1) * 30));
-        
-        updates.subscriptionTier = tier;
-        updates.subscriptionStatus = 'active';
-        updates.subscriptionExpiresAt = expiresAt.toISOString();
-        
-        const wasOnTime = today.getDate() <= 5;
-        if (wasOnTime) {
-          updates.continuousSubscriptionMonths = (userData.continuousSubscriptionMonths || 0) + 1;
-        } else {
-          updates.continuousSubscriptionMonths = 1;
-        }
-        
-        if ((userData.loansTakenThisMonth ?? 0) === 0 && userData.subscriptionStatus === 'active') {
-          updates.consecutiveNoLoanMonths = (userData.consecutiveNoLoanMonths || 0) + 1;
-        } else {
-          updates.consecutiveNoLoanMonths = 0;
-        }
-        
-        updates.loansTakenThisMonth = 0;
-        
-        let baseLimit = 500;
-        if (tier === 'bronze') baseLimit = 500;
-        if (tier === 'silver') baseLimit = 1500;
-        if (tier === 'gold') baseLimit = 2500;
-        
-        const currentStreak = wasOnTime ? (userData.continuousSubscriptionMonths || 0) + 1 : 1;
-        if (currentStreak >= 3) {
-          baseLimit += 500;
-        }
-        updates.borrowingLimit = baseLimit;
-        
-        // Add subscription amount directly to main reserve fund
-        const fundsDocRef = doc(db, 'system_controls', 'funds');
-        await setDoc(fundsDocRef, {
-          personalFund: increment(tx.amount),
-          updatedAt: serverTimestamp()
-        }, { merge: true });
       }
 
       await updateDoc(userRef, updates);
@@ -5052,7 +5027,6 @@ export default function App() {
 
       await logAuditEvent('Transaction Confirmed', `Confirmed ${tx.type} of ৳${tx.amount.toLocaleString()} with Memo ID: ${memoId} for ${tx.userName}`, 'info');
 
-      // Send immediate notification + PDF memo to member and Chief Admin
       await sendWorkflowNotification('transaction_confirmed', userData.email, userData.name, {
         uid: tx.userId,
         memberId: userData.memberId,
@@ -5100,6 +5074,38 @@ export default function App() {
   };
 
   if (tutCheckoutRequest) {
+    if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+      return (
+        <div className="min-h-screen bg-[#030712] text-white flex items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-2xl bg-[#0B1222] border border-white/10 p-6 sm:p-8 text-center space-y-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-300 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-mono uppercase tracking-widest text-amber-300 font-semibold">
+                Gateway Paused
+              </p>
+              <h1 className="text-lg font-bold text-white tracking-tight">
+                Card Payment System Temporarily Stopped
+              </h1>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                T.U.T. Card payments and hosted external checkout are temporarily disabled by the authority. Local wallets, deposits, loans, and repayments remain active inside your dashboard.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = '/';
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              Return to T.U.T. Portal
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <TutPaymentCheckout
         db={db}
@@ -8637,6 +8643,7 @@ export default function App() {
                   { id: 'dashboard', label: 'Home', icon: Home },
                   { id: 'memos', label: 'Vault', icon: FileText, badge: pendingMemberTxCount },
                   { id: 'subscription', label: 'Premium', icon: Award },
+                  { id: 'contributions', label: 'Impact', icon: Trophy },
                   { id: 'partners', label: 'Deals', icon: Briefcase },
                   { id: 'profile', label: 'Profile', icon: User },
                 ].map((item) => {

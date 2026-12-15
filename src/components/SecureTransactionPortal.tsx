@@ -55,6 +55,7 @@ import {
   formatDurationLabel,
   validateRepaymentDate
 } from '../utils/repaymentTermEngine';
+import { submitExternalSubscriptionSlipViaApi } from '../utils/contributionApi';
 
 interface SecureTransactionPortalProps {
   type: 'loan' | 'deposit' | 'pay_due' | 'refund' | 'transfer' | 'subscription';
@@ -140,7 +141,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
   const [accountNumber, setAccountNumber] = useState('');
   const [confirmAccountNumber, setConfirmAccountNumber] = useState('');
   const [trxId, setTrxId] = useState('');
-  const [loanReason, setLoanReason] = useState('Education Support');
+  const [loanReason, setLoanReason] = useState('');
   const [showRepaymentFactors, setShowRepaymentFactors] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -214,9 +215,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     [profile, transactions, parsedAmount]
   );
 
-  const [estimatedRepaymentDate, setEstimatedRepaymentDate] = useState(() =>
-    repaymentEligibility.defaultDateStr
-  );
+  const [estimatedRepaymentDate, setEstimatedRepaymentDate] = useState('');
 
   // Stable preview reference code so it never flickers on animation frames
   const previewRefCode = useMemo(
@@ -283,6 +282,10 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
 
   useEffect(() => {
     setMethod('Bkash');
+    if (type === 'loan') {
+      setLoanReason('');
+      setEstimatedRepaymentDate('');
+    }
 
     const fetchDefaultWallet = async () => {
       const currentUserUid = auth.currentUser?.uid;
@@ -680,6 +683,14 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
         );
         return;
       }
+      if (loanReason.trim().length < 3) {
+        addToast(
+          'Loan Purpose Required',
+          'Please enter or select your loan purpose before submitting.',
+          'warning'
+        );
+        return;
+      }
       if (!repaymentDateValidation.valid) {
         addToast(
           'Invalid Repayment Date',
@@ -732,7 +743,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
       }
 
       if (type === 'loan') {
-        const finalReason = loanReason.trim() || 'Education Support';
+        const finalReason = loanReason.trim();
         payload.loanReason = finalReason;
         payload.reason = finalReason;
         payload.purpose = finalReason;
@@ -781,119 +792,57 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
     try {
       const pricing = getSubscriptionPricing(selectedSubTier || 'bronze', profile);
       const months = pricing.months || 1;
-      const today = new Date();
-      let expiresAt = new Date();
-      if (profile.subscriptionStatus === 'active' && profile.subscriptionExpiresAt) {
-        const currentExp = new Date(profile.subscriptionExpiresAt);
-        if (currentExp > today) expiresAt = new Date(currentExp);
-      }
-      expiresAt.setDate(expiresAt.getDate() + months * 30);
-      const tierLimit = selectedSubTier === 'gold' ? 2500 : selectedSubTier === 'silver' ? 1500 : 500;
-
       const safeUserName = profile?.name || auth.currentUser.displayName || 'Member';
       const safeAccountNumber = subSenderMobile || profile?.phone || '01XXXXXXXXX';
-      const subMemoId = `TUT-SUB-${Date.now().toString().slice(-6)}`;
 
-      await addDoc(collection(db, 'transactions'), {
-        userId: auth.currentUser.uid,
-        userName: safeUserName,
-        type: 'subscription',
-        amount: pricing.price,
-        method: subWallet || 'Bkash',
-        accountNumber: safeAccountNumber,
-        transactionId: subTrxId || subMemoId,
-        memoId: subMemoId,
-        status: 'confirmed',
-        subscriptionTier: selectedSubTier,
-        subscriptionMonths: months,
-        timestamp: serverTimestamp(),
-      });
-
-      await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        subscriptionStatus: 'active',
-        subscriptionTier: selectedSubTier,
-        subscriptionExpiresAt: expiresAt.toISOString(),
-        borrowingLimit: tierLimit,
-        continuousSubscriptionMonths: (profile?.continuousSubscriptionMonths || 0) + months,
-        lastSubscriptionPaidAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (pricing.price > 0) {
-        try {
-          await setDoc(
-            doc(db, 'system_controls', 'funds'),
-            {
-              personalFund: increment(pricing.price),
-              subscriptionFund: increment(pricing.price),
-              totalReserve: increment(pricing.price),
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true }
-          );
-
-          await setDoc(
-            doc(db, 'system_controls', 'reserves'),
-            {
-              primaryTarget: increment(pricing.price),
-              subscriptionReserveContribution: increment(pricing.price),
-              updatedAt: new Date().toISOString(),
-            },
-            { merge: true }
-          );
-
-          await addDoc(collection(db, 'subscription_funds'), {
-            userId: auth.currentUser.uid,
-            userName: safeUserName,
-            userEmail: profile?.email || auth.currentUser.email || '',
-            userPhone: profile?.phone || subSenderMobile || '',
-            memberId: profile?.memberId || 'N/A',
-            tier: selectedSubTier,
-            tierName: selectedSubTier === 'gold' ? 'Gold Sovereign' : selectedSubTier === 'silver' ? 'Silver Executive' : 'Bronze',
-            amount: pricing.price,
-            durationMonths: months,
-            paymentMethod: subWallet || 'Bkash',
-            accountNumber: safeAccountNumber,
-            transactionId: subTrxId || subMemoId,
-            memoId: subMemoId,
-            allocatedToReserve: true,
-            reserveDestination: 'Main Zero-Usury Lending Liquidity Reserve',
-            status: 'confirmed',
-            timestamp: serverTimestamp(),
-            createdAt: new Date().toISOString(),
-          });
-        } catch (e) {
-          console.warn('Reserve sync note:', e);
-        }
+      if (selectedSubTier === 'bronze' || pricing.price <= 0) {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+          subscriptionStatus: 'active',
+          subscriptionTier: 'bronze',
+          borrowingLimit: 500,
+          updatedAt: serverTimestamp(),
+        });
+        addToast('Bronze Charter Activated', 'Free Bronze tier activated (৳500 limit).', 'success');
+        if (!isBackground) onClose();
+        return;
       }
 
+      const methodKey = subWallet === 'Nagad' ? 'nagad' : subWallet === 'Cash' ? 'desk' : 'bkash';
+      const res = await submitExternalSubscriptionSlipViaApi({
+        tier: selectedSubTier || 'silver',
+        durationMonths: months,
+        paymentMethod: methodKey,
+        accountNumber: safeAccountNumber,
+        transactionId: subTrxId || `SUB-${Date.now().toString().slice(-6)}`
+      });
+
       if (sendWorkflowNotification) {
-        await sendWorkflowNotification('subscription_confirmed', profile.email || auth.currentUser.email || undefined, safeUserName, {
-          amount: pricing.price,
+        await sendWorkflowNotification('subscription_request', profile.email || auth.currentUser.email || undefined, safeUserName, {
+          amount: res.amount,
           type: 'subscription',
           tier: selectedSubTier,
-          memoId: subMemoId,
+          memoId: res.memoId,
           method: subWallet || 'Bkash',
-          transactionId: subTrxId || subMemoId,
+          transactionId: res.transactionId,
           accountNumber: safeAccountNumber
         });
       } else {
         await sendNotification(
-          'Subscription Activated',
-          `${profile.name} activated ${selectedSubTier} subscription tier.`,
+          'Subscription Verification Requested',
+          `${profile.name} submitted ${selectedSubTier} subscription payment (Ref: ${res.memoId}).`,
           'tahsinullahtusher999@gmail.com'
         );
       }
 
       addToast(
-        'Charter Activated',
-        `Your ${selectedSubTier?.toUpperCase()} tier is active! Limit: ৳${tierLimit.toLocaleString()} BDT.`,
-        'success'
+        'Submitted for Verification',
+        `Your ${selectedSubTier?.toUpperCase()} payment slip (${res.memoId}) is queued for Admin verification.`,
+        'info'
       );
       if (!isBackground) onClose();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      addToast('Submission Failed', 'Failed to complete subscription request.', 'danger');
+      addToast('Submission Failed', err?.message || 'Failed to complete subscription request.', 'danger');
     } finally {
       setLoading(false);
     }
@@ -1812,14 +1761,20 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                             onChange={(e) => setEstimatedRepaymentDate(e.target.value)}
                             className={cn(
                               'w-full bg-[#050A16] border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none transition-all font-mono font-semibold',
-                              repaymentDateValidation.valid
+                              !estimatedRepaymentDate || repaymentDateValidation.valid
                                 ? 'border-white/12 focus:border-[#DFC07C]/70'
                                 : 'border-rose-500/60 focus:border-rose-400'
                             )}
                           />
                         </div>
 
-                        {!repaymentDateValidation.valid && repaymentDateValidation.error && (
+                        {!estimatedRepaymentDate && (
+                          <p className="text-[11px] text-slate-400">
+                            Select a repayment date above or choose a term option below.
+                          </p>
+                        )}
+
+                        {estimatedRepaymentDate && !repaymentDateValidation.valid && repaymentDateValidation.error && (
                           <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-between gap-2">
                             <span className="text-[11px] text-rose-300 font-medium flex items-center gap-1.5">
                               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -2449,7 +2404,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                             <div className="flex justify-between items-center border-b border-white/[0.06] pb-2.5">
                               <span className="text-slate-400 font-medium">Loan Purpose</span>
                               <span className="text-white font-semibold truncate max-w-[200px]">
-                                {loanReason || 'Education Support'}
+                                {loanReason || 'Not specified'}
                               </span>
                             </div>
                             <div className="flex justify-between items-center border-b border-white/[0.06] pb-2.5">
