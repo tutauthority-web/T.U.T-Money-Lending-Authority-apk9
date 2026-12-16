@@ -32,7 +32,8 @@ import {
   Trophy,
   HeartHandshake,
   TrendingUp,
-  Target
+  Target,
+  Coins
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { 
@@ -224,6 +225,12 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
   // Flow step: 1 = Duration, 2 = Review / Invoice Summary, 3 = Payment
   const [purchaseStep, setPurchaseStep] = useState<1 | 2 | 3>(1);
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1);
+
+  const navigateStep = (targetStep: 1 | 2 | 3) => {
+    setStepDirection(targetStep >= purchaseStep ? 1 : -1);
+    setPurchaseStep(targetStep);
+  };
 
   // Scroll container ref to ensure top-of-page opening on all transitions
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -359,6 +366,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
   const handleSelectPackage = (pkg: TierCatalogItem) => {
     setSelectedPackage(pkg);
+    setStepDirection(1);
     setPurchaseStep(1);
     setIsSuccessScreen(false);
     setReceiptVerifiedImmediately(false);
@@ -752,1041 +760,1140 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
   // =========================================================================
   // VIEW B: FULL-PAGE 3-STEP FLOW (Duration -> Review -> Payment)
-  // Restores all details from the design, gracefully resized!
+  // Viewport-safe portal shell with Transaction-inspired animated stepper
   // =========================================================================
   if (selectedPackage) {
     const isGold = selectedPackage.id === 'gold';
     const tierTheme = TIER_SURFACE_THEMES[selectedPackage.id];
+    const stepMeta =
+      purchaseStep === 1
+        ? { title: 'Choose Duration', backLabel: 'Packages' }
+        : purchaseStep === 2
+        ? { title: 'Invoice Summary', backLabel: 'Duration' }
+        : { title: 'Secure Payment', backLabel: 'Summary' };
 
     return (
-      <div
-        className="w-full max-w-xl md:max-w-2xl mx-auto flex flex-col min-h-[82vh] justify-between text-left animate-fade-in rounded-[28px] overflow-hidden shadow-[0_28px_70px_-18px_rgba(0,0,0,0.88)] relative mb-16 md:mb-6 border"
-        style={{
-          background: tierTheme.shellBg,
-          borderColor: tierTheme.shellBorder,
-          boxShadow: `0 28px 70px -18px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.12)`
-        }}
-      >
-        {/* Top Precision Metallic Chamfer Catchlight */}
+      <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#03060E]/95 backdrop-blur-md flex items-center justify-center sm:p-4 overflow-hidden">
         <div
-          className="pointer-events-none absolute top-0 inset-x-0 h-px z-40"
-          style={{ background: tierTheme.shellRim }}
-        />
-
-        {/* Ambient Corner Refraction Glow */}
-        <div
-          className="pointer-events-none absolute inset-0 z-0"
-          style={{ background: tierTheme.ambientGlow }}
-        />
-
-        {/* Subtle Brushed Foil + Micro-Etched Security Matrix Overlay */}
-        <svg
-          className="pointer-events-none absolute inset-0 w-full h-full z-0"
-          xmlns="http://www.w3.org/2000/svg"
-          preserveAspectRatio="none"
+          className="w-full max-w-xl md:max-w-2xl h-full sm:h-auto sm:max-h-[94dvh] flex flex-col justify-between text-left sm:rounded-[28px] overflow-hidden shadow-[0_28px_70px_-18px_rgba(0,0,0,0.88)] relative border"
+          style={{
+            background: tierTheme.shellBg,
+            borderColor: tierTheme.shellBorder,
+            boxShadow: `0 28px 70px -18px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.12)`
+          }}
         >
-          <defs>
-            <pattern id={`sub-brush-${selectedPackage.id}`} width="140" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(24)">
-              <line x1="0" y1="0.8" x2="140" y2="0.8" stroke="#FFFFFF" strokeWidth="0.45" opacity="0.028" />
-              <line x1="0" y1="2.4" x2="140" y2="2.4" stroke="#000000" strokeWidth="0.35" opacity="0.035" />
-            </pattern>
-            <pattern id={`sub-dots-${selectedPackage.id}`} width="10" height="10" patternUnits="userSpaceOnUse">
-              <circle cx="2" cy="2" r="0.4" fill={tierTheme.etchColor} opacity="0.045" />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill={`url(#sub-brush-${selectedPackage.id})`} />
-          <rect width="100%" height="100%" fill={`url(#sub-dots-${selectedPackage.id})`} />
-        </svg>
+          {/* Top Precision Metallic Chamfer Catchlight */}
+          <div
+            className="pointer-events-none absolute top-0 inset-x-0 h-px z-40"
+            style={{ background: tierTheme.shellRim }}
+          />
 
-        {/* Top Sticky Header */}
-        <div className="sticky top-0 z-30 bg-[#060913]/85 backdrop-blur-2xl border-b border-white/[0.08] px-4 py-3 flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (purchaseStep === 3) setPurchaseStep(2);
-              else if (purchaseStep === 2) setPurchaseStep(1);
-              else handleBackToCatalog();
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] border border-white/10 text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] whitespace-nowrap shrink-0"
+          {/* Ambient Corner Refraction Glow */}
+          <div
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{ background: tierTheme.ambientGlow }}
+          />
+
+          {/* Subtle Brushed Foil + Micro-Etched Security Matrix Overlay */}
+          <svg
+            className="pointer-events-none absolute inset-0 w-full h-full z-0"
+            xmlns="http://www.w3.org/2000/svg"
+            preserveAspectRatio="none"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="text-[11px]">
-              {purchaseStep === 3 ? 'Summary' : purchaseStep === 2 ? 'Duration' : 'Packages'}
-            </span>
-          </button>
+            <defs>
+              <pattern id={`sub-brush-${selectedPackage.id}`} width="140" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(24)">
+                <line x1="0" y1="0.8" x2="140" y2="0.8" stroke="#FFFFFF" strokeWidth="0.45" opacity="0.028" />
+                <line x1="0" y1="2.4" x2="140" y2="2.4" stroke="#000000" strokeWidth="0.35" opacity="0.035" />
+              </pattern>
+              <pattern id={`sub-dots-${selectedPackage.id}`} width="10" height="10" patternUnits="userSpaceOnUse">
+                <circle cx="2" cy="2" r="0.4" fill={tierTheme.etchColor} opacity="0.045" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill={`url(#sub-brush-${selectedPackage.id})`} />
+            <rect width="100%" height="100%" fill={`url(#sub-dots-${selectedPackage.id})`} />
+          </svg>
 
-          {/* Recessed Stepper Track */}
-          <div className="flex items-center gap-1 p-1 rounded-full bg-[#04060D] border border-white/[0.07] shadow-[inset_0_2px_5px_rgba(0,0,0,0.85)]">
-            {[
-              { num: 1, label: 'Duration' },
-              { num: 2, label: 'Review' },
-              { num: 3, label: 'Payment' }
-            ].map(step => (
-              <button
-                key={step.num}
+          {/* TOP BAR: Never Clipped, Balanced 3-Column Layout + Animated Progress Stepper */}
+          <div className="relative z-30 bg-[#060913]/90 backdrop-blur-2xl border-b border-white/[0.08] shrink-0">
+            <div className="px-3.5 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2">
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={() => {
-                  if (step.num < purchaseStep) setPurchaseStep(step.num as any);
+                  if (purchaseStep === 3) navigateStep(2);
+                  else if (purchaseStep === 2) navigateStep(1);
+                  else handleBackToCatalog();
                 }}
-                disabled={step.num > purchaseStep}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold transition-all whitespace-nowrap ${
-                  purchaseStep === step.num
-                    ? 'shadow-md'
-                    : purchaseStep > step.num
-                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 cursor-pointer hover:bg-emerald-500/25'
-                    : 'text-slate-500 pointer-events-none'
-                }`}
-                style={
-                  purchaseStep === step.num
-                    ? {
-                        background: selectedPackage.buttonGradient,
-                        color: tierTheme.ctaTextColor,
-                        boxShadow: `0 4px 12px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.45)`
-                      }
-                    : undefined
-                }
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/12 text-xs font-semibold text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] whitespace-nowrap shrink-0"
               >
-                <span>{step.num}.</span>
-                <span>{step.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span className="text-[11px]">{stepMeta.backLabel}</span>
+              </motion.button>
 
-        {/* Scrollable Step Content Container */}
-        <div ref={scrollContainerRef} className="relative z-10 p-4 sm:p-5 flex-1 overflow-y-auto space-y-4">
-
-          {/* ===================================================================
-              STEP 1: CHOOSE DURATION (Luxury Anodized Metallic Surface & Contrast)
-              =================================================================== */}
-          {purchaseStep === 1 && (
-            <div className="space-y-4 animate-fade-in">
-              <div className="pb-1 border-b border-white/[0.06]">
-                <h2 className="text-[18px] sm:text-[20px] font-extrabold tracking-tight text-white">
-                  Choose Duration
-                </h2>
-                <p className="text-[11.5px] text-slate-400 mt-0.5">
-                  Smart savings for longer commitment • Cancel anytime
+              <div className="min-w-0 flex-1 text-center px-1">
+                <h1 className="text-[13.5px] sm:text-[15.5px] font-extrabold tracking-tight text-white leading-tight truncate">
+                  {stepMeta.title}
+                </h1>
+                <p
+                  className="text-[10.5px] font-mono font-semibold truncate mt-0.5 tabular-nums"
+                  style={{ color: selectedPackage.accent }}
+                >
+                  {selectedPackage.short} • Step {purchaseStep} of 3
                 </p>
               </div>
 
-              {/* 4 Duration Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {DURATION_OPTIONS.map((opt) => {
-                  const isSelected = durationMonths === opt.dur;
-                  const isBronze = selectedPackage.id === 'bronze';
-                  const baseCost = selectedPackage.monthly * opt.dur;
-                  const discountAmount = Math.round(baseCost * (opt.off / 100));
-                  const fullPrice = isBronze ? 0 : baseCost + 10;
-                  const total = getDurationTotal(opt.dur);
+              <div
+                className="px-2.5 py-1 rounded-full text-[10px] font-mono font-bold border whitespace-nowrap shrink-0 tabular-nums"
+                style={{
+                  background: tierTheme.badgeTint,
+                  borderColor: `${selectedPackage.accent}35`,
+                  color: selectedPackage.accent
+                }}
+              >
+                ৳{selectedPackage.limit.toLocaleString()}
+              </div>
+            </div>
+
+            {/* Transaction-Inspired Animated Stepper using Subscription Colors */}
+            <div className="w-full max-w-md mx-auto px-4 pb-2.5 pt-0.5">
+              <div className="flex items-center justify-between gap-2">
+                {[
+                  { num: 1 as const, label: 'Duration' },
+                  { num: 2 as const, label: 'Review' },
+                  { num: 3 as const, label: 'Payment' }
+                ].map((step, idx, arr) => {
+                  const isCompleted = purchaseStep > step.num;
+                  const isCurrent = purchaseStep === step.num;
 
                   return (
-                    <button
-                      key={opt.dur}
-                      type="button"
-                      onClick={() => setDurationMonths(opt.dur)}
-                      className={`group relative overflow-hidden w-full text-left rounded-[18px] p-4 transition-all duration-200 cursor-pointer flex items-center justify-between gap-3 border ${
-                        isSelected
-                          ? 'scale-[1.01]'
-                          : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
-                      }`}
-                      style={{
-                        background: isSelected
-                          ? tierTheme.selectedCardBg
-                          : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)',
-                        borderColor: isSelected ? selectedPackage.accent : undefined,
-                        boxShadow: isSelected
-                          ? tierTheme.selectedCardShadow
-                          : '0 8px 20px -12px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.05)'
-                      }}
-                    >
-                      {/* Top Catchlight Edge on Selected Duration */}
-                      {isSelected && (
-                        <div
-                          className="pointer-events-none absolute top-0 inset-x-0 h-[1.5px]"
-                          style={{ background: tierTheme.rimHighlight }}
-                        />
-                      )}
-
-                      {/* Specular Diagonal Sheen Sweep */}
-                      <div
-                        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
-                        style={{
-                          opacity: isSelected ? 1 : 0.35,
-                          background: isSelected
-                            ? `linear-gradient(125deg, ${selectedPackage.accent}1A 0%, transparent 46%, rgba(255,255,255,0.03) 100%)`
-                            : 'linear-gradient(125deg, rgba(255,255,255,0.03) 0%, transparent 45%)'
+                    <React.Fragment key={step.num}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isCompleted) navigateStep(step.num);
                         }}
-                      />
-
-                      <div className="relative z-10 flex items-center gap-3 min-w-0">
-                        {/* Precision Machined Medallion Radio Indicator */}
-                        <div
-                          className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
-                            isSelected
-                              ? 'shadow-md'
-                              : 'border border-white/15 bg-[#050811] text-transparent shadow-[inset_0_2px_4px_rgba(0,0,0,0.85)] group-hover:border-white/30'
+                        disabled={!isCompleted}
+                        className={`flex items-center gap-1.5 shrink-0 transition-opacity ${
+                          isCompleted ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                        }`}
+                      >
+                        <motion.span
+                          initial={false}
+                          animate={{ scale: isCurrent ? 1.06 : 1 }}
+                          transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+                          className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border font-mono tabular-nums transition-colors duration-300 ${
+                            isCompleted
+                              ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+                              : isCurrent
+                              ? 'border-white/30'
+                              : 'bg-[#091124] border-white/12 text-slate-500'
                           }`}
                           style={
-                            isSelected
+                            isCurrent
                               ? {
                                   background: selectedPackage.buttonGradient,
                                   color: tierTheme.ctaTextColor,
-                                  boxShadow: `0 0 12px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.6)`
+                                  boxShadow: `0 0 14px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.5)`
                                 }
                               : undefined
                           }
                         >
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        </div>
-
-                        {/* Deal Name, Duration, Available Discount, and Saved Amount */}
-                        <div className="min-w-0">
-                          <div className="flex items-baseline gap-1.5 flex-wrap">
-                            <span className={`text-[14.5px] font-bold tracking-tight ${isSelected ? 'text-white' : 'text-slate-100'}`}>
-                              {opt.name}
-                            </span>
-                            <span className={`text-[11.5px] font-mono font-medium ${isSelected ? 'text-slate-300' : 'text-slate-400'}`}>
-                              ({opt.dur} {opt.dur === 1 ? 'Month' : 'Months'})
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-2 mt-1 flex-wrap">
-                            <span
-                              className="text-[11px] font-semibold tabular-nums"
-                              style={{ color: opt.off > 0 ? (isSelected ? selectedPackage.accent : '#6EE7B7') : '#94A3B8' }}
-                            >
-                              {opt.off}% off
-                            </span>
-                            {discountAmount > 0 && (
-                              <span
-                                className="text-[10px] font-bold px-2 py-0.5 rounded-md font-mono tabular-nums border"
-                                style={{
-                                  background: isSelected ? tierTheme.badgeTint : 'rgba(16, 185, 129, 0.10)',
-                                  borderColor: isSelected ? `${selectedPackage.accent}55` : 'rgba(52, 211, 153, 0.28)',
-                                  color: isSelected ? selectedPackage.accent : '#6EE7B7'
-                                }}
-                              >
-                                Save ৳{discountAmount}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Previous / Main Price (Cut, small) & New Balance (Bold Tabular) */}
-                      <div className="relative z-10 text-right shrink-0 pl-2 border-l border-white/[0.06]">
-                        {discountAmount > 0 && (
-                          <div className="line-through text-slate-500 text-[11px] font-mono leading-none mb-1 tabular-nums">
-                            ৳{fullPrice.toLocaleString()}
-                          </div>
-                        )}
-                        <div
-                          className="text-[18px] sm:text-[19px] font-black font-mono leading-tight tabular-nums"
-                          style={{ color: isSelected && isGold ? '#F6E8C6' : '#FFFFFF' }}
+                          {isCompleted ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : step.num}
+                        </motion.span>
+                        <span
+                          className={`text-[11px] font-semibold tracking-tight whitespace-nowrap transition-colors ${
+                            isCurrent
+                              ? 'text-white'
+                              : isCompleted
+                              ? 'text-emerald-400'
+                              : 'text-slate-500'
+                          }`}
                         >
-                          ৳{total.toLocaleString()}
-                          <span className="text-[9.5px] text-slate-400 font-semibold ml-1 tracking-wider">BDT</span>
+                          {step.label}
+                        </span>
+                      </button>
+
+                      {idx < arr.length - 1 && (
+                        <div className="flex-1 h-[2.5px] rounded-full bg-white/10 overflow-hidden">
+                          <motion.div
+                            className="h-full rounded-full"
+                            initial={false}
+                            animate={{ width: isCompleted ? '100%' : '0%' }}
+                            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+                            style={{ background: selectedPackage.buttonGradient }}
+                          />
                         </div>
-                      </div>
-                    </button>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </div>
             </div>
-          )}
+          </div>
 
-          {/* ===================================================================
-              STEP 2: REVIEW / INVOICE SUMMARY
-              =================================================================== */}
-          {purchaseStep === 2 && (
-            <div className="space-y-3.5 animate-fade-in">
-              <div className="pb-1 border-b border-white/[0.06]">
-                <h2 className="text-[18px] sm:text-[20px] font-extrabold tracking-tight text-white">
-                  Invoice Summary
-                </h2>
-                <p className="text-[11.5px] text-slate-400 mt-0.5">
-                  Transparent allocation: {activePolicy.bronzeSupportAllocationPercent}% Bronze Support Reserve • {activePolicy.lendingPoolAllocationPercent}% Lending Pool
-                </p>
-              </div>
-
-              {/* Smaller Card Size to fit other elements on screen */}
-              <div className="max-w-[275px] sm:max-w-[295px] mx-auto w-full transition-transform hover:scale-[1.01]">
-                <BankingTierCard
-                  tier={selectedPackage.id}
-                  status="active"
-                  name={profile.name}
-                  memberId={profile.memberId || 'TUTH-BR20 2684 91X'}
-                  totalDeposit={profile.totalDeposit || 0}
-                  remainingDebt={profile.remainingDebt || 0}
-                  showDetailsToggle={false}
-                  borrowLimit={selectedPackage.limit}
-                  isPackageCard={true}
-                  className="shadow-xl"
-                />
-              </div>
-
-              {/* EXACT USER-REQUESTED BENGALI TEXT */}
-              <div className="rounded-[14px] bg-gradient-to-r from-[#1D170C]/95 via-[#0E1322]/95 to-[#1D170C]/95 border border-[#DFC07C]/30 p-3 text-center shadow-[inset_0_1px_0_rgba(246,232,198,0.14)]">
-                <p className="text-[11.5px] sm:text-[12.5px] font-bold text-[#F3DFB0] leading-relaxed font-sans">
-                  "এই অর্থ  ব্যক্তিগত/প্রাতিষ্ঠানিক মুনাফা নয়,বরং শুধুমাত্র ঋণ বিতরণ কার্যেই সীমাবদ্ধ"
-                </p>
-              </div>
-
-              {/* Apple-Style Billing Breakdown Card with Diagonal Rim Light */}
-              <div
-                className="rounded-[19px] p-[1px] shadow-xl"
-                style={{ background: `linear-gradient(135deg, ${selectedPackage.accent}55 0%, rgba(255,255,255,0.08) 45%, rgba(255,255,255,0.02) 100%)` }}
-              >
-                <div className="rounded-[18px] bg-[#0B101D]/95 backdrop-blur-xl p-3.5 sm:p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                  <div className="flex items-center justify-between pb-1.5 border-b border-white/[0.07]">
-                    <span className="text-[10px] tracking-[0.16em] text-slate-400 font-semibold font-mono uppercase">
-                      BILLING BREAKDOWN
-                    </span>
+          {/* Step Content Viewport */}
+          <div ref={scrollContainerRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-2.5 sm:px-5 sm:py-3.5">
+            <AnimatePresence mode="wait" initial={false}>
+              {/* ===================================================================
+                  STEP 1: CHOOSE DURATION (Single-Screen Fit, Bold Duration, Red Prev Price)
+                  =================================================================== */}
+              {purchaseStep === 1 && (
+                <motion.div
+                  key="sub-step-1"
+                  initial={{ x: stepDirection * 18, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: stepDirection * -18, opacity: 0 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="min-h-full flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06]">
+                    <div>
+                      <h2 className="text-[16px] sm:text-[18px] font-extrabold tracking-tight text-white leading-tight">
+                        Select Plan Duration
+                      </h2>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Smart savings for longer commitment • Cancel anytime
+                      </p>
+                    </div>
                     <span
-                      className="text-[10px] px-2.5 py-0.5 rounded-full font-mono font-semibold border"
+                      className="text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-md border shrink-0 uppercase"
                       style={{
                         background: tierTheme.badgeTint,
                         borderColor: `${selectedPackage.accent}35`,
                         color: selectedPackage.accent
                       }}
                     >
-                      {durationMonths} Month{durationMonths > 1 ? 's' : ''} • {selectedPackage.short}
+                      {selectedPackage.short}
                     </span>
                   </div>
 
-                  <div className="space-y-1.5 text-[11px]">
-                    <div className="flex justify-between items-center py-0.5">
-                      <div>
-                        <div className="text-[12px] font-medium text-white">Base Rate</div>
-                        <div className="text-[10px] text-slate-400 font-mono tabular-nums">৳{selectedPackage.monthly}/mo × {durationMonths}mo</div>
-                      </div>
-                      <span className="font-mono text-[12.5px] font-semibold text-white tabular-nums">
-                        ৳{calculations.baseRateTotal}
-                      </span>
-                    </div>
+                  {/* 4 Compact Duration Cards — Designed to fit 1 screen with zero scrolling */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 my-auto">
+                    {DURATION_OPTIONS.map((opt) => {
+                      const isSelected = durationMonths === opt.dur;
+                      const isBronze = selectedPackage.id === 'bronze';
+                      const baseCost = selectedPackage.monthly * opt.dur;
+                      const discountAmount = Math.round(baseCost * (opt.off / 100));
+                      const fullPrice = isBronze ? 0 : baseCost + 10;
+                      const total = getDurationTotal(opt.dur);
 
-                    <div className="flex justify-between items-center py-0.5">
-                      <div>
-                        <div className="text-[12px] font-medium flex items-center gap-1.5 text-white">
-                          <span>Duration Discount</span>
-                          {calculations.discountPercent > 0 && (
-                            <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold font-mono">
-                              {calculations.discountPercent}% OFF
-                            </span>
+                      return (
+                        <motion.button
+                          key={opt.dur}
+                          type="button"
+                          whileTap={{ scale: 0.985 }}
+                          onClick={() => setDurationMonths(opt.dur)}
+                          className={`group relative overflow-hidden w-full text-left rounded-[16px] px-3.5 py-2.5 sm:p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between gap-2.5 border ${
+                            isSelected
+                              ? 'scale-[1.005]'
+                              : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
+                          }`}
+                          style={{
+                            background: isSelected
+                              ? tierTheme.selectedCardBg
+                              : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)',
+                            borderColor: isSelected ? selectedPackage.accent : undefined,
+                            boxShadow: isSelected
+                              ? tierTheme.selectedCardShadow
+                              : '0 8px 20px -12px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.05)'
+                          }}
+                        >
+                          {/* Top Catchlight Edge on Selected Duration */}
+                          {isSelected && (
+                            <div
+                              className="pointer-events-none absolute top-0 inset-x-0 h-[1.5px]"
+                              style={{ background: tierTheme.rimHighlight }}
+                            />
                           )}
-                        </div>
-                        <div className="text-[10px] text-slate-400 tabular-nums">
-                          {calculations.discountPercent > 0 
-                            ? `You save ৳${calculations.discountAmount}` 
-                            : 'No discount for 1 month'}
-                        </div>
-                      </div>
-                      <span className={`font-mono text-[12.5px] font-semibold tabular-nums ${calculations.discountAmount > 0 ? 'text-emerald-300' : 'text-slate-500'}`}>
-                        {calculations.discountAmount > 0 ? `-৳${calculations.discountAmount}` : '—'}
-                      </span>
-                    </div>
 
-                    <div className="flex justify-between items-center py-0.5">
-                      <div>
-                        <div className="text-[12px] font-medium text-white">Late Renewal Buffer</div>
-                        <div className="text-[10px] text-slate-400">Refundable if renewed on time</div>
-                      </div>
-                      <span className="font-mono text-[12.5px] font-semibold text-amber-200 tabular-nums">
-                        {calculations.lateBuffer > 0 ? `+৳${calculations.lateBuffer}` : '৳0'}
-                      </span>
-                    </div>
+                          {/* Specular Diagonal Sheen Sweep */}
+                          <div
+                            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+                            style={{
+                              opacity: isSelected ? 1 : 0.35,
+                              background: isSelected
+                                ? `linear-gradient(125deg, ${selectedPackage.accent}1A 0%, transparent 46%, rgba(255,255,255,0.03) 100%)`
+                                : 'linear-gradient(125deg, rgba(255,255,255,0.03) 0%, transparent 45%)'
+                            }}
+                          />
 
-                    <div className="h-px bg-white/[0.07] my-1.5" />
+                          <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                            {/* Precision Machined Medallion Radio Indicator */}
+                            <div
+                              className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                                isSelected
+                                  ? 'shadow-md'
+                                  : 'border border-white/15 bg-[#050811] text-transparent shadow-[inset_0_2px_4px_rgba(0,0,0,0.85)] group-hover:border-white/30'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      background: selectedPackage.buttonGradient,
+                                      color: tierTheme.ctaTextColor,
+                                      boxShadow: `0 0 12px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.6)`
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
+                            </div>
 
-                    <div className="rounded-xl bg-[#070B14] border border-white/[0.06] p-2.5 space-y-1 text-[10.5px]">
-                      <div className="flex justify-between items-center">
-                        <span className="text-amber-300/90 font-mono">
-                          Bronze Support Reserve ({allocationPreview.allocationPercent}%)
-                        </span>
-                        <span className="font-mono font-bold text-amber-300 tabular-nums">
-                          ৳{allocationPreview.bronzeSupportAmount.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-slate-400 font-mono">
-                          Zero-Usury Lending Pool ({activePolicy.lendingPoolAllocationPercent}% + Buffer)
-                        </span>
-                        <span className="font-mono text-slate-200 tabular-nums">
-                          ৳{allocationPreview.lendingPoolAmount.toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-[9.5px] text-slate-400/80 pt-0.5">
-                        Verified paid fees only ({activePolicy.lateBufferIncludedInContribution ? 'Late buffer included' : 'Late buffer excluded from contribution base'}).
-                      </p>
-                    </div>
+                            {/* Highly Visible Duration Time + Plan Cycle + Savings */}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className="text-[15.5px] sm:text-[16.5px] font-black tracking-tight leading-none tabular-nums"
+                                  style={{ color: isSelected ? '#FFFFFF' : '#F1F5F9' }}
+                                >
+                                  {opt.dur} {opt.dur === 1 ? 'Month' : 'Months'}
+                                </span>
+                                <span
+                                  className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08]"
+                                  style={{ color: isSelected ? selectedPackage.accent : '#94A3B8' }}
+                                >
+                                  {opt.name}
+                                </span>
+                              </div>
 
-                    {/* Recessed Total Bay */}
-                    <div className="rounded-[12px] bg-[#050811] border border-white/[0.08] p-3 flex items-center justify-between mt-1.5 shadow-[inset_0_2px_6px_rgba(0,0,0,0.7)]">
-                      <div>
-                        <div className="text-[10px] font-bold tracking-wider text-slate-200 uppercase">
-                          TOTAL PAYABLE
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-400 mt-0.5">
-                          {selectedPackage.name} • {durationMonths}mo • BDT
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[19px] font-black tracking-tight font-mono tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
-                          ৳{calculations.finalPayable.toLocaleString()}
-                        </div>
-                        <div className="text-[8.5px] tracking-[0.16em] text-slate-500 font-mono -mt-0.5 uppercase">
-                          BDT
-                        </div>
-                      </div>
-                    </div>
+                              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                <span
+                                  className="text-[11px] font-bold tabular-nums"
+                                  style={{ color: opt.off > 0 ? (isSelected ? selectedPackage.accent : '#6EE7B7') : '#94A3B8' }}
+                                >
+                                  {opt.off > 0 ? `${opt.off}% OFF` : 'Standard'}
+                                </span>
+                                {discountAmount > 0 && (
+                                  <span
+                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-md font-mono tabular-nums border leading-none"
+                                    style={{
+                                      background: isSelected ? tierTheme.badgeTint : 'rgba(16, 185, 129, 0.10)',
+                                      borderColor: isSelected ? `${selectedPackage.accent}55` : 'rgba(52, 211, 153, 0.28)',
+                                      color: isSelected ? selectedPackage.accent : '#6EE7B7'
+                                    }}
+                                  >
+                                    Save ৳{discountAmount}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Red-Toned Previous Price & Bold Discounted Total */}
+                          <div className="relative z-10 text-right shrink-0 pl-2.5 border-l border-white/[0.07]">
+                            {discountAmount > 0 && (
+                              <div className="inline-flex items-center justify-end px-1.5 py-0.5 rounded bg-rose-500/12 border border-rose-400/25 mb-1">
+                                <span className="line-through decoration-rose-400 decoration-[1.8px] text-rose-400 text-[11.5px] font-mono font-bold leading-none tabular-nums">
+                                  ৳{fullPrice.toLocaleString()}
+                                </span>
+                              </div>
+                            )}
+                            <div
+                              className="text-[17.5px] sm:text-[19px] font-black font-mono leading-tight tabular-nums"
+                              style={{ color: isSelected && isGold ? '#F6E8C6' : '#FFFFFF' }}
+                            >
+                              ৳{total.toLocaleString()}
+                              <span className="text-[9.5px] text-slate-400 font-semibold ml-1 tracking-wider">BDT</span>
+                            </div>
+                          </div>
+                        </motion.button>
+                      );
+                    })}
                   </div>
-                </div>
-              </div>
 
-              {/* Terms and Conditions Agreement System */}
-              <div className="rounded-[16px] bg-[#0B111F]/90 border border-white/[0.09] p-3.5 flex gap-3 items-start shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-                <button
-                  type="button"
-                  onClick={() => setTermsAgreed(!termsAgreed)}
-                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 transition-all cursor-pointer ${
-                    termsAgreed 
-                      ? 'border-transparent shadow-sm' 
-                      : 'border-white/30 bg-[#050811] hover:border-white/50'
-                  }`}
-                  style={
-                    termsAgreed
-                      ? { background: selectedPackage.buttonGradient, color: tierTheme.ctaTextColor }
-                      : undefined
-                  }
-                >
-                  {termsAgreed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                </button>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between flex-wrap gap-1">
-                    <label 
-                      onClick={() => setTermsAgreed(!termsAgreed)}
-                      className="text-[12px] font-bold text-white cursor-pointer select-none"
-                    >
-                      I agree to all Terms and Conditions
-                    </label>
-                    <span className="text-[8.5px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-bold uppercase font-mono">
-                      REQUIRED
+                  {/* Compact Charter Assurance Line */}
+                  <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2 flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>Selected Tier Limit</span>
+                    <span className="font-mono font-bold text-white tabular-nums">
+                      ৳{selectedPackage.limit.toLocaleString()} BDT / mo • 0% Usury
                     </span>
                   </div>
-                  <p className="text-[10px] leading-[1.45] text-slate-400 mt-0.5">
-                    Proceeds split transparently between the Bronze Support Reserve ({activePolicy.bronzeSupportAllocationPercent}%) and the Zero-Usury Lending Pool ({activePolicy.lendingPoolAllocationPercent}%). Only verified payments count as contributions.
-                  </p>
-                  
-                  {/* Option to see all terms and conditions */}
-                  <div className="mt-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowTermsModal(true)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline underline-offset-2 transition-colors cursor-pointer"
-                      style={{ color: selectedPackage.accent }}
-                    >
-                      <FileText className="w-3 h-3" />
-                      <span>View all Terms and Conditions</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+                </motion.div>
+              )}
 
-          {/* ===================================================================
-              STEP 3: SECURE PAYMENT
-              =================================================================== */}
-          {purchaseStep === 3 && (
-            <div className="space-y-3.5 animate-fade-in">
-              <div className="pb-1 border-b border-white/[0.06]">
-                <h2 className="text-[18px] sm:text-[20px] font-extrabold tracking-tight text-white">
-                  Secure Payment
-                </h2>
-                <p className="text-[11.5px] text-slate-400 mt-0.5">
-                  Transfer exactly <span className="text-white font-bold font-mono tabular-nums">৳{calculations.finalPayable.toLocaleString()} BDT</span> • Verified in &lt;60 min
-                </p>
-              </div>
-
-              {/* 4 Gateway Buttons (Balance, bKash, Nagad, Desk Cash) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {/* Account Balance Option */}
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('balance')}
-                  className={`relative overflow-hidden w-full text-left rounded-[18px] p-3.5 transition-all cursor-pointer border ${
-                    paymentMethod === 'balance' 
-                      ? 'border-emerald-400/80 shadow-[0_10px_26px_-8px_rgba(16,185,129,0.38),inset_0_1px_0_rgba(167,243,208,0.28)] scale-[1.01]' 
-                      : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
-                  }`}
-                  style={{
-                    background: paymentMethod === 'balance'
-                      ? 'linear-gradient(142deg, #0D2620 0%, #0A1816 55%, #070B13 100%)'
-                      : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)'
-                  }}
+              {/* ===================================================================
+                  STEP 2: REVIEW / INVOICE SUMMARY (Styled faithfully to Screenshot 1)
+                  =================================================================== */}
+              {purchaseStep === 2 && (
+                <motion.div
+                  key="sub-step-2"
+                  initial={{ x: stepDirection * 18, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: stepDirection * -18, opacity: 0 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-3"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-[#070B14] border border-white/10 flex items-center justify-center text-sm text-emerald-400 font-bold shrink-0 shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)]">
-                      ◫
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-white">Account Balance</span>
-                        {!canPayWithBalance && calculations.finalPayable > 0 && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold font-mono">
-                            INSUFFICIENT
+                  <div>
+                    <h2 className="text-[19px] sm:text-[21px] font-extrabold tracking-tight text-white leading-tight">
+                      Invoice Summary
+                    </h2>
+                    <p className="text-[11.5px] text-slate-400 mt-0.5">
+                      Transparent allocation: {activePolicy.bronzeSupportAllocationPercent}% Bronze Support Reserve • {activePolicy.lendingPoolAllocationPercent}% Lending Pool
+                    </p>
+                  </div>
+
+                  {/* Centered Card Preview */}
+                  <div className="max-w-[295px] sm:max-w-[320px] mx-auto w-full transition-transform hover:scale-[1.01]">
+                    <BankingTierCard
+                      tier={selectedPackage.id}
+                      status="active"
+                      name={profile.name}
+                      memberId={profile.memberId || 'TUTH-BR20 2684 91X'}
+                      totalDeposit={profile.totalDeposit || 0}
+                      remainingDebt={profile.remainingDebt || 0}
+                      showDetailsToggle={false}
+                      borrowLimit={selectedPackage.limit}
+                      isPackageCard={true}
+                      className="shadow-xl"
+                    />
+                  </div>
+
+                  {/* Bengali Charter Banner */}
+                  <div
+                    className="rounded-2xl bg-gradient-to-r from-[#1A150C]/95 via-[#0D1220]/95 to-[#1A150C]/95 border px-3.5 py-2.5 text-center shadow-[inset_0_1px_0_rgba(246,232,198,0.14)]"
+                    style={{ borderColor: `${selectedPackage.accent}45` }}
+                  >
+                    <p className="text-[11.5px] sm:text-[12.5px] font-bold text-[#F3DFB0] leading-relaxed font-sans">
+                      "এই অর্থ  ব্যক্তিগত/প্রাতিষ্ঠানিক মুনাফা নয়,বরং শুধুমাত্র ঋণ বিতরণ কার্যেই সীমাবদ্ধ"
+                    </p>
+                  </div>
+
+                  {/* BILLING BREAKDOWN CARD + Dual-Segment Allocation Bar */}
+                  <div
+                    className="rounded-[19px] p-[1px] shadow-xl"
+                    style={{ background: `linear-gradient(135deg, ${selectedPackage.accent}45 0%, rgba(255,255,255,0.08) 45%, rgba(255,255,255,0.02) 100%)` }}
+                  >
+                    <div className="rounded-[18px] bg-[#0B101D]/95 backdrop-blur-xl p-3.5 sm:p-4 space-y-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-white/[0.07]">
+                        <span className="text-[10px] tracking-[0.16em] text-slate-400 font-semibold font-mono uppercase">
+                          BILLING BREAKDOWN
+                        </span>
+                        <span
+                          className="text-[10px] px-2.5 py-0.5 rounded-full font-mono font-semibold border tabular-nums"
+                          style={{
+                            background: tierTheme.badgeTint,
+                            borderColor: `${selectedPackage.accent}35`,
+                            color: selectedPackage.accent
+                          }}
+                        >
+                          {durationMonths} Month{durationMonths > 1 ? 's' : ''} • {selectedPackage.short}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 text-[11px]">
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <div className="text-[12.5px] font-semibold text-white">Base Rate</div>
+                            <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                              ৳{selectedPackage.monthly}/mo × {durationMonths}mo
+                            </div>
+                          </div>
+                          <span className="font-mono text-[13px] font-semibold text-white tabular-nums">
+                            ৳{calculations.baseRateTotal}
                           </span>
+                        </div>
+
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <div className="text-[12.5px] font-semibold flex items-center gap-1.5 text-white">
+                              <span>Duration Discount</span>
+                              {calculations.discountPercent > 0 && (
+                                <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold font-mono">
+                                  {calculations.discountPercent}% OFF
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 tabular-nums">
+                              {calculations.discountPercent > 0
+                                ? `You save ৳${calculations.discountAmount}`
+                                : 'No discount for 1 month'}
+                            </div>
+                          </div>
+                          <span className={`font-mono text-[13px] font-semibold tabular-nums ${calculations.discountAmount > 0 ? 'text-emerald-300' : 'text-slate-500'}`}>
+                            {calculations.discountAmount > 0 ? `- ৳${calculations.discountAmount}` : '—'}
+                          </span>
+                        </div>
+
+                        <div className="flex justify-between items-center">
+                          <div>
+                            <div className="text-[12.5px] font-semibold text-white">Late Renewal Buffer</div>
+                            <div className="text-[10px] text-slate-400">Refundable if renewed on time</div>
+                          </div>
+                          <span className="font-mono text-[13px] font-semibold text-amber-200 tabular-nums">
+                            {calculations.lateBuffer > 0 ? `+ ৳${calculations.lateBuffer}` : '৳0'}
+                          </span>
+                        </div>
+
+                        {/* Dual-Segment Horizontal Allocation Bar (Matching Screenshot 1) */}
+                        {calculations.finalPayable > 0 && (
+                          <div className="pt-1.5 space-y-2">
+                            <div className="h-[18px] w-full rounded-full overflow-hidden flex bg-[#050811] border border-white/[0.06]">
+                              <div
+                                className="h-full flex items-center justify-center text-[10px] font-bold font-mono text-[#1A1405] transition-all duration-300 tabular-nums"
+                                style={{
+                                  width: `${Math.max(16, Math.min(84, allocationPreview.allocationPercent))}%`,
+                                  background: 'linear-gradient(90deg, #C7A052 0%, #DFC07C 100%)'
+                                }}
+                              >
+                                {allocationPreview.allocationPercent}%
+                              </div>
+                              <div
+                                className="flex-1 h-full flex items-center justify-center text-[10px] font-bold font-mono text-white tabular-nums"
+                                style={{
+                                  background: 'linear-gradient(90deg, #215743 0%, #1B7A5A 100%)'
+                                }}
+                              >
+                                {Math.max(0, 100 - allocationPreview.allocationPercent)}%
+                              </div>
+                            </div>
+
+                            <div className="flex items-start justify-between gap-3 text-[10.5px]">
+                              <div>
+                                <div className="flex items-center gap-1.5 text-slate-300">
+                                  <span className="w-2 h-2 rounded-full bg-[#C9A55A] shrink-0" />
+                                  <span>Bronze Support Reserve ({allocationPreview.allocationPercent}%)</span>
+                                </div>
+                                <div className="font-mono font-bold text-slate-200 mt-0.5 pl-3.5 tabular-nums">
+                                  ৳{allocationPreview.bronzeSupportAmount.toLocaleString()}
+                                </div>
+                              </div>
+
+                              <div className="text-right">
+                                <div className="flex items-center justify-end gap-1.5 text-slate-300">
+                                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                  <span>Lending Pool ({activePolicy.lendingPoolAllocationPercent}%)</span>
+                                </div>
+                                <div className="font-mono font-bold text-slate-200 mt-0.5 tabular-nums">
+                                  ৳{allocationPreview.lendingPoolAmount.toLocaleString()}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-300 font-mono mt-0.5 font-medium tabular-nums">
-                        Available: ৳{(profile.totalDeposit || 0).toLocaleString()} • Required: ৳{calculations.finalPayable.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all shrink-0 ${
-                      paymentMethod === 'balance' ? 'border-emerald-400 bg-emerald-400 text-black shadow-[0_0_10px_rgba(52,211,153,0.5)]' : 'border-white/15 bg-[#050811] text-transparent shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)]'
-                    }`}>
-                      <Check className="w-3 h-3 stroke-[3]" />
                     </div>
                   </div>
-                </button>
 
-                {/* bKash Send Money Option */}
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('bkash')}
-                  className={`relative overflow-hidden w-full text-left rounded-[18px] p-3.5 transition-all cursor-pointer border ${
-                    paymentMethod === 'bkash' 
-                      ? 'border-[#E2136E]/90 shadow-[0_10px_26px_-8px_rgba(226,19,110,0.42),inset_0_1px_0_rgba(255,133,184,0.28)] scale-[1.01]' 
-                      : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
-                  }`}
-                  style={{
-                    background: paymentMethod === 'bkash'
-                      ? 'linear-gradient(142deg, #280D1C 0%, #170B14 55%, #090A13 100%)'
-                      : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)'
-                  }}
-                >
-                  <div className="flex items-center gap-3">
-                    <BkashLogo size="md" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-white">bKash</span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#E2136E] text-white font-bold font-mono">
-                          OFFICIAL
-                        </span>
+                  {/* Standalone Recessed TOTAL PAYABLE Card (Matching Screenshot 1) */}
+                  <div
+                    className="rounded-[17px] bg-gradient-to-r from-[#111420]/95 via-[#0B101D]/95 to-[#19140C]/95 border px-4 py-3 flex items-center justify-between shadow-[0_12px_28px_-14px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    style={{ borderColor: `${selectedPackage.accent}42` }}
+                  >
+                    <div>
+                      <div className="text-[10.5px] font-bold tracking-[0.14em] text-slate-300 uppercase font-mono">
+                        TOTAL PAYABLE
                       </div>
-                      <div className="text-[11px] text-[#FF85B8] font-bold mt-0.5">
-                        Send Money
-                      </div>
-                      <div className="text-[11px] text-slate-300 font-mono font-medium tabular-nums">
-                        01713710607 • Personal
+                      <div className="text-[11px] font-medium text-slate-400 mt-0.5">
+                        {selectedPackage.name} • {durationMonths}mo • BDT
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <div 
-                        onClick={(e) => { e.stopPropagation(); handleCopy('01713710607'); }}
-                        className="w-7 h-7 rounded-lg bg-[#080C17] hover:bg-slate-800 flex items-center justify-center text-xs text-white cursor-pointer transition shadow-sm border border-white/15"
-                        title="Copy Number"
+                    <div className="text-right">
+                      <div
+                        className="text-[21px] sm:text-[22px] font-black tracking-tight font-mono tabular-nums leading-none"
+                        style={{ color: isGold ? '#EAD39C' : selectedPackage.accent }}
                       >
-                        {copiedText === '01713710607' ? '✓' : <Copy className="w-3.5 h-3.5" />}
+                        ৳{calculations.finalPayable.toLocaleString()}
                       </div>
-                      <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all shrink-0 ${
-                        paymentMethod === 'bkash' ? 'border-[#FF6BA8] bg-[#E2136E] text-white shadow-[0_0_10px_rgba(226,19,110,0.5)]' : 'border-white/15 bg-[#050811] text-transparent shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)]'
-                      }`}>
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <div className="text-[9px] tracking-[0.18em] text-slate-400 font-mono uppercase mt-1">
+                        BDT
                       </div>
                     </div>
                   </div>
-                </button>
 
-                {/* Nagad Send Money Option */}
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('nagad')}
-                  className={`relative overflow-hidden w-full text-left rounded-[18px] p-3.5 transition-all cursor-pointer border ${
-                    paymentMethod === 'nagad' 
-                      ? 'border-[#F6921E]/90 shadow-[0_10px_26px_-8px_rgba(246,146,30,0.42),inset_0_1px_0_rgba(255,184,107,0.28)] scale-[1.01]' 
-                      : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
-                  }`}
-                  style={{
-                    background: paymentMethod === 'nagad'
-                      ? 'linear-gradient(142deg, #29180B 0%, #19110A 55%, #090B13 100%)'
-                      : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)'
-                  }}
-                >
-                  <div className="flex items-center gap-3">
-                    <NagadLogo size="md" />
+                  {/* Terms and Conditions Agreement Card (Matching Screenshot 1) */}
+                  <div className="rounded-[16px] bg-[#0B111F]/90 border border-white/[0.09] p-3.5 flex gap-3 items-start shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                    <button
+                      type="button"
+                      onClick={() => setTermsAgreed(!termsAgreed)}
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 transition-all cursor-pointer ${
+                        termsAgreed
+                          ? 'border-transparent shadow-sm'
+                          : 'border-white/30 bg-[#050811] hover:border-white/50'
+                      }`}
+                      style={
+                        termsAgreed
+                          ? { background: selectedPackage.buttonGradient, color: tierTheme.ctaTextColor }
+                          : undefined
+                      }
+                    >
+                      {termsAgreed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                    </button>
+
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-white">Nagad</span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[#F6921E] text-black font-bold font-mono">
-                          OFFICIAL
+                      <div className="flex items-center justify-between flex-wrap gap-1.5">
+                        <label
+                          onClick={() => setTermsAgreed(!termsAgreed)}
+                          className="text-[12.5px] font-bold text-white cursor-pointer select-none"
+                        >
+                          I agree to all Terms and Conditions
+                        </label>
+                        <span className="text-[8.5px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-bold uppercase font-mono">
+                          REQUIRED
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#FFA84B] font-bold mt-0.5">
-                        Send Money
-                      </div>
-                      <div className="text-[11px] text-slate-300 font-mono font-medium tabular-nums">
-                        01921801100 • Personal
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div 
-                        onClick={(e) => { e.stopPropagation(); handleCopy('01921801100'); }}
-                        className="w-7 h-7 rounded-lg bg-[#080C17] hover:bg-slate-800 flex items-center justify-center text-xs text-white cursor-pointer transition shadow-sm border border-white/15"
-                        title="Copy Number"
-                      >
-                        {copiedText === '01921801100' ? '✓' : <Copy className="w-3.5 h-3.5" />}
-                      </div>
-                      <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all shrink-0 ${
-                        paymentMethod === 'nagad' ? 'border-[#FFB86B] bg-[#F6921E] text-black shadow-[0_0_10px_rgba(246,146,30,0.5)]' : 'border-white/15 bg-[#050811] text-transparent shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)]'
-                      }`}>
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <p className="text-[10.5px] leading-[1.45] text-slate-400 mt-1">
+                        Proceeds split transparently between the Bronze Support Reserve ({activePolicy.bronzeSupportAllocationPercent}%) and the Zero-Usury Lending Pool ({activePolicy.lendingPoolAllocationPercent}%). Only verified payments count as contributions.
+                      </p>
+
+                      <div className="mt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowTermsModal(true)}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-semibold hover:underline underline-offset-2 transition-colors cursor-pointer"
+                          style={{ color: selectedPackage.accent }}
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>View all Terms and Conditions</span>
+                        </button>
                       </div>
                     </div>
                   </div>
-                </button>
+                </motion.div>
+              )}
 
-                {/* Desk Cash Option */}
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('desk')}
-                  className={`relative overflow-hidden w-full text-left rounded-[18px] p-3.5 transition-all cursor-pointer border ${
-                    paymentMethod === 'desk' 
-                      ? 'border-blue-400/90 shadow-[0_10px_26px_-8px_rgba(59,130,246,0.42),inset_0_1px_0_rgba(147,197,253,0.28)] scale-[1.01]' 
-                      : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
-                  }`}
-                  style={{
-                    background: paymentMethod === 'desk'
-                      ? 'linear-gradient(142deg, #0D1C36 0%, #0A1324 55%, #070B14 100%)'
-                      : 'linear-gradient(155deg, rgba(16, 22, 37, 0.88) 0%, rgba(8, 12, 22, 0.96) 100%)'
-                  }}
+              {/* ===================================================================
+                  STEP 3: SECURE PAYMENT (4-Tile Grid Design Matching Screenshot 2 + 1-Screen Fit)
+                  =================================================================== */}
+              {purchaseStep === 3 && (
+                <motion.div
+                  key="sub-step-3"
+                  initial={{ x: stepDirection * 18, opacity: 0 }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={{ x: stepDirection * -18, opacity: 0 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="min-h-full flex flex-col justify-between gap-2.5"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-[#070B14] border border-blue-400/30 flex items-center justify-center text-base shrink-0 shadow-[inset_0_1px_2px_rgba(0,0,0,0.8)]">
-                      🏦
+                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/[0.06]">
+                    <div>
+                      <h2 className="text-[16px] sm:text-[18px] font-extrabold tracking-tight text-white leading-tight">
+                        Payment Method
+                      </h2>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Transfer <span className="text-white font-bold font-mono tabular-nums">৳{calculations.finalPayable.toLocaleString()} BDT</span> • Verified in &lt;60 min
+                      </p>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-white">Desk Cash</span>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold font-mono">
-                          BRANCH
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-300 mt-0.5 font-medium">
-                        Counter #2 • 10AM-6PM • Head Office
-                      </div>
-                    </div>
-                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all shrink-0 ${
-                      paymentMethod === 'desk' ? 'border-blue-400 bg-blue-400 text-black shadow-[0_0_10px_rgba(96,165,250,0.5)]' : 'border-white/15 bg-[#050811] text-transparent shadow-[inset_0_1px_3px_rgba(0,0,0,0.8)]'
-                    }`}>
-                      <Check className="w-3 h-3 stroke-[3]" />
-                    </div>
+                    <span className="text-[10px] font-mono font-bold text-slate-400 tabular-nums shrink-0">
+                      {durationMonths}mo • {selectedPackage.short}
+                    </span>
                   </div>
-                </button>
-              </div>
 
-              {/* Dynamic Details Box for Selected Gateway */}
-              <div className="rounded-[20px] bg-[#070B14]/95 border border-white/[0.09] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] space-y-3">
-                {/* Balance View */}
-                {paymentMethod === 'balance' && (
-                  <div className="text-center py-2 space-y-2">
-                    {!canPayWithBalance && calculations.finalPayable > 0 ? (
-                      <>
-                        <div className="w-9 h-9 rounded-full bg-rose-500/20 border border-rose-500/30 mx-auto flex items-center justify-center text-rose-300 font-bold text-sm">
-                          !
-                        </div>
-                        <div className="text-sm font-bold text-white">Insufficient Balance</div>
-                        <p className="text-xs text-slate-300 max-w-xs mx-auto leading-relaxed">
-                          Your deposit balance is <span className="text-white font-bold font-mono">৳{(profile.totalDeposit || 0).toLocaleString()} BDT</span>, but <span className="text-white font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> is required. Please choose bKash or Nagad above.
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <div className="w-9 h-9 rounded-full bg-emerald-500/20 border border-emerald-500/30 mx-auto flex items-center justify-center text-emerald-300 text-sm">
-                          ✓
-                        </div>
-                        <div className="text-sm font-bold text-white">Ready for Instant Deduction</div>
-                        <p className="text-xs text-slate-300">
-                          <span className="text-emerald-400 font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> will be deducted from your available ৳{(profile.totalDeposit || 0).toLocaleString()} deposit.
-                        </p>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* bKash or Nagad View */}
-                {(paymentMethod === 'bkash' || paymentMethod === 'nagad') && (
-                  <div className="space-y-3">
-                    {/* Transfer Callout */}
-                    <div className={`rounded-xl border p-3 flex items-center justify-between ${
-                      paymentMethod === 'bkash' 
-                        ? 'bg-gradient-to-r from-pink-950/50 to-slate-950/80 border-pink-500/35' 
-                        : 'bg-gradient-to-r from-amber-950/50 to-slate-950/80 border-amber-500/35'
-                    }`}>
-                      <div>
-                        <div className="text-[10px] tracking-wider font-bold text-slate-300 uppercase font-mono">
-                          TRANSFER EXACTLY
-                        </div>
-                        <div className="text-lg sm:text-xl font-black font-mono mt-0.5 tabular-nums" style={{ color: paymentMethod === 'bkash' ? '#FF6BA8' : '#FFB86B' }}>
-                          ৳{calculations.finalPayable.toLocaleString()} BDT
-                        </div>
-                        <div className="text-[11.5px] text-slate-200 font-medium">
-                          to {paymentMethod === 'bkash' ? '01713710607' : '01921801100'} via Send Money
-                        </div>
-                      </div>
-                      <div className="text-xl text-white/80 font-bold">↗</div>
-                    </div>
-
-                    {/* Official Account Box */}
-                    <div className="rounded-xl bg-[#04060D] border border-white/[0.08] p-3 flex items-center gap-3 shadow-[inset_0_1px_3px_rgba(0,0,0,0.7)]">
-                      {paymentMethod === 'bkash' ? <BkashLogo size="sm" /> : <NagadLogo size="sm" />}
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[14px] font-bold font-mono text-white tracking-wide tabular-nums">
-                          {paymentMethod === 'bkash' ? '01713710607' : '01921801100'}
-                        </div>
-                        <div className="text-[11px] text-slate-400 font-medium">
-                          Official {paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} Personal • Send Money
-                        </div>
-                      </div>
-                      <button
+                  {/* 4-Column Tile Grid Container — Design copied from Transaction Page (Screenshot 2), Subscription's 4 Gateways */}
+                  <div className="rounded-2xl bg-[#070C1B]/95 border border-white/[0.09] p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                    <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
+                      {/* 1. Balance */}
+                      <motion.button
                         type="button"
-                        onClick={() => handleCopy(paymentMethod === 'bkash' ? '01713710607' : '01921801100')}
-                        className="h-8 px-3.5 rounded-lg bg-white text-black text-xs font-bold hover:bg-slate-200 transition cursor-pointer shadow-sm"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => setPaymentMethod('balance')}
+                        className={`relative py-2.5 px-1 rounded-[14px] border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer min-h-[82px] ${
+                          paymentMethod === 'balance'
+                            ? 'bg-emerald-500/15 border-emerald-400/85 text-white shadow-[0_0_20px_rgba(16,185,129,0.22)]'
+                            : 'bg-[#050914] border-white/[0.08] text-slate-300 hover:border-white/20 hover:text-white'
+                        }`}
                       >
-                        {copiedText ? 'Copied!' : 'Copy'}
-                      </button>
-                    </div>
-
-                    {/* Inputs */}
-                    <div className="space-y-2.5 pt-1">
-                      <div>
-                        <label className="text-[11px] tracking-wider font-bold text-slate-200 mb-1.5 block uppercase font-mono">
-                          SENDER MOBILE NUMBER
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-slate-300 border-r border-white/10 pr-2">
-                            🇧🇩 +88
+                        {paymentMethod === 'balance' && (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 flex items-center justify-center shadow-[0_0_8px_rgba(52,211,153,0.6)]">
+                            <Check className="w-2.5 h-2.5 text-slate-950 stroke-[3]" />
                           </span>
-                          <input
-                            type="text"
-                            value={senderPhone}
-                            onChange={(e) => setSenderPhone(e.target.value)}
-                            placeholder="01700000000"
-                            inputMode="numeric"
-                            className="w-full h-[42px] rounded-xl bg-[#04060D] border border-white/15 pl-[74px] pr-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
-                          />
+                        )}
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                          <Wallet className="w-5 h-5 text-emerald-400" />
                         </div>
-                      </div>
+                        <span className="text-[11px] font-bold tracking-tight leading-none">Balance</span>
+                      </motion.button>
 
-                      <div>
-                        <label className="text-[11px] tracking-wider font-bold text-slate-200 mb-1.5 block uppercase font-mono">
-                          TRANSACTION ID (TRXID)
-                        </label>
-                        <input
-                          type="text"
-                          value={trxId}
-                          onChange={(e) => setTrxId(e.target.value.toUpperCase())}
-                          placeholder={paymentMethod === 'bkash' ? 'E.G. BL99Y72AQ' : 'E.G. NG9A2K...'}
-                          className="w-full h-[42px] rounded-xl bg-[#04060D] border border-white/15 px-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 uppercase transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
-                        />
-                        <div className="text-[11px] font-mono text-slate-400 mt-1 font-medium">
-                          Format: 8-10 chars • Example {paymentMethod === 'bkash' ? 'BL99…' : 'NG…'} • Case insensitive
+                      {/* 2. bKash */}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => setPaymentMethod('bkash')}
+                        className={`relative py-2.5 px-1 rounded-[14px] border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer min-h-[82px] ${
+                          paymentMethod === 'bkash'
+                            ? 'bg-[#E2136E]/15 border-[#E2136E]/85 text-white shadow-[0_0_20px_rgba(226,19,110,0.26)]'
+                            : 'bg-[#050914] border-white/[0.08] text-slate-300 hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        {paymentMethod === 'bkash' && (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#E2136E] flex items-center justify-center shadow-[0_0_8px_rgba(226,19,110,0.65)]">
+                            <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+                          </span>
+                        )}
+                        <BkashLogo size="lg" className="w-10 h-10 sm:w-11 sm:h-11" />
+                        <span className="text-[11px] font-bold tracking-tight leading-none">bKash</span>
+                      </motion.button>
+
+                      {/* 3. Nagad */}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => setPaymentMethod('nagad')}
+                        className={`relative py-2.5 px-1 rounded-[14px] border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer min-h-[82px] ${
+                          paymentMethod === 'nagad'
+                            ? 'bg-[#F6921E]/15 border-[#F6921E]/85 text-white shadow-[0_0_20px_rgba(246,146,30,0.24)]'
+                            : 'bg-[#050914] border-white/[0.08] text-slate-300 hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        {paymentMethod === 'nagad' && (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#F6921E] flex items-center justify-center shadow-[0_0_8px_rgba(246,146,30,0.65)]">
+                            <Check className="w-2.5 h-2.5 text-slate-950 stroke-[3]" />
+                          </span>
+                        )}
+                        <NagadLogo size="lg" className="w-10 h-10 sm:w-11 sm:h-11" />
+                        <span className="text-[11px] font-bold tracking-tight leading-none">Nagad</span>
+                      </motion.button>
+
+                      {/* 4. Cash */}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => setPaymentMethod('desk')}
+                        className={`relative py-2.5 px-1 rounded-[14px] border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer min-h-[82px] ${
+                          paymentMethod === 'desk'
+                            ? 'bg-sky-500/15 border-sky-400/85 text-white shadow-[0_0_20px_rgba(56,189,248,0.22)]'
+                            : 'bg-[#050914] border-white/[0.08] text-slate-300 hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        {paymentMethod === 'desk' && (
+                          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-sky-400 flex items-center justify-center shadow-[0_0_8px_rgba(56,189,248,0.6)]">
+                            <Check className="w-2.5 h-2.5 text-slate-950 stroke-[3]" />
+                          </span>
+                        )}
+                        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+                          <Coins className="w-5 h-5 text-sky-400" />
                         </div>
-                      </div>
+                        <span className="text-[11px] font-bold tracking-tight leading-none">Cash</span>
+                      </motion.button>
                     </div>
                   </div>
-                )}
 
-                {/* Desk Cash View */}
-                {paymentMethod === 'desk' && (
-                  <div className="space-y-3">
-                    <div className="rounded-xl bg-blue-950/40 border border-blue-500/40 p-3.5 space-y-1.5">
-                      <div className="text-sm font-bold text-white tracking-wide">
-                        Visit T.U.T. Clearing Desk
-                      </div>
-                      <div className="text-xs text-slate-200 leading-relaxed">
-                        Head Office Cashier <span className="text-white font-bold">Counter #2</span> (10AM - 6PM)<br />
-                        Present Member ID: <span className="font-mono text-white font-bold">{profile.memberId || 'TUTH-BR20 2684 91X'}</span><br />
-                        Deposit <span className="text-emerald-400 font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span> for {selectedPackage.name} × {durationMonths}mo
-                      </div>
-                    </div>
+                  {/* Compact Dynamic Details Box (Single-Screen Height Optimized) */}
+                  <div className="rounded-[18px] bg-[#070B14]/95 border border-white/[0.09] p-3 sm:p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] flex-1 flex flex-col justify-center">
+                    <AnimatePresence mode="wait" initial={false}>
+                      {/* Balance View */}
+                      {paymentMethod === 'balance' && (
+                        <motion.div
+                          key="gateway-balance"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.16 }}
+                          className="text-center py-2 space-y-2.5"
+                        >
+                          {!canPayWithBalance && calculations.finalPayable > 0 ? (
+                            <>
+                              <div className="w-10 h-10 rounded-full bg-rose-500/15 border border-rose-500/35 mx-auto flex items-center justify-center text-rose-300 font-bold text-sm">
+                                <AlertCircle className="w-5 h-5" />
+                              </div>
+                              <div className="text-sm font-bold text-white">Insufficient Deposit Balance</div>
+                              <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#04060D] border border-white/10 text-[11px] font-mono tabular-nums">
+                                <span className="text-slate-400">Available: <strong className="text-white">৳{(profile.totalDeposit || 0).toLocaleString()}</strong></span>
+                                <span className="text-white/20">|</span>
+                                <span className="text-slate-400">Required: <strong className="text-rose-300">৳{calculations.finalPayable.toLocaleString()}</strong></span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-relaxed">
+                                Please select <strong className="text-white">bKash</strong>, <strong className="text-white">Nagad</strong>, or <strong className="text-white">Cash</strong> above to complete activation.
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/35 mx-auto flex items-center justify-center text-emerald-300">
+                                <Check className="w-5 h-5 stroke-[2.5]" />
+                              </div>
+                              <div className="text-sm font-bold text-white">Ready for Instant Deduction</div>
+                              <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#04060D] border border-emerald-500/25 text-[11px] font-mono tabular-nums">
+                                <span className="text-slate-400">Available: <strong className="text-white">৳{(profile.totalDeposit || 0).toLocaleString()}</strong></span>
+                                <span className="text-white/20">|</span>
+                                <span className="text-slate-400">Deduct: <strong className="text-emerald-400">৳{calculations.finalPayable.toLocaleString()}</strong></span>
+                              </div>
+                              <p className="text-[11px] text-slate-400">
+                                Your subscription activates immediately after confirmation.
+                              </p>
+                            </>
+                          )}
+                        </motion.div>
+                      )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="text-[11px] tracking-wider font-bold text-slate-200 mb-1.5 block uppercase font-mono">
-                          PAYER NAME
-                        </label>
-                        <input
-                          type="text"
-                          value={cashPayerName}
-                          onChange={(e) => setCashPayerName(e.target.value)}
-                          placeholder="Full Name"
-                          className="w-full h-[40px] rounded-xl bg-[#04060D] border border-white/15 px-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 font-medium shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] tracking-wider font-bold text-slate-200 mb-1.5 block uppercase font-mono">
-                          PAYER PHONE
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-slate-300 border-r border-white/10 pr-2">
-                            🇧🇩 +88
-                          </span>
-                          <input
-                            type="text"
-                            value={cashPayerPhone}
-                            onChange={(e) => setCashPayerPhone(e.target.value)}
-                            placeholder="01700000000"
-                            inputMode="numeric"
-                            className="w-full h-[40px] rounded-xl bg-[#04060D] border border-white/15 pl-[74px] pr-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
-                          />
-                        </div>
-                      </div>
-                    </div>
+                      {/* bKash or Nagad View — Unified Compact Callout + Inputs */}
+                      {(paymentMethod === 'bkash' || paymentMethod === 'nagad') && (
+                        <motion.div
+                          key={`gateway-${paymentMethod}`}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.16 }}
+                          className="space-y-2.5"
+                        >
+                          {/* Unified Official Account + Exact Transfer Banner */}
+                          <div
+                            className={`rounded-xl border p-2.5 sm:p-3 flex items-center justify-between gap-2.5 ${
+                              paymentMethod === 'bkash'
+                                ? 'bg-gradient-to-r from-[#E2136E]/15 via-[#180A12]/90 to-[#04060D] border-[#E2136E]/40'
+                                : 'bg-gradient-to-r from-[#F6921E]/15 via-[#1A1208]/90 to-[#04060D] border-[#F6921E]/40'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {paymentMethod === 'bkash' ? <BkashLogo size="sm" /> : <NagadLogo size="sm" />}
+                              <div className="min-w-0">
+                                <div className="text-[10px] tracking-wider font-bold text-slate-300 uppercase font-mono">
+                                  Send Money • ৳{calculations.finalPayable.toLocaleString()} BDT
+                                </div>
+                                <div className="text-[14px] font-black font-mono text-white tracking-wide tabular-nums truncate">
+                                  {paymentMethod === 'bkash' ? '01713710607' : '01921801100'}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  Official {paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} Personal
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(paymentMethod === 'bkash' ? '01713710607' : '01921801100')}
+                              className="h-8 px-3 rounded-lg bg-white text-black text-[11px] font-bold hover:bg-slate-200 transition cursor-pointer shadow-sm shrink-0"
+                            >
+                              {copiedText ? 'Copied!' : 'Copy'}
+                            </button>
+                          </div>
+
+                          {/* Compact Inputs */}
+                          <div className="space-y-2">
+                            <div>
+                              <label className="text-[10.5px] tracking-wider font-bold text-slate-300 mb-1 block uppercase font-mono">
+                                SENDER MOBILE NUMBER
+                              </label>
+                              <div className="relative">
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-slate-300 border-r border-white/10 pr-2">
+                                  +88
+                                </span>
+                                <input
+                                  type="text"
+                                  value={senderPhone}
+                                  onChange={(e) => setSenderPhone(e.target.value)}
+                                  placeholder="01700000000"
+                                  inputMode="numeric"
+                                  className="w-full h-[39px] rounded-xl bg-[#04060D] border border-white/15 pl-[54px] pr-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="text-[10.5px] tracking-wider font-bold text-slate-300 uppercase font-mono">
+                                  TRANSACTION ID (TRXID)
+                                </label>
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  8-10 chars
+                                </span>
+                              </div>
+                              <input
+                                type="text"
+                                value={trxId}
+                                onChange={(e) => setTrxId(e.target.value.toUpperCase())}
+                                placeholder={paymentMethod === 'bkash' ? 'E.G. BL99Y72AQ' : 'E.G. NG9A2K...'}
+                                className="w-full h-[39px] rounded-xl bg-[#04060D] border border-white/15 px-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 uppercase transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
+                              />
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+
+                      {/* Desk Cash View */}
+                      {paymentMethod === 'desk' && (
+                        <motion.div
+                          key="gateway-desk"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.16 }}
+                          className="space-y-2.5"
+                        >
+                          <div className="rounded-xl bg-sky-950/35 border border-sky-400/35 p-2.5 sm:p-3 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-white">T.U.T. Clearing Desk • Counter #2</span>
+                              <span className="text-[10px] font-mono text-sky-300 font-semibold">10AM–6PM</span>
+                            </div>
+                            <div className="text-[11px] text-slate-300 leading-snug">
+                              Present Member ID <span className="font-mono text-white font-bold">{profile.memberId || 'TUTH-BR20 2684 91X'}</span> &amp; pay <span className="text-emerald-400 font-bold font-mono">৳{calculations.finalPayable.toLocaleString()} BDT</span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10.5px] tracking-wider font-bold text-slate-300 mb-1 block uppercase font-mono">
+                                PAYER NAME
+                              </label>
+                              <input
+                                type="text"
+                                value={cashPayerName}
+                                onChange={(e) => setCashPayerName(e.target.value)}
+                                placeholder="Full Name"
+                                className="w-full h-[39px] rounded-xl bg-[#04060D] border border-white/15 px-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 font-medium shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10.5px] tracking-wider font-bold text-slate-300 mb-1 block uppercase font-mono">
+                                PAYER PHONE
+                              </label>
+                              <div className="relative">
+                                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold font-mono text-slate-300 border-r border-white/10 pr-2">
+                                  +88
+                                </span>
+                                <input
+                                  type="text"
+                                  value={cashPayerPhone}
+                                  onChange={(e) => setCashPayerPhone(e.target.value)}
+                                  placeholder="01700000000"
+                                  inputMode="numeric"
+                                  className="w-full h-[39px] rounded-xl bg-[#04060D] border border-white/15 pl-[54px] pr-3 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#EAD39C]/70 shadow-[inset_0_2px_4px_rgba(0,0,0,0.6)]"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
-                )}
-              </div>
-            </div>
-          )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
-        </div>
-
-        {/* ===================================================================
-            STICKY BOTTOM ACTION BAR (Recessed Obsidian Glass + Metallic CTA)
-            =================================================================== */}
-        <div className="shrink-0 bg-[#050811]/95 backdrop-blur-2xl border-t border-white/[0.08] px-4 py-3.5 space-y-2.5 z-20 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-          {/* STEP 1 BUTTON */}
-          {purchaseStep === 1 && (
-            <>
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-400 font-mono tracking-wider uppercase">
-                  TOTAL PAYABLE
-                </span>
-                <span className="text-[18px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
-                  ৳{calculations.finalPayable.toLocaleString()} BDT
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPurchaseStep(2)}
-                className="w-full h-[50px] rounded-[25px] font-bold text-[13px] tracking-wide flex items-center justify-center gap-2 transition hover:brightness-105 hover:scale-[1.008] active:scale-[0.99] cursor-pointer"
-                style={{
-                  background: selectedPackage.buttonGradient,
-                  color: tierTheme.ctaTextColor,
-                  boxShadow: `0 10px 26px -6px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.55)`
-                }}
-              >
-                <span>Continue to Summary →</span>
-                <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-black/15 font-mono tabular-nums">
-                  ৳{calculations.finalPayable.toLocaleString()}
-                </span>
-              </button>
-            </>
-          )}
-
-          {/* STEP 2 BUTTONS */}
-          {purchaseStep === 2 && (
-            <>
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-400 font-mono tracking-wider uppercase">
-                  TOTAL PAYABLE
-                </span>
-                <span className="text-[18px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
-                  ৳{calculations.finalPayable.toLocaleString()} BDT
-                </span>
-              </div>
-              <div className="flex gap-2.5">
-                <button
+          {/* ===================================================================
+              STICKY BOTTOM ACTION BAR (Recessed Obsidian Glass + Metallic CTA)
+              =================================================================== */}
+          <div className="shrink-0 bg-[#050811]/95 backdrop-blur-2xl border-t border-white/[0.08] px-3.5 sm:px-5 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] space-y-2 z-20 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            {/* STEP 1 BUTTON */}
+            {purchaseStep === 1 && (
+              <>
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10.5px] font-bold text-slate-400 font-mono tracking-wider uppercase">
+                    TOTAL PAYABLE
+                  </span>
+                  <span className="text-[17px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
+                    ৳{calculations.finalPayable.toLocaleString()} BDT
+                  </span>
+                </div>
+                <motion.button
                   type="button"
-                  onClick={() => setPurchaseStep(1)}
-                  className="flex-1 h-[50px] rounded-[25px] bg-white/[0.05] border border-white/10 font-semibold text-[12px] text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                >
-                  ← Duration
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPurchaseStep(3)}
-                  disabled={selectedPackage.id !== 'bronze' && !termsAgreed}
-                  className="flex-[1.6] h-[50px] rounded-[25px] font-bold text-[12.5px] tracking-wide flex items-center justify-center gap-1.5 transition hover:brightness-105 hover:scale-[1.008] active:scale-[0.99] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  whileTap={{ scale: 0.99 }}
+                  onClick={() => navigateStep(2)}
+                  className="w-full h-[46px] sm:h-[48px] rounded-[24px] font-bold text-[13px] tracking-wide flex items-center justify-center gap-2 transition hover:brightness-105 cursor-pointer"
                   style={{
                     background: selectedPackage.buttonGradient,
                     color: tierTheme.ctaTextColor,
                     boxShadow: `0 10px 26px -6px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.55)`
                   }}
                 >
-                  <span>Continue to Pay ৳{calculations.finalPayable.toLocaleString()} →</span>
-                </button>
-              </div>
-            </>
-          )}
+                  <span>Continue to Summary →</span>
+                  <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-black/15 font-mono tabular-nums">
+                    ৳{calculations.finalPayable.toLocaleString()}
+                  </span>
+                </motion.button>
+              </>
+            )}
 
-          {/* STEP 3 BUTTONS */}
-          {purchaseStep === 3 && (
-            <>
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-400 font-mono tracking-wider uppercase">
-                  TOTAL PAYABLE
-                </span>
-                <span className="text-[18px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
-                  ৳{calculations.finalPayable.toLocaleString()} BDT
-                </span>
-              </div>
-
-              <button
-                type="button"
-                disabled={isSubmitting || (paymentMethod === 'balance' && !canPayWithBalance && calculations.finalPayable > 0)}
-                onClick={handleConfirmAndPay}
-                className="w-full h-[50px] rounded-[25px] font-bold text-[12.5px] tracking-wide flex items-center justify-center gap-2 hover:brightness-105 hover:scale-[1.008] active:scale-[0.99] transition disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-                style={{
-                  background: paymentMethod === 'bkash' 
-                    ? 'linear-gradient(135deg, #E2136E, #FF4D8D)' 
-                    : paymentMethod === 'nagad' 
-                    ? 'linear-gradient(135deg, #F6921E, #FFB86B)' 
-                    : paymentMethod === 'desk' 
-                    ? 'linear-gradient(135deg, #3B82F6, #60A5FA)' 
-                    : 'linear-gradient(135deg, #10B981, #059669)',
-                  color: paymentMethod === 'nagad' ? '#111' : '#fff',
-                  boxShadow: paymentMethod === 'bkash' 
-                    ? '0 10px 26px -6px rgba(226,19,110,0.45), inset 0 1px 0 rgba(255,255,255,0.35)' 
-                    : paymentMethod === 'nagad' 
-                    ? '0 10px 26px -6px rgba(246,146,30,0.45), inset 0 1px 0 rgba(255,255,255,0.45)' 
-                    : paymentMethod === 'desk' 
-                    ? '0 10px 26px -6px rgba(59,130,246,0.45), inset 0 1px 0 rgba(255,255,255,0.35)' 
-                    : '0 10px 26px -6px rgba(16,185,129,0.45), inset 0 1px 0 rgba(255,255,255,0.35)'
-                }}
-              >
-                <span>🔒</span>
-                <span>
-                  {isSubmitting 
-                    ? 'Processing...' 
-                    : paymentMethod === 'desk' 
-                    ? `SUBMIT CASH DEPOSIT • ৳${calculations.finalPayable.toLocaleString()} BDT`
-                    : paymentMethod === 'balance'
-                    ? `Confirm & Deduct ৳${calculations.finalPayable.toLocaleString()} BDT`
-                    : `Confirm & Pay ৳${calculations.finalPayable.toLocaleString()} BDT`
-                  }
-                </span>
-              </button>
-
-              {paymentMethod === 'balance' && !canPayWithBalance && calculations.finalPayable > 0 && (
-                <div className="text-center text-[10.5px] font-medium text-red-300">
-                  Your balance is ৳{(profile.totalDeposit || 0).toLocaleString()}, required ৳{calculations.finalPayable.toLocaleString()}. Choose bKash/Nagad
+            {/* STEP 2 BUTTONS (Matching Screenshot 1) */}
+            {purchaseStep === 2 && (
+              <>
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10.5px] font-bold text-slate-400 font-mono tracking-wider uppercase">
+                    TOTAL PAYABLE
+                  </span>
+                  <span className="text-[17px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
+                    ৳{calculations.finalPayable.toLocaleString()} BDT
+                  </span>
                 </div>
-              )}
-
-              <div className="flex justify-center gap-2.5 text-[9px] font-mono text-white/30">
-                <span>🔒 SSL Secured</span>
-                <span>•</span>
-                <span>Sharia 0%</span>
-                <span>•</span>
-                <span>BDT • TUTH-BR20</span>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Terms & Conditions Modal */}
-        <AnimatePresence>
-          {showTermsModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 10 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                className="relative w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl p-5 sm:p-6 shadow-2xl max-h-[85vh] flex flex-col text-left text-white"
-              >
-                {/* Modal Header */}
-                <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                      <ShieldCheck className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm sm:text-base font-bold text-white">Terms & Conditions</h3>
-                      <p className="text-[10px] text-slate-400 font-mono">T.U.T. Mutual Zero-Usury Lending Charter</p>
-                    </div>
-                  </div>
-                  <button
+                <div className="flex gap-2.5">
+                  <motion.button
                     type="button"
-                    onClick={() => setShowTermsModal(false)}
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer"
+                    whileTap={{ scale: 0.985 }}
+                    onClick={() => navigateStep(1)}
+                    className="flex-1 h-[46px] sm:h-[48px] rounded-[24px] bg-white/[0.05] border border-white/10 font-semibold text-[12px] text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Modal Scrollable Body */}
-                <div className="overflow-y-auto py-4 space-y-3.5 text-xs text-slate-300 pr-1 leading-relaxed">
-                  <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3">
-                    <p className="text-[11px] font-bold text-amber-200">
-                      "এই অর্থ  ব্যক্তিগত/প্রাতিষ্ঠানিক মুনাফা নয়,বরং শুধুমাত্র ঋণ বিতরণ কার্যেই সীমাবদ্ধ"
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
-                      <span className="text-emerald-400">1.</span> Mutual Zero-Usury Reserve
-                    </h4>
-                    <p className="text-[11px] text-slate-300">
-                      100% of all subscription fees are pooled directly into the collective reserve. The fund is governed strictly under zero-interest principles; no commercial interest or hidden fees are ever charged.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
-                      <span className="text-emerald-400">2.</span> Non-Commercial & No Private Dividends
-                    </h4>
-                    <p className="text-[11px] text-slate-300">
-                      The reserve operates without private equity dividends or shareholder distributions. All liquidity is permanently locked for disbursement to verified members in need.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
-                      <span className="text-emerald-400">3.</span> Repayment Discipline & Buffer Policy
-                    </h4>
-                    <p className="text-[11px] text-slate-300">
-                      Borrowers are expected to maintain strict financial discipline and honor scheduled repayments. The late renewal buffer protects the fund and is credited back towards future tier renewals upon timely compliance.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
-                      <span className="text-emerald-400">4.</span> Institutional Verification
-                    </h4>
-                    <p className="text-[11px] text-slate-300">
-                      All transactions via bKash, Nagad, or Cash Desk are verified by the T.U.T. Clearing Desk. Providing invalid transaction IDs or false credentials may lead to suspension.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Modal Footer */}
-                <div className="pt-3 border-t border-white/10 flex items-center justify-end gap-2.5 shrink-0">
-                  <button
+                    ← Duration
+                  </motion.button>
+                  <motion.button
                     type="button"
-                    onClick={() => setShowTermsModal(false)}
-                    className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white font-medium text-xs transition cursor-pointer"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTermsAgreed(true);
-                      setShowTermsModal(false);
+                    whileTap={{ scale: 0.985 }}
+                    onClick={() => navigateStep(3)}
+                    disabled={selectedPackage.id !== 'bronze' && !termsAgreed}
+                    className="flex-[1.6] h-[46px] sm:h-[48px] rounded-[24px] font-bold text-[12.5px] tracking-wide flex items-center justify-center gap-1.5 transition hover:brightness-105 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                    style={{
+                      background: selectedPackage.buttonGradient,
+                      color: tierTheme.ctaTextColor,
+                      boxShadow: `0 10px 26px -6px ${selectedPackage.glow}, inset 0 1px 0 rgba(255,255,255,0.55)`
                     }}
-                    className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs transition cursor-pointer shadow-md"
                   >
-                    I Agree to Terms
-                  </button>
+                    <span>Continue to Pay ৳{calculations.finalPayable.toLocaleString()} →</span>
+                  </motion.button>
                 </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+              </>
+            )}
 
+            {/* STEP 3 BUTTONS */}
+            {purchaseStep === 3 && (
+              <>
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10.5px] font-bold text-slate-400 font-mono tracking-wider uppercase">
+                    TOTAL PAYABLE
+                  </span>
+                  <span className="text-[17px] font-black font-mono text-white tabular-nums" style={{ color: isGold ? '#EAD39C' : '#fff' }}>
+                    ৳{calculations.finalPayable.toLocaleString()} BDT
+                  </span>
+                </div>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.99 }}
+                  disabled={isSubmitting || (paymentMethod === 'balance' && !canPayWithBalance && calculations.finalPayable > 0)}
+                  onClick={handleConfirmAndPay}
+                  className="w-full h-[46px] sm:h-[48px] rounded-[24px] font-bold text-[12.5px] tracking-wide flex items-center justify-center gap-2 hover:brightness-105 transition disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  style={{
+                    background: paymentMethod === 'bkash'
+                      ? 'linear-gradient(135deg, #E2136E, #FF4D8D)'
+                      : paymentMethod === 'nagad'
+                      ? 'linear-gradient(135deg, #F6921E, #FFB86B)'
+                      : paymentMethod === 'desk'
+                      ? 'linear-gradient(135deg, #0EA5E9, #38BDF8)'
+                      : 'linear-gradient(135deg, #10B981, #059669)',
+                    color: paymentMethod === 'nagad' ? '#111' : '#fff',
+                    boxShadow: paymentMethod === 'bkash'
+                      ? '0 10px 26px -6px rgba(226,19,110,0.45), inset 0 1px 0 rgba(255,255,255,0.35)'
+                      : paymentMethod === 'nagad'
+                      ? '0 10px 26px -6px rgba(246,146,30,0.45), inset 0 1px 0 rgba(255,255,255,0.45)'
+                      : paymentMethod === 'desk'
+                      ? '0 10px 26px -6px rgba(14,165,233,0.45), inset 0 1px 0 rgba(255,255,255,0.35)'
+                      : '0 10px 26px -6px rgba(16,185,129,0.45), inset 0 1px 0 rgba(255,255,255,0.35)'
+                  }}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>
+                    {isSubmitting
+                      ? 'Processing...'
+                      : paymentMethod === 'desk'
+                      ? `Submit Cash Deposit • ৳${calculations.finalPayable.toLocaleString()} BDT`
+                      : paymentMethod === 'balance'
+                      ? `Confirm & Deduct ৳${calculations.finalPayable.toLocaleString()} BDT`
+                      : `Confirm & Pay ৳${calculations.finalPayable.toLocaleString()} BDT`
+                    }
+                  </span>
+                </motion.button>
+
+                {paymentMethod === 'balance' && !canPayWithBalance && calculations.finalPayable > 0 && (
+                  <div className="text-center text-[10.5px] font-medium text-rose-300">
+                    Your balance is ৳{(profile.totalDeposit || 0).toLocaleString()}, required ৳{calculations.finalPayable.toLocaleString()}. Choose bKash/Nagad.
+                  </div>
+                )}
+
+                <div className="flex justify-center items-center gap-2 text-[9px] font-mono text-white/35">
+                  <span>SSL Secured</span>
+                  <span>•</span>
+                  <span>Sharia 0%</span>
+                  <span>•</span>
+                  <span>BDT • TUTH-BR20</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Terms & Conditions Modal */}
+          <AnimatePresence>
+            {showTermsModal && (
+              <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                  className="relative w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl p-5 sm:p-6 shadow-2xl max-h-[85vh] flex flex-col text-left text-white"
+                >
+                  {/* Modal Header */}
+                  <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                        <ShieldCheck className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-white">Terms &amp; Conditions</h3>
+                        <p className="text-[10px] text-slate-400 font-mono">T.U.T. Mutual Zero-Usury Lending Charter</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowTermsModal(false)}
+                      className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white transition cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Modal Scrollable Body */}
+                  <div className="overflow-y-auto py-4 space-y-3.5 text-xs text-slate-300 pr-1 leading-relaxed">
+                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3">
+                      <p className="text-[11px] font-bold text-amber-200">
+                        "এই অর্থ  ব্যক্তিগত/প্রাতিষ্ঠানিক মুনাফা নয়,বরং শুধুমাত্র ঋণ বিতরণ কার্যেই সীমাবদ্ধ"
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
+                        <span className="text-emerald-400">1.</span> Mutual Zero-Usury Reserve
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        100% of all subscription fees are pooled directly into the collective reserve. The fund is governed strictly under zero-interest principles; no commercial interest or hidden fees are ever charged.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
+                        <span className="text-emerald-400">2.</span> Non-Commercial &amp; No Private Dividends
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        The reserve operates without private equity dividends or shareholder distributions. All liquidity is permanently locked for disbursement to verified members in need.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
+                        <span className="text-emerald-400">3.</span> Repayment Discipline &amp; Buffer Policy
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        Borrowers are expected to maintain strict financial discipline and honor scheduled repayments. The late renewal buffer protects the fund and is credited back towards future tier renewals upon timely compliance.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h4 className="font-bold text-white text-[12px] flex items-center gap-1.5">
+                        <span className="text-emerald-400">4.</span> Institutional Verification
+                      </h4>
+                      <p className="text-[11px] text-slate-300">
+                        All transactions via bKash, Nagad, or Cash Desk are verified by the T.U.T. Clearing Desk. Providing invalid transaction IDs or false credentials may lead to suspension.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="pt-3 border-t border-white/10 flex items-center justify-end gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowTermsModal(false)}
+                      className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white font-medium text-xs transition cursor-pointer"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTermsAgreed(true);
+                        setShowTermsModal(false);
+                      }}
+                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs transition cursor-pointer shadow-md"
+                    >
+                      I Agree to Terms
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
     );
   }
