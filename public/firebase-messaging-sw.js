@@ -18,7 +18,16 @@ messaging.onBackgroundMessage((payload) => {
   const options = {
     body: payload.notification?.body || "You have a new notification",
     icon: "/icon-192.png",
-    badge: "/icon-192.png"
+    badge: "/icon-192.png",
+    data: { url: "/notifications" }
   };
   self.registration.showNotification(title, options);
+});
+
+// ট্যাপ করলে Notifications পেজ খুলবে
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.openWindow('/notifications')
+  );
 });
