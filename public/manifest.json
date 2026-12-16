@@ -1,7 +1,8 @@
+
 {
-  "name": "TUT Private Lending Authority",
-  "short_name": "TUT Private",
-  "description": "TUT Private Lending Authority - Secure private lending, loans, deposits and transfers.",
+  "name": "T.U.T. Private Lending Authority",
+  "short_name": "T.U.T. PLA",
+  "description": "T.U.T. Private Lending Authority - Secure private lending, loans, deposits and transfers.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
