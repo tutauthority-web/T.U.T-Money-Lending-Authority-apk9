@@ -1,10 +1,23 @@
 import { getApp } from "firebase/app";
 import { getMessaging, getToken, onMessage } from "firebase/messaging";
 import { getFirestore, doc, setDoc } from "firebase/firestore";
-import { getAuth } from "firebase/auth";
+import { getAuth, onAuthStateChanged } from "firebase/auth";
 
-// Get this from Firebase Console > Project Settings > Cloud Messaging > Web Push certificates
 const VAPID_KEY = "BLCfp_TFRtEdOa7eMl6j9j1G5Ye5ITz9UvobE_gdGWtPl0kP2fgJuRaYHVM_C4jH9reaLJJn6INOpQxoAujWZZ4";
+
+async function saveTokenToFirestore(token: string, uid: string) {
+  try {
+    const db = getFirestore(getApp());
+    await setDoc(doc(db, "fcmTokens", uid), {
+      token: token,
+      uid: uid,
+      updatedAt: new Date().toISOString(),
+    }, { merge: true });
+    console.log("FCM Token saved for:", uid);
+  } catch (e) {
+    console.log("Save token failed:", e);
+  }
+}
 
 export async function setupPushNotifications() {
   try {
@@ -12,10 +25,7 @@ export async function setupPushNotifications() {
     const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
 
     const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      console.log("Notification permission denied");
-      return null;
-    }
+    if (permission !== "granted") return null;
 
     const messaging = getMessaging(app);
     const token = await getToken(messaging, {
@@ -23,17 +33,20 @@ export async function setupPushNotifications() {
       serviceWorkerRegistration: registration,
     });
 
-    if (token) {
-      const user = getAuth(app).currentUser;
-      if (user) {
-        const db = getFirestore(app);
-        await setDoc(doc(db, "fcmTokens", user.uid), {
-          token: token,
-          uid: user.uid,
-          updatedAt: new Date().toISOString(),
-        }, { merge: true });
-      }
+    if (!token) return null;
+
+    // যদি ইউজার আগেই লগইন থাকে, এখনই সেভ করো
+    const currentUser = getAuth(app).currentUser;
+    if (currentUser) {
+      await saveTokenToFirestore(token, currentUser.uid);
     }
+
+    // যদি ইউজার পরে লগইন করে, তখন সেভ করো - এটাই আসল ফিক্স
+    onAuthStateChanged(getAuth(app), async (user) => {
+      if (user) {
+        await saveTokenToFirestore(token, user.uid);
+      }
+    });
 
     onMessage(messaging, (payload) => {
       const title = payload.notification?.title || "T.U.T. PLA";
