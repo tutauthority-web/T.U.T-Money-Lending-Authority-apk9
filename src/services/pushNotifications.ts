@@ -1,14 +1,14 @@
+import { getApp } from "firebase/app";
 import { getMessaging, getToken, onMessage } from "firebase/messaging";
 import { getFirestore, doc, setDoc } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
-import { app } from "../firebase"; // <-- if your firebase file is in a different place, tell me its path
 
-// 1. Get this from Firebase Console > Project Settings > Cloud Messaging > Web Push certificates > Generate key pair
+// Get this from Firebase Console > Project Settings > Cloud Messaging > Web Push certificates
 const VAPID_KEY = "BLCfp_TFRtEdOa7eMl6j9j1G5Ye5ITz9UvobE_gdGWtPl0kP2fgJuRaYHVM_C4jH9reaLJJn6INOpQxoAujWZZ4";
 
 export async function setupPushNotifications() {
   try {
-    // Register the service worker we made in Step 1
+    const app = getApp();
     const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
 
     const permission = await Notification.requestPermission();
@@ -24,8 +24,6 @@ export async function setupPushNotifications() {
     });
 
     if (token) {
-      console.log("FCM Token:", token);
-      // Save token so admin can send to this user later
       const user = getAuth(app).currentUser;
       if (user) {
         const db = getFirestore(app);
@@ -37,7 +35,6 @@ export async function setupPushNotifications() {
       }
     }
 
-    // Show notification when app is open
     onMessage(messaging, (payload) => {
       const title = payload.notification?.title || "T.U.T. PLA";
       const body = payload.notification?.body || "You have a new notification";
