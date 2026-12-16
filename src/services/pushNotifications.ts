@@ -1,3 +1,4 @@
+import firebaseConfig from "../../firebase-applet-config.json";
 import { getApp } from "firebase/app";
 import { getMessaging, getToken, onMessage } from "firebase/messaging";
 import { getFirestore, doc, setDoc } from "firebase/firestore";
@@ -7,7 +8,7 @@ const VAPID_KEY = "BLCfp_TFRtEdOa7eMl6j9j1G5Ye5ITz9UvobE_gdGWtPl0kP2fgJuRaYHVM_C
 
 async function saveTokenToFirestore(token: string, uid: string) {
   try {
-    const db = getFirestore(getApp());
+    const db = getFirestore(getApp(), firebaseConfig.firestoreDatabaseId);
     await setDoc(doc(db, "fcmTokens", uid), {
       token: token,
       uid: uid,
