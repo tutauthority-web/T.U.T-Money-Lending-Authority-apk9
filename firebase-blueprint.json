@@ -480,6 +480,31 @@
         "executedAt": { "type": "string" }
       },
       "required": ["runId", "status", "importedCount", "skippedCount", "duplicatedCount", "unresolvedCount", "executedBy", "executedAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Device FCM Web Push registration token owned by the authenticated user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "token": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "token", "updatedAt"]
+    },
+    "PushQueueItem": {
+      "title": "PushQueueItem",
+      "description": "Queued push notification payload bridged directly from existing in-app notifications",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "status": { "type": "string", "enum": ["queued", "delivered", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "body", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -494,6 +519,14 @@
     "/users/{userId}/cards/{cardId}": {
       "schema": "Card",
       "description": "User added credit/debit cards"
+    },
+    "/fcmTokens/{userId}": {
+      "schema": "FcmToken",
+      "description": "Authenticated user's FCM device token"
+    },
+    "/pushQueue/{queueId}": {
+      "schema": "PushQueueItem",
+      "description": "Queued push notifications mirrored from existing in-app notifications"
     },
     "/tut_cards/{userId}": {
       "schema": "TutPayCard",

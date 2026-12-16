@@ -418,6 +418,36 @@ service cloud.firestore {
              data.approvedBy is string && data.approvedBy.size() > 0;
     }
 
+    function isValidFcmToken(data, userId) {
+      return data.keys().hasAll(['uid', 'token', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'token', 'updatedAt']) &&
+             data.uid is string &&
+             data.uid == userId &&
+             data.uid == request.auth.uid &&
+             data.token is string &&
+             data.token.size() >= 10 &&
+             data.token.size() <= 4096 &&
+             (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt));
+    }
+
+    function isValidPushQueueItem(data) {
+      return data.keys().hasAll(['uid', 'title', 'body', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'title', 'body', 'status', 'createdAt', 'updatedAt']) &&
+             data.uid is string &&
+             data.uid.size() > 0 &&
+             data.uid.size() <= 128 &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 300 &&
+             data.body is string &&
+             data.body.size() > 0 &&
+             data.body.size() <= 4000 &&
+             data.status is string &&
+             data.status in ['queued', 'delivered', 'dismissed'] &&
+             (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
     match /users/{userId} {
       allow get: if isAuthenticated() && (
         isOwner(userId) || 
@@ -802,6 +832,35 @@ service cloud.firestore {
       allow read, list: if isAdmin();
       allow create, update: if isAdmin() && isValidMerchantSecret(request.resource.data);
       allow delete: if isAdmin();
+    }
+
+    match /fcmTokens/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create, update: if isOwner(userId) && isValidFcmToken(request.resource.data, userId);
+      allow delete: if isOwner(userId);
+    }
+
+    match /pushQueue/{queueId} {
+      allow get: if isAuthenticated() && (resource == null || resource.data.uid == request.auth.uid || isAdmin());
+      allow list: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidPushQueueItem(request.resource.data) &&
+                    request.resource.data.status == 'queued' && (
+                      request.resource.data.uid == request.auth.uid ||
+                      isAdmin() ||
+                      request.resource.data.uid == "qLF3AOrlPaX4Jv43zy2uOOKeq952"
+                    );
+      allow update: if isAuthenticated() && isValidPushQueueItem(request.resource.data) && (
+        isAdmin() || (
+          resource.data.uid == request.auth.uid &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.title == resource.data.title &&
+          request.resource.data.body == resource.data.body &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
     }
 
     match /test/{docId} {

@@ -1612,7 +1612,7 @@ export type RawEmailSenderFn = (
 export class NotificationService {
   private db: Firestore;
   private sendEmailRaw: RawEmailSenderFn;
-  private addInAppNotification: (title: string, body: string, email?: string) => void;
+  private addInAppNotification: (title: string, body: string, email?: string, recipientUid?: string) => void;
   private adminEmail: string;
   private allUsers: any[];
   private getGmailNotificationsEnabled: () => boolean;
@@ -1621,7 +1621,7 @@ export class NotificationService {
   constructor(config: {
     db: Firestore;
     sendEmailRaw: RawEmailSenderFn;
-    addInAppNotification: (title: string, body: string, email?: string) => void;
+    addInAppNotification: (title: string, body: string, email?: string, recipientUid?: string) => void;
     adminEmail: string;
     allUsers: any[];
     getGmailNotificationsEnabled: () => boolean;
@@ -1783,12 +1783,13 @@ export class NotificationService {
     }
 
     const cleanEmail = memberEmail.toLowerCase().trim();
+    const memberProfile = this.allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail);
+    const recipientUid = payload.user?.uid || memberProfile?.uid;
 
     // 1. In-app notification
-    this.addInAppNotification(content.title, content.summary, cleanEmail);
+    this.addInAppNotification(content.title, content.summary, cleanEmail, recipientUid);
 
     // 2. Check Member preference + Admin automation rules
-    const memberProfile = this.allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail);
     const memberEmailEnabled = memberProfile ? (memberProfile.emailNotificationsEnabled !== false) : true;
     const ruleAllowed = this.isCategoryAutomated(eventDef.category, false);
     const copyAdmin = this.getAutomationConfig?.()?.copyAdminOnMemberMails !== false;

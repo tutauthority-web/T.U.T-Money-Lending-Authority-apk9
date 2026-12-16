@@ -2515,26 +2515,81 @@ export default function App() {
     }
   };
 
+  const ADMIN_PRIMARY_UID = 'qLF3AOrlPaX4Jv43zy2uOOKeq952';
+
+  const resolvePushRecipientUid = useCallback((targetEmail?: string, explicitUid?: string): string | undefined => {
+    if (explicitUid && explicitUid.trim() && explicitUid !== 'admin') {
+      return explicitUid.trim();
+    }
+    const cleanEmail = targetEmail?.toLowerCase().trim();
+    if (cleanEmail) {
+      const matched = allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail);
+      if (matched?.uid) return matched.uid;
+      if (user?.email?.toLowerCase().trim() === cleanEmail && user.uid) {
+        return user.uid;
+      }
+      if (cleanEmail === ADMIN_EMAIL) {
+        return ADMIN_PRIMARY_UID;
+      }
+      return undefined;
+    }
+    return user?.uid;
+  }, [allUsers, user]);
+
+  const enqueuePushNotification = useCallback((
+    title: string,
+    body: string,
+    targetEmail?: string,
+    explicitUid?: string
+  ) => {
+    const cleanTitle = (title || '').trim().slice(0, 300);
+    const cleanBody = (body || '').trim().slice(0, 4000);
+    if (!cleanTitle || !cleanBody || !auth.currentUser) return;
+
+    const uid = resolvePushRecipientUid(targetEmail, explicitUid);
+    if (!uid) return;
+
+    addDoc(collection(db, 'pushQueue'), {
+      uid,
+      title: cleanTitle,
+      body: cleanBody,
+      status: 'queued',
+      createdAt: serverTimestamp()
+    }).catch((err) => {
+      console.warn('[PushQueue Bridge] Skipped:', err?.code || err?.message || err);
+    });
+  }, [resolvePushRecipientUid]);
+
+  const recordInAppNotification = useCallback((
+    title: string,
+    body: string,
+    targetEmail?: string,
+    explicitUid?: string
+  ) => {
+    const newNotif = {
+      id: Math.random().toString(36).substring(2, 9),
+      title,
+      body,
+      timestamp: Date.now()
+    };
+    setNotificationHistory(prev => [newNotif, ...prev].slice(0, 50));
+    addToast(title, body, 'info');
+    enqueuePushNotification(title, body, targetEmail, explicitUid);
+  }, [enqueuePushNotification]);
+
   const notificationService = useMemo(() => {
     return new NotificationService({
       db,
       sendEmailRaw: sendEmail,
-      addInAppNotification: (title, body, email) => {
-        const newNotif = {
-          id: Math.random().toString(36).substring(2, 9),
-          title,
-          body,
-          timestamp: Date.now()
-        };
-        setNotificationHistory(prev => [newNotif, ...prev].slice(0, 50));
-        addToast(title, body, 'info');
+      addInAppNotification: (title, body, email, recipientUid) => {
+        recordInAppNotification(title, body, email, recipientUid);
       },
       adminEmail: ADMIN_EMAIL,
       allUsers,
       getGmailNotificationsEnabled: () => gmailNotificationsEnabled,
       getAutomationConfig: () => emailAutomationConfig
     });
-  }, [allUsers, gmailNotificationsEnabled, emailAutomationConfig]);
+  }, [allUsers, gmailNotificationsEnabled, emailAutomationConfig, recordInAppNotification]);
 
   useEffect(() => {
     notificationService.updateUsersContext(allUsers);
@@ -2868,14 +2923,7 @@ export default function App() {
   }, [isAdminLoggedIn, emailAutomationLoaded, allUsers.length, allTransactions.length, emailAutomationConfig, gmailNotificationsEnabled]);
 
   const sendNotification = async (title: string, body: string, targetEmail?: string, forceSend: boolean = false) => {
-    const newNotif = {
-      id: Math.random().toString(36).substring(2, 9),
-      title,
-      body,
-      timestamp: Date.now()
-    };
-    setNotificationHistory(prev => [newNotif, ...prev].slice(0, 50));
-    addToast(title, body, 'info');
+    recordInAppNotification(title, body, targetEmail);
 
     const adminEmailLower = ADMIN_EMAIL.toLowerCase();
     let recipientName = 'Admin';
