@@ -1626,6 +1626,9 @@ const VisionBranding = ({ showMotto = true }: { showMotto?: boolean }) => (
 // --- Main App ---
 
 export default function App() {
+    useEffect(() => {
+    setupPushNotifications();
+  }, []);
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(() => {
     try {
