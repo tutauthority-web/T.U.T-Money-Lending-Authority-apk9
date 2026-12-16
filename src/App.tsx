@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { setupPushNotifications } from "./services/pushNotifications";
 import { useState, useEffect, useMemo, useCallback, Component, useRef } from 'react';
 import { MemberDashboard } from './components/MemberDashboard';
 import { SecureTransactionPortal } from './components/SecureTransactionPortal';
