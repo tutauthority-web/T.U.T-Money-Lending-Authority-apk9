@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   ShieldCheck, 
@@ -772,10 +773,10 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
         ? { title: 'Invoice Summary', backLabel: 'Duration' }
         : { title: 'Secure Payment', backLabel: 'Summary' };
 
-    return (
-      <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-[#03060E]/95 backdrop-blur-md flex items-center justify-center sm:p-4 overflow-hidden">
+    const portalContent = (
+      <div className="fixed inset-0 z-[999] w-full h-full bg-[#03060E]/96 backdrop-blur-md flex items-center justify-center lg:p-4 overflow-hidden">
         <div
-          className="w-full max-w-xl md:max-w-2xl h-full sm:h-auto sm:max-h-[94dvh] flex flex-col justify-between text-left sm:rounded-[28px] overflow-hidden shadow-[0_28px_70px_-18px_rgba(0,0,0,0.88)] relative border"
+          className="w-full h-full lg:max-w-2xl lg:h-[min(92vh,840px)] min-h-0 flex flex-col justify-between text-left lg:rounded-[28px] overflow-hidden shadow-[0_28px_70px_-18px_rgba(0,0,0,0.88)] relative lg:border"
           style={{
             background: tierTheme.shellBg,
             borderColor: tierTheme.shellBorder,
@@ -815,7 +816,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
           {/* TOP BAR: Never Clipped, Balanced 3-Column Layout + Animated Progress Stepper */}
           <div className="relative z-30 bg-[#060913]/90 backdrop-blur-2xl border-b border-white/[0.08] shrink-0">
-            <div className="px-3.5 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2">
+            <div className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2">
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
@@ -931,8 +932,9 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
             </div>
           </div>
 
-          {/* Step Content Viewport */}
-          <div ref={scrollContainerRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-2.5 sm:px-5 sm:py-3.5">
+          {/* Step Content Viewport (min-h-0 guarantees footer stays pinned on mobile & tablet) */}
+          <div ref={scrollContainerRef} className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain">
+            <div className="w-full max-w-2xl mx-auto px-3.5 py-2.5 sm:px-5 sm:py-3.5">
             <AnimatePresence mode="wait" initial={false}>
               {/* ===================================================================
                   STEP 1: CHOOSE DURATION (Single-Screen Fit, Bold Duration, Red Prev Price)
@@ -944,9 +946,9 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                   animate={{ x: 0, opacity: 1 }}
                   exit={{ x: stepDirection * -18, opacity: 0 }}
                   transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="min-h-full flex flex-col justify-between gap-2.5"
+                  className="space-y-3"
                 >
-                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/[0.06]">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
                     <div>
                       <h2 className="text-[16px] sm:text-[18px] font-extrabold tracking-tight text-white leading-tight">
                         Select Plan Duration
@@ -967,8 +969,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                     </span>
                   </div>
 
-                  {/* 4 Compact Duration Cards — Designed to fit 1 screen with zero scrolling */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 my-auto">
+                  {/* 4 Duration Cards — Top-aligned flow filling viewport without dead gaps */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
                     {DURATION_OPTIONS.map((opt) => {
                       const isSelected = durationMonths === opt.dur;
                       const isBronze = selectedPackage.id === 'bronze';
@@ -983,7 +985,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                           type="button"
                           whileTap={{ scale: 0.985 }}
                           onClick={() => setDurationMonths(opt.dur)}
-                          className={`group relative overflow-hidden w-full text-left rounded-[16px] px-3.5 py-2.5 sm:p-3.5 transition-all duration-200 cursor-pointer flex items-center justify-between gap-2.5 border ${
+                          className={`group relative overflow-hidden w-full text-left rounded-[16px] px-3.5 py-3.5 sm:p-4 transition-all duration-200 cursor-pointer flex items-center justify-between gap-2.5 border ${
                             isSelected
                               ? 'scale-[1.005]'
                               : 'border-white/[0.08] hover:border-white/20 hover:-translate-y-[1px]'
@@ -1047,12 +1049,6 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                                 >
                                   {opt.dur} {opt.dur === 1 ? 'Month' : 'Months'}
                                 </span>
-                                <span
-                                  className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08]"
-                                  style={{ color: isSelected ? selectedPackage.accent : '#94A3B8' }}
-                                >
-                                  {opt.name}
-                                </span>
                               </div>
 
                               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
@@ -1098,14 +1094,6 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                         </motion.button>
                       );
                     })}
-                  </div>
-
-                  {/* Compact Charter Assurance Line */}
-                  <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2 flex items-center justify-between text-[10.5px] text-slate-400">
-                    <span>Selected Tier Limit</span>
-                    <span className="font-mono font-bold text-white tabular-nums">
-                      ৳{selectedPackage.limit.toLocaleString()} BDT / mo • 0% Usury
-                    </span>
                   </div>
                 </motion.div>
               )}
@@ -1360,7 +1348,7 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                   animate={{ x: 0, opacity: 1 }}
                   exit={{ x: stepDirection * -18, opacity: 0 }}
                   transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="min-h-full flex flex-col justify-between gap-2.5"
+                  className="space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/[0.06]">
                     <div>
@@ -1654,12 +1642,14 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                 </motion.div>
               )}
             </AnimatePresence>
+            </div>
           </div>
 
           {/* ===================================================================
               STICKY BOTTOM ACTION BAR (Recessed Obsidian Glass + Metallic CTA)
               =================================================================== */}
-          <div className="shrink-0 bg-[#050811]/95 backdrop-blur-2xl border-t border-white/[0.08] px-3.5 sm:px-5 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] space-y-2 z-20 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+          <div className="shrink-0 bg-[#050811]/95 backdrop-blur-2xl border-t border-white/[0.08] pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] z-20 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            <div className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 space-y-2">
             {/* STEP 1 BUTTON */}
             {purchaseStep === 1 && (
               <>
@@ -1792,12 +1782,13 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                 </div>
               </>
             )}
+            </div>
           </div>
 
           {/* Terms & Conditions Modal */}
           <AnimatePresence>
             {showTermsModal && (
-              <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
+              <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
                 <motion.div
                   initial={{ opacity: 0, scale: 0.95, y: 10 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1896,6 +1887,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
         </div>
       </div>
     );
+
+    return typeof document !== 'undefined' ? createPortal(portalContent, document.body) : portalContent;
   }
 
   // =========================================================================
