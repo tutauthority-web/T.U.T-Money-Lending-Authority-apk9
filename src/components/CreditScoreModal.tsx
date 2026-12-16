@@ -108,7 +108,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
       transition={inlinePage ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] } : { type: 'spring', duration: 0.35, bounce: 0.1 }}
       className={
         inlinePage
-          ? 'w-full max-w-5xl mx-auto space-y-4 text-left pb-12'
+          ? 'w-full max-w-[1440px] mx-auto space-y-4 text-left pb-24 md:pb-12'
           : 'relative z-10 w-full sm:max-w-2xl bg-slate-900 border border-white/10 sm:rounded-3xl rounded-t-3xl shadow-[0_-20px_60px_rgba(0,0,0,0.85)] sm:shadow-[0_25px_70px_rgba(0,0,0,0.9)] flex flex-col max-h-[92vh] overflow-hidden'
       }
     >
@@ -210,9 +210,9 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
           
           {/* TAB 1: OVERVIEW & GAUGE SCORECARD */}
           {activeTab === 'overview' && (
-            <div className="space-y-5 animate-in fade-in duration-200">
+            <div className={`animate-in fade-in duration-200 ${inlinePage ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : 'space-y-5'}`}>
               {/* Main Gauge Visual Card */}
-              <div className="p-5 sm:p-6 rounded-3xl bg-slate-950/90 border border-white/10 shadow-xl flex flex-col items-center relative overflow-hidden">
+              <div className={`${inlinePage ? 'lg:col-span-5' : ''} p-5 sm:p-6 rounded-3xl bg-slate-950/90 border border-white/10 shadow-xl flex flex-col items-center relative overflow-hidden`}>
                 {/* Background ambient radial glow */}
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -312,6 +312,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 </div>
               </div>
 
+              <div className={inlinePage ? 'lg:col-span-7 space-y-4' : 'space-y-5'}>
               {/* OVERDUE DELINQUENCY ALERT BANNER (If applicable) */}
               {report.isOverdue && (
                 <div className="p-4 rounded-2xl bg-rose-950/50 border border-rose-500/30 text-rose-200 space-y-2">
@@ -458,6 +459,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                   </button>
                 </div>
               </div>
+              </div>
             </div>
           )}
 
@@ -474,7 +476,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 </p>
               </div>
 
-              <div className="space-y-3">
+              <div className={inlinePage ? 'grid grid-cols-1 lg:grid-cols-2 gap-3.5' : 'space-y-3'}>
                 {report.factors.map((f) => {
                   const factorPct = Math.round((f.earnedPoints / f.maxPoints) * 100);
                   const isOpt = f.status === 'optimal';
@@ -554,8 +556,9 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 </p>
               </div>
 
+              <div className={inlinePage ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : 'space-y-4'}>
               {/* Dynamic Projection Result Card */}
-              <div className="p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/30 shadow-lg space-y-3">
+              <div className={`${inlinePage ? 'lg:col-span-5 lg:sticky lg:top-20' : ''} p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/30 shadow-lg space-y-3`}>
                 <div className="flex items-center justify-between pb-2 border-b border-white/5">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Projected Credit Impact</span>
                   <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-full ${
@@ -599,7 +602,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
               </div>
 
               {/* SIMULATION CONTROLS */}
-              <div className="space-y-3">
+              <div className={`${inlinePage ? 'lg:col-span-7' : ''} space-y-3`}>
                 {/* Control 1: Repay Active Debt */}
                 {report.remainingDebt > 0 && (
                   <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2 text-left">
@@ -773,6 +776,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                   </button>
                 )}
               </div>
+              </div>
             </div>
           )}
 
@@ -807,7 +811,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 ))}
               </div>
 
-              <div className="space-y-3">
+              <div className={inlinePage ? 'grid grid-cols-1 lg:grid-cols-2 gap-3.5' : 'space-y-3'}>
                 {filteredRegulations.map((reg) => (
                   <div 
                     key={reg.code}
@@ -856,7 +860,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 </p>
               </div>
 
-              <div className="space-y-2">
+              <div className={inlinePage ? 'grid grid-cols-1 md:grid-cols-2 gap-2.5' : 'space-y-2'}>
                 {report.auditLogs.map((log) => (
                   <div 
                     key={log.id}
@@ -867,7 +871,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                         log.type === 'positive' 
                           ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.5)]' 
                           : log.type === 'negative' 
-                          ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.5)] animate-pulse' 
+                          ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.5)]' 
                           : 'bg-blue-400'
                       }`} />
                       <div>

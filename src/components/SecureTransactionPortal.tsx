@@ -43,10 +43,9 @@ import {
 } from 'firebase/firestore';
 import {
   EmailAuthProvider,
-  GoogleAuthProvider,
-  reauthenticateWithCredential,
-  reauthenticateWithPopup
+  reauthenticateWithCredential
 } from 'firebase/auth';
+import { reauthenticateGoogleUserUnified } from '../services/nativineAuthService';
 import { executeAtomicP2PTransfer } from '../utils/bankingLedgerEngine';
 import { cn, getSubscriptionPricing } from '../App';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
@@ -585,9 +584,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
       }
 
       if (transferAuthMethod === 'google') {
-        const googleProvider = new GoogleAuthProvider();
-        googleProvider.setCustomParameters({ prompt: 'select_account' });
-        await reauthenticateWithPopup(user, googleProvider);
+        await reauthenticateGoogleUserUnified(user);
       } else if (user.email) {
         let authPassword = transferPassword;
         if (user.email === 'tahsinullahtusher999@gmail.com' && transferPassword === '9900') {

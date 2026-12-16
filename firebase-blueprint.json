@@ -17,6 +17,11 @@
         "totalDeposit": { "type": "number" },
         "remainingDebt": { "type": "number" },
         "role": { "type": "string", "enum": ["admin", "member"] },
+        "emailNotificationsEnabled": { "type": "boolean" },
+        "pushNotificationsEnabled": { "type": "boolean" },
+        "pushProvider": { "type": "string" },
+        "pushPlanTag": { "type": "string" },
+        "pushUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "name", "phone", "status", "role"]

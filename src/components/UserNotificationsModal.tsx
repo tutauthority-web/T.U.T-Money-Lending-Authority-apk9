@@ -35,6 +35,7 @@ import {
   generateUserNotifications,
   notifyNotificationsChanged
 } from '../utils/userNotificationsEngine';
+import type { PushPlatform, NativineSdkStatus } from '../services/nativinePushService';
 
 export type { UserNotificationItem };
 
@@ -47,6 +48,15 @@ interface UserNotificationsModalProps {
   onRequestAction?: (type: 'loan' | 'deposit' | 'refund' | 'pay_due' | 'transfer' | 'subscription') => void;
   notificationPermission?: NotificationPermission;
   onRequestPermission?: () => void;
+  pushPlatform?: PushPlatform;
+  sdkStatus?: NativineSdkStatus;
+  pushError?: string | null;
+  isSubscribingPush?: boolean;
+  pushBannerDismissed?: boolean;
+  syncedPlanTag?: string;
+  onDisablePushNotifications?: () => void;
+  onRecheckPushStatus?: () => void;
+  onDismissPushPrompt?: () => void;
   addToast?: (title: string, msg: string, type: 'success' | 'warning' | 'info') => void;
   onUpdateEmailNotifications?: (enabled: boolean) => Promise<void>;
   onSendTestEmail?: (email: string) => Promise<boolean>;
@@ -62,6 +72,15 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   onRequestAction,
   notificationPermission = 'default',
   onRequestPermission,
+  pushPlatform = 'web',
+  sdkStatus = 'idle',
+  pushError = null,
+  isSubscribingPush = false,
+  pushBannerDismissed = false,
+  syncedPlanTag = 'free',
+  onDisablePushNotifications,
+  onRecheckPushStatus,
+  onDismissPushPrompt,
   addToast,
   onUpdateEmailNotifications,
   onSendTestEmail,
@@ -414,7 +433,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
         transition={inlinePage ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] } : { type: 'spring', duration: 0.32, bounce: 0.08 }}
         className={
           inlinePage
-            ? 'w-full max-w-4xl mx-auto space-y-4 text-left pb-20 select-none'
+            ? 'w-full max-w-5xl xl:max-w-6xl mx-auto space-y-4 text-left pb-24 md:pb-12 select-none'
             : 'relative z-10 w-full sm:w-[440px] bg-slate-950/95 backdrop-blur-2xl border border-white/10 sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[88vh] sm:max-h-full overflow-hidden'
         }
       >
@@ -591,40 +610,126 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
               </p>
             </div>
 
-            {/* Browser Push */}
-            <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
-                  <Bell className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-xs sm:text-sm font-semibold text-white">Device Push Alerts</h4>
-                    <span className="text-[11px] text-slate-500">·</span>
-                    <span className={`text-[11px] font-medium capitalize ${
-                      notificationPermission === 'granted' ? 'text-emerald-400' : 'text-amber-400'
-                    }`}>
-                      {notificationPermission === 'granted' ? 'Enabled' : notificationPermission}
-                    </span>
+            {/* Device Push Alerts (Nativine Native Push + Browser Fallback) */}
+            <div className="p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                    notificationPermission === 'granted'
+                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                      : notificationPermission === 'denied'
+                        ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                        : 'bg-amber-500/10 border-amber-500/20 text-amber-400'
+                  }`}>
+                    {notificationPermission === 'denied' ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                   </div>
-                  <p className="text-[11.5px] text-slate-400 mt-0.5">
-                    Real-time desktop & mobile alerts for approvals and due dates.
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <h4 className="text-xs sm:text-sm font-semibold text-white">
+                        {pushPlatform === 'nativine-android'
+                          ? 'Android Push Notifications'
+                          : pushPlatform === 'nativine-ios'
+                            ? 'Mobile Push Notifications'
+                            : 'Device Push Alerts'}
+                      </h4>
+                      <span className="text-[11px] text-slate-500" aria-hidden="true">·</span>
+                      <span className={`text-[11px] font-medium ${
+                        notificationPermission === 'granted'
+                          ? 'text-emerald-400'
+                          : notificationPermission === 'denied'
+                            ? 'text-rose-400'
+                            : sdkStatus === 'error'
+                              ? 'text-amber-400'
+                              : 'text-slate-300'
+                      }`}>
+                        {notificationPermission === 'granted'
+                          ? 'Enabled'
+                          : notificationPermission === 'denied'
+                            ? 'Declined'
+                            : sdkStatus === 'error'
+                              ? 'Service Unavailable'
+                              : 'Not Enabled'}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-slate-400 mt-0.5 leading-relaxed">
+                      {notificationPermission === 'granted'
+                        ? 'Real-time alerts for loan approvals, deposits, and due reminders are active on this device.'
+                        : notificationPermission === 'denied'
+                          ? pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios'
+                            ? 'Permission was declined. Turn notifications back on in Android App Settings -> Apps -> T.U.T. -> Notifications.'
+                            : 'Browser notifications were declined. Enable alerts in your browser site settings if needed.'
+                          : 'Receive instant native alerts on your device when loan statuses or payment receipts update.'}
+                    </p>
+                    {notificationPermission === 'granted' && (pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && (
+                      <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-slate-400">
+                        <span>Account linked</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-slate-300">Plan tag: {syncedPlanTag}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 ml-12 sm:ml-0">
+                  {notificationPermission === 'granted' ? (
+                    <>
+                      <span className="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0" title="Enabled">
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                      {(pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && onDisablePushNotifications && (
+                        <button
+                          type="button"
+                          disabled={isSubscribingPush}
+                          onClick={onDisablePushNotifications}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-[11px] font-medium text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          Disable
+                        </button>
+                      )}
+                    </>
+                  ) : notificationPermission === 'denied' ? (
+                    onRecheckPushStatus ? (
+                      <button
+                        type="button"
+                        disabled={isSubscribingPush}
+                        onClick={onRecheckPushStatus}
+                        className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-slate-200 text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSubscribingPush ? 'animate-spin' : ''}`} />
+                        <span>Recheck Status</span>
+                      </button>
+                    ) : null
+                  ) : onRequestPermission ? (
+                    <button
+                      type="button"
+                      disabled={isSubscribingPush}
+                      onClick={onRequestPermission}
+                      className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      {isSubscribingPush && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
-              {notificationPermission !== 'granted' && onRequestPermission ? (
-                <button
-                  type="button"
-                  onClick={onRequestPermission}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer"
-                >
-                  Enable
-                </button>
-              ) : (
-                <span className="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
-                  <Check className="w-3.5 h-3.5" />
-                </span>
+              {pushError && (
+                <div className="px-3 py-2 rounded-xl bg-amber-500/[0.08] border border-amber-500/25 flex items-center justify-between gap-2 text-[11.5px] text-amber-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="leading-snug">{pushError}</span>
+                  </div>
+                  {onRecheckPushStatus && (
+                    <button
+                      type="button"
+                      disabled={isSubscribingPush}
+                      onClick={onRecheckPushStatus}
+                      className="text-[11px] font-semibold text-amber-300 hover:text-white shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -641,7 +746,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 </button>
               </div>
 
-              <div className="divide-y divide-white/[0.05]">
+              <div className={inlinePage ? 'grid grid-cols-1 md:grid-cols-2 gap-x-6 divide-y md:divide-y-0 divide-white/[0.05]' : 'divide-y divide-white/[0.05]'}>
                 {[
                   {
                     key: 'loans' as const,
@@ -797,6 +902,47 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Explicit User Opt-In Strip (Shown only when undecided and not dismissed) */}
+            {notificationPermission === 'default' && !pushBannerDismissed && onRequestPermission && (
+              <div className="px-4 py-3 bg-blue-500/[0.06] border-b border-blue-500/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-400 shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios'
+                        ? 'Turn on mobile push alerts'
+                        : 'Turn on device alerts'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      Get instant alerts for loan approvals, deposits, and due dates.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 ml-10 sm:ml-0">
+                  {onDismissPushPrompt && (
+                    <button
+                      type="button"
+                      onClick={onDismissPushPrompt}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Not now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isSubscribingPush}
+                    onClick={onRequestPermission}
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {isSubscribingPush && <RefreshCw className="w-3 h-3 animate-spin" />}
+                    <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Smart Priority Advisory Strip (only when there is an unread high/urgent item on All view) */}
             {activeFilter === 'all' && !searchQuery && urgentItem && (

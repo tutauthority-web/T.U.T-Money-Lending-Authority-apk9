@@ -103,20 +103,35 @@ interface LoginProps {
  */
 const SovereignVaultBackdrop: React.FC = () => (
   <div className="pointer-events-none absolute inset-0 overflow-hidden select-none" aria-hidden="true">
+    {/* Deep Obsidian Atmospheric Gradient Layer */}
+    <div
+      className="absolute inset-0"
+      style={{
+        background:
+          'radial-gradient(ellipse 90% 60% at 15% 10%, rgba(24, 48, 102, 0.24) 0%, transparent 58%), radial-gradient(ellipse 75% 55% at 85% 18%, rgba(212, 168, 83, 0.12) 0%, transparent 60%), radial-gradient(ellipse 80% 50% at 50% 100%, rgba(16, 30, 66, 0.35) 0%, transparent 68%)'
+      }}
+    />
+
     {/* Masked Architectural Grid Texture */}
     <div
-      className="absolute inset-0 vault-grid-pattern opacity-45"
+      className="absolute inset-0 vault-grid-pattern opacity-40"
       style={{
         maskImage: 'radial-gradient(ellipse 85% 80% at 55% 45%, black 25%, transparent 100%)',
         WebkitMaskImage: 'radial-gradient(ellipse 85% 80% at 55% 45%, black 25%, transparent 100%)'
       }}
     />
 
-    {/* Soft Directional Horizon Glow Behind Card & Brand Crest */}
+    {/* Soft Directional Horizon Glow Behind Brand & Card */}
     <div
-      className="hidden lg:block absolute top-[18%] left-[8%] w-[420px] h-[360px] rounded-full opacity-40 blur-3xl"
+      className="hidden lg:block absolute top-[18%] left-[8%] w-[440px] h-[360px] rounded-full opacity-45 blur-3xl"
       style={{
-        background: 'radial-gradient(circle, rgba(223,192,124,0.12) 0%, rgba(30,58,138,0.12) 50%, transparent 75%)'
+        background: 'radial-gradient(circle, rgba(223,192,124,0.14) 0%, rgba(30,58,138,0.14) 52%, transparent 76%)'
+      }}
+    />
+    <div
+      className="hidden lg:block absolute top-[16%] right-[6%] w-[420px] h-[420px] rounded-full opacity-40 blur-3xl"
+      style={{
+        background: 'radial-gradient(circle, rgba(214,175,92,0.14) 0%, rgba(30,58,138,0.12) 55%, transparent 78%)'
       }}
     />
 
@@ -481,8 +496,8 @@ export const LoginPage: React.FC<LoginProps> = ({
         >
           {/* Real T.U.T. Emblem Shield */}
           <div className="flex items-center gap-3.5 sm:gap-4">
-            <div className="relative w-15 h-15 sm:w-20 sm:h-20 rounded-2xl p-[2px] bg-gradient-to-br from-[#F9E8B8] via-[#C9973B] to-[#6E4D12] shadow-[0_14px_34px_rgba(223,192,124,0.24)] shrink-0">
-              <div className="w-full h-full rounded-[14px] bg-[#060C1A] border border-white/[0.08] overflow-hidden flex items-center justify-center p-0.5">
+            <div className="relative w-15 h-15 sm:w-20 sm:h-20 rounded-2xl p-[2px] bg-gradient-to-br from-[#FFF1C7] via-[#D4A243] to-[#6E4D12] shadow-[0_14px_38px_rgba(223,192,124,0.28)] shrink-0">
+              <div className="w-full h-full rounded-[14px] bg-[#060C1A] border border-white/[0.1] overflow-hidden flex items-center justify-center p-0.5">
                 <img
                   src={tutLogo}
                   alt="T.U.T. Official Emblem"
@@ -503,11 +518,11 @@ export const LoginPage: React.FC<LoginProps> = ({
           </div>
 
           <div className="space-y-2 max-w-md">
-            <p className="text-xs sm:text-sm font-medium text-slate-300/95 tracking-wide">
-              Secure <span className="text-[#DFC07C]/75 mx-1">·</span> Smart{' '}
-              <span className="text-[#DFC07C]/75 mx-1">·</span> Member-Governed
+            <p className="text-xs sm:text-sm font-medium text-slate-200/95 tracking-wide">
+              Secure <span className="text-[#EAD39C]/80 mx-1">·</span> Smart{' '}
+              <span className="text-[#EAD39C]/80 mx-1">·</span> Member-Governed
             </p>
-            <div className="h-[1.5px] w-48 sm:w-56 bg-gradient-to-r from-[#EAD39C]/90 via-[#DFC07C]/35 to-transparent rounded-full" />
+            <div className="h-[1.5px] w-48 sm:w-56 bg-gradient-to-r from-[#F3DC9E]/95 via-[#DFC07C]/40 to-transparent rounded-full" />
 
             {externalAction === 'loan' && (
               <p className="text-xs font-medium text-blue-200 pt-1 leading-relaxed">
@@ -517,25 +532,25 @@ export const LoginPage: React.FC<LoginProps> = ({
           </div>
 
           {/* Desktop-only Concise Governance Note */}
-          <div className="hidden lg:grid grid-cols-3 gap-5 pt-5 border-t border-white/[0.09] max-w-md text-left">
+          <div className="hidden lg:grid grid-cols-3 gap-5 pt-5 border-t border-[#DFC07C]/15 max-w-md text-left">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5">
-                <Landmark className="w-3.5 h-3.5 text-[#DFC07C]" />
-                <p className="text-[11px] font-semibold text-[#EAD39C]">Zero Usury</p>
+                <Landmark className="w-3.5 h-3.5 text-[#EAD39C]" />
+                <p className="text-[11px] font-semibold text-[#F4DFAB]">Zero Usury</p>
               </div>
               <p className="text-[11px] text-slate-400 leading-snug">1:1 member reserve</p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-[#DFC07C]" />
-                <p className="text-[11px] font-semibold text-[#EAD39C]">PIN Card Vault</p>
+                <KeyRound className="w-3.5 h-3.5 text-[#EAD39C]" />
+                <p className="text-[11px] font-semibold text-[#F4DFAB]">PIN Card Vault</p>
               </div>
               <p className="text-[11px] text-slate-400 leading-snug">Hardware-grade key lock</p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-1.5">
-                <BadgeCheck className="w-3.5 h-3.5 text-[#DFC07C]" />
-                <p className="text-[11px] font-semibold text-[#EAD39C]">Gmail Verified</p>
+                <BadgeCheck className="w-3.5 h-3.5 text-[#EAD39C]" />
+                <p className="text-[11px] font-semibold text-[#F4DFAB]">Gmail Verified</p>
               </div>
               <p className="text-[11px] text-slate-400 leading-snug">Direct account audit</p>
             </div>
@@ -549,12 +564,36 @@ export const LoginPage: React.FC<LoginProps> = ({
           transition={{ duration: 0.36, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
           className="lg:col-span-6 w-full max-w-[432px] mx-auto lg:ml-auto lg:mr-0"
         >
-          <div className="gold-rim-card backdrop-blur-xl rounded-[24px] p-5 sm:p-7 space-y-4">
+          <div
+            className="relative overflow-hidden backdrop-blur-2xl rounded-[24px] p-5 sm:p-7 space-y-4 border border-[#DFC07C]/30"
+            style={{
+              background:
+                'linear-gradient(168deg, rgba(16, 24, 46, 0.94) 0%, rgba(8, 13, 27, 0.98) 58%, rgba(5, 9, 19, 0.99) 100%)',
+              boxShadow:
+                '0 30px 72px -18px rgba(2, 5, 16, 0.94), 0 0 48px -14px rgba(223, 192, 124, 0.18), inset 0 1px 0 rgba(255, 245, 214, 0.22)'
+            }}
+          >
+            {/* Top Champagne Catchlight Rim */}
+            <div
+              className="pointer-events-none absolute top-0 inset-x-0 h-px"
+              style={{
+                background: 'linear-gradient(90deg, transparent 8%, rgba(246, 232, 198, 0.62) 50%, transparent 92%)'
+              }}
+            />
+            {/* Subtle Ambient Corner Gold Glow */}
+            <div
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 75% 45% at 88% 0%, rgba(223, 192, 124, 0.10) 0%, transparent 65%)'
+              }}
+            />
+
             {/* Segmented Mode Switch */}
             <div
               role="tablist"
               aria-label="Authentication mode"
-              className="relative grid grid-cols-2 p-1 bg-[#050A17]/95 border border-white/[0.08] rounded-xl shadow-[inset_0_1px_4px_rgba(0,0,0,0.55)]"
+              className="relative z-10 grid grid-cols-2 p-1 bg-[#040813]/95 border border-white/[0.08] rounded-xl shadow-[inset_0_2px_5px_rgba(0,0,0,0.7)]"
             >
               {(['login', 'signup'] as const).map((modeOption) => {
                 const isActive = authMode === modeOption;
@@ -568,14 +607,14 @@ export const LoginPage: React.FC<LoginProps> = ({
                     onClick={() => handleModeSwitch(modeOption)}
                     className={localCn(
                       'relative min-h-[40px] py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer z-10 whitespace-nowrap disabled:cursor-not-allowed',
-                      isActive ? 'text-[#EAD39C]' : 'text-slate-400 hover:text-slate-200'
+                      isActive ? 'text-[#F5E1AC]' : 'text-slate-400 hover:text-slate-200'
                     )}
                   >
                     {isActive && (
                       <motion.div
                         layoutId="loginModePill"
                         transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                        className="absolute inset-0 bg-[#131F3A] border border-[#DFC07C]/35 rounded-lg -z-10 shadow-[0_2px_10px_rgba(0,0,0,0.4)]"
+                        className="absolute inset-0 bg-gradient-to-b from-[#1A2847] to-[#111B33] border border-[#DFC07C]/40 rounded-lg -z-10 shadow-[0_3px_12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,245,214,0.16)]"
                       />
                     )}
                     {modeOption === 'login' ? 'Sign In' : 'Create Account'}
@@ -585,8 +624,8 @@ export const LoginPage: React.FC<LoginProps> = ({
             </div>
 
             {/* Card Header Badge */}
-            <div className="flex items-center gap-3.5 pt-0.5 text-left">
-              <div className="w-11 h-11 rounded-full bg-gradient-to-b from-[#2A2214] to-[#0D1528] border border-[#DFC07C]/50 flex items-center justify-center text-[#EAD39C] shadow-[0_0_22px_rgba(223,192,124,0.18)] shrink-0">
+            <div className="relative z-10 flex items-center gap-3.5 pt-0.5 text-left">
+              <div className="w-11 h-11 rounded-full bg-gradient-to-b from-[#332714] to-[#0D1528] border border-[#DFC07C]/55 flex items-center justify-center text-[#F3DC9E] shadow-[0_0_24px_rgba(223,192,124,0.22),inset_0_1px_0_rgba(255,245,214,0.28)] shrink-0">
                 {authMode === 'login' ? (
                   <UserRound className="w-5 h-5" />
                 ) : (
@@ -699,11 +738,11 @@ export const LoginPage: React.FC<LoginProps> = ({
                     placeholder={authMode === 'signup' ? 'yourname@gmail.com' : 'Email Address'}
                     aria-label="Email address"
                     className={localCn(
-                      'w-full min-h-[46px] bg-[#070D1D] border rounded-xl pl-10 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] focus:outline-none focus:ring-2 transition-all placeholder:text-slate-500 disabled:opacity-60',
+                      'w-full min-h-[46px] bg-[#040814] border rounded-xl pl-10 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)] focus:outline-none focus:ring-2 transition-all placeholder:text-slate-500 disabled:opacity-60',
                       authMode === 'signup' && isValidGmail ? 'pr-10' : 'pr-4',
                       hasTypedNonGmailOnSignup
                         ? 'border-rose-500/55 focus:border-rose-400 focus:ring-rose-500/15'
-                        : 'border-white/[0.11] hover:border-white/[0.18] focus:border-[#DFC07C]/70 focus:ring-[#DFC07C]/15'
+                        : 'border-white/[0.11] hover:border-white/[0.2] focus:border-[#DFC07C]/75 focus:ring-[#DFC07C]/15'
                     )}
                   />
                   {authMode === 'signup' && isValidGmail && (
@@ -755,7 +794,7 @@ export const LoginPage: React.FC<LoginProps> = ({
                     }}
                     placeholder="Password"
                     aria-label="Password"
-                    className="w-full min-h-[46px] bg-[#070D1D] border border-white/[0.11] hover:border-white/[0.18] focus:border-[#DFC07C]/70 focus:ring-2 focus:ring-[#DFC07C]/15 rounded-xl pl-10 pr-11 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] focus:outline-none transition-all placeholder:text-slate-500 disabled:opacity-60"
+                    className="w-full min-h-[46px] bg-[#040814] border border-white/[0.11] hover:border-white/[0.2] focus:border-[#DFC07C]/75 focus:ring-2 focus:ring-[#DFC07C]/15 rounded-xl pl-10 pr-11 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)] focus:outline-none transition-all placeholder:text-slate-500 disabled:opacity-60"
                   />
                   <button
                     type="button"
@@ -830,12 +869,12 @@ export const LoginPage: React.FC<LoginProps> = ({
                           placeholder="Confirm Password"
                           aria-label="Confirm password"
                           className={localCn(
-                            'w-full min-h-[46px] bg-[#070D1D] border rounded-xl pl-10 pr-10 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.45)] focus:outline-none focus:ring-2 transition-all placeholder:text-slate-500 disabled:opacity-60',
+                            'w-full min-h-[46px] bg-[#040814] border rounded-xl pl-10 pr-10 py-3 text-sm text-white shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)] focus:outline-none focus:ring-2 transition-all placeholder:text-slate-500 disabled:opacity-60',
                             passwordsMismatch
                               ? 'border-rose-500/55 focus:border-rose-400 focus:ring-rose-500/15'
                               : passwordsMatch
                               ? 'border-emerald-500/45 focus:border-emerald-400 focus:ring-emerald-500/15'
-                              : 'border-white/[0.11] hover:border-white/[0.18] focus:border-[#DFC07C]/70 focus:ring-[#DFC07C]/15'
+                              : 'border-white/[0.11] hover:border-white/[0.2] focus:border-[#DFC07C]/75 focus:ring-[#DFC07C]/15'
                           )}
                         />
                         {passwordsMatch && (
@@ -906,37 +945,43 @@ export const LoginPage: React.FC<LoginProps> = ({
             </form>
 
             {/* Seamless Gradient Hairline Divider */}
-            <div className="flex items-center gap-3 py-0.5">
-              <div className="flex-1 h-px bg-gradient-to-r from-transparent via-white/[0.08] to-white/[0.14]" />
+            <div className="relative z-10 flex items-center gap-3 py-0.5">
+              <div className="flex-1 h-px bg-gradient-to-r from-transparent via-white/[0.08] to-[#DFC07C]/25" />
               <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
                 or continue with
               </span>
-              <div className="flex-1 h-px bg-gradient-to-l from-transparent via-white/[0.08] to-white/[0.14]" />
+              <div className="flex-1 h-px bg-gradient-to-l from-transparent via-white/[0.08] to-[#DFC07C]/25" />
             </div>
 
-            {/* Smart Single Gmail OAuth Button (Only @gmail.com accepted for new accounts) */}
+            {/* Smart Single Gmail OAuth Button with Suggested Tag */}
             <button
               onClick={onGoogleClick}
               disabled={isLoggingIn}
               type="button"
-              className="w-full min-h-[46px] flex items-center justify-center gap-2.5 bg-[#080F1E]/95 hover:bg-[#101B34] border border-white/[0.13] hover:border-[#DFC07C]/45 text-white py-3 px-4 rounded-xl text-xs font-semibold transition-all active:scale-[0.985] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+              className="relative z-10 w-full min-h-[48px] flex items-center justify-between gap-2.5 bg-gradient-to-r from-[#111C35]/95 via-[#0B1224]/95 to-[#141E38]/95 hover:from-[#162444] hover:to-[#19274A] border border-[#DFC07C]/35 hover:border-[#EAD39C]/70 text-white py-3 px-4 rounded-xl text-xs font-semibold transition-all active:scale-[0.985] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shadow-[0_10px_24px_-10px_rgba(223,192,124,0.22),inset_0_1px_0_rgba(255,245,214,0.12)]"
             >
-              {isGoogleBusy ? (
-                <div className="w-4 h-4 border-2 border-[#EAD39C] border-t-transparent rounded-full animate-spin shrink-0" />
-              ) : (
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#EA4335" d="M12 5.04c1.61 0 3.06.55 4.2 1.64l3.15-3.15C17.45 1.68 14.9 1 12 1 7.35 1 3.4 3.65 1.55 7.5l3.65 2.85C6.1 7.15 8.8 5.04 12 5.04z" />
-                  <path fill="#4285F4" d="M23.5 12.25c0-.82-.07-1.61-.21-2.38H12v4.51h6.46c-.28 1.48-1.12 2.73-2.38 3.58l3.65 2.85c2.14-1.98 3.77-4.89 3.77-8.56z" />
-                  <path fill="#FBBC05" d="M5.2 14.65c-.25-.75-.4-1.55-.4-2.4s.15-1.65.4-2.4L1.55 7.5C.55 9.5 0 11.7 0 14s.55 4.5 1.55 6.5l3.65-2.85z" />
-                  <path fill="#34A853" d="M12 23c3.24 0 5.97-1.08 7.96-2.92l-3.65-2.85c-1.1.74-2.52 1.18-4.31 1.18-3.2 0-5.9-2.11-6.8-5.31L1.55 15.95C3.4 19.8 7.35 23 12 23z" />
-                </svg>
-              )}
-              <span>
-                {isGoogleBusy
-                  ? 'Connecting Gmail...'
-                  : authMode === 'signup'
-                  ? 'Sign Up with Gmail'
-                  : 'Continue with Gmail'}
+              <span className="w-[62px] hidden sm:inline-flex shrink-0" aria-hidden="true" />
+              <span className="flex items-center justify-center gap-2.5 min-w-0">
+                {isGoogleBusy ? (
+                  <div className="w-4 h-4 border-2 border-[#EAD39C] border-t-transparent rounded-full animate-spin shrink-0" />
+                ) : (
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#EA4335" d="M12 5.04c1.61 0 3.06.55 4.2 1.64l3.15-3.15C17.45 1.68 14.9 1 12 1 7.35 1 3.4 3.65 1.55 7.5l3.65 2.85C6.1 7.15 8.8 5.04 12 5.04z" />
+                    <path fill="#4285F4" d="M23.5 12.25c0-.82-.07-1.61-.21-2.38H12v4.51h6.46c-.28 1.48-1.12 2.73-2.38 3.58l3.65 2.85c2.14-1.98 3.77-4.89 3.77-8.56z" />
+                    <path fill="#FBBC05" d="M5.2 14.65c-.25-.75-.4-1.55-.4-2.4s.15-1.65.4-2.4L1.55 7.5C.55 9.5 0 11.7 0 14s.55 4.5 1.55 6.5l3.65-2.85z" />
+                    <path fill="#34A853" d="M12 23c3.24 0 5.97-1.08 7.96-2.92l-3.65-2.85c-1.1.74-2.52 1.18-4.31 1.18-3.2 0-5.9-2.11-6.8-5.31L1.55 15.95C3.4 19.8 7.35 23 12 23z" />
+                  </svg>
+                )}
+                <span>
+                  {isGoogleBusy
+                    ? 'Connecting Gmail...'
+                    : authMode === 'signup'
+                    ? 'Sign Up with Gmail'
+                    : 'Continue with Gmail'}
+                </span>
+              </span>
+              <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-md bg-[#EAD39C]/15 border border-[#EAD39C]/35 text-[10px] font-semibold tracking-wide text-[#F4DFAB]">
+                Suggested
               </span>
             </button>
           </div>
@@ -945,22 +990,22 @@ export const LoginPage: React.FC<LoginProps> = ({
 
       {/* Bottom Security Guarantee & Footer */}
       <footer className="relative z-10 w-full max-w-[432px] lg:max-w-5xl mx-auto pt-3 space-y-3">
-        <div className="max-w-[432px] mx-auto lg:ml-auto lg:mr-0 px-4 py-3 rounded-2xl bg-[#070E1D]/90 border border-white/[0.09] backdrop-blur-md flex items-center justify-between gap-3">
+        <div className="max-w-[432px] mx-auto lg:ml-auto lg:mr-0 px-4 py-3 rounded-2xl bg-[#070E1F]/92 border border-[#DFC07C]/15 backdrop-blur-md flex items-center justify-between gap-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-emerald-500/12 border border-emerald-400/25 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
             </div>
             <p className="text-[11px] sm:text-xs text-slate-300 leading-snug text-left">
               Your information is always secure with T.U.T.
             </p>
           </div>
-          <Lock className="w-4 h-4 text-[#DFC07C] shrink-0" />
+          <Lock className="w-4 h-4 text-[#EAD39C] shrink-0" />
         </div>
 
-        <div className="flex items-center justify-center gap-3 text-[11px] text-[#EAD39C]/85 font-medium">
-          <span className="h-px w-10 sm:w-16 bg-gradient-to-r from-transparent to-[#DFC07C]/40" />
+        <div className="flex items-center justify-center gap-3 text-[11px] text-[#EAD39C]/90 font-medium">
+          <span className="h-px w-10 sm:w-16 bg-gradient-to-r from-transparent to-[#DFC07C]/45" />
           <span>T.U.T. Group of Services</span>
-          <span className="h-px w-10 sm:w-16 bg-gradient-to-l from-transparent to-[#DFC07C]/40" />
+          <span className="h-px w-10 sm:w-16 bg-gradient-to-l from-transparent to-[#DFC07C]/45" />
         </div>
       </footer>
     </div>

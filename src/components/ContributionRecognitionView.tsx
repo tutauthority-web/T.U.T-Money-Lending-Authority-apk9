@@ -241,19 +241,19 @@ export const ContributionRecognitionView: React.FC<ContributionRecognitionViewPr
   }, [leaderboard, page, debouncedSearch]);
 
   return (
-    <div className="w-full max-w-6xl xl:max-w-7xl mx-auto space-y-6 pb-20 text-left animate-fade-in">
+    <div className="w-full max-w-[1440px] mx-auto space-y-6 pb-24 md:pb-16 text-left animate-fade-in">
       {/* Top Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-white/[0.08]">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
           </button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-lg sm:text-2xl font-black text-white tracking-tight">
               Contribution &amp; Recognition
             </h1>
@@ -263,14 +263,14 @@ export const ContributionRecognitionView: React.FC<ContributionRecognitionViewPr
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             type="button"
             onClick={() => {
               loadOverview();
               loadLeaderboard();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading || boardLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -279,7 +279,7 @@ export const ContributionRecognitionView: React.FC<ContributionRecognitionViewPr
           <button
             type="button"
             onClick={onOpenSubscription}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EAD39C] text-[#141106] text-xs font-bold hover:brightness-105 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EAD39C] text-[#141106] text-xs font-bold hover:brightness-105 transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <Award className="w-3.5 h-3.5" />
             <span>Manage Charter Tiers</span>

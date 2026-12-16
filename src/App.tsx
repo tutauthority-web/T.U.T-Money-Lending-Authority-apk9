@@ -11,6 +11,24 @@ import { LoginPage } from './components/Login';
 import { AdminPortalV4 } from './components/AdminPortalV4';
 import { AdminMemberDossierModal } from './components/AdminMemberDossierModal';
 import { NotificationService, NotificationPayload, EmailAutomationConfig, DEFAULT_EMAIL_AUTOMATION_CONFIG, generateBrandedEmailHtml, resolvePublicAppUrl } from './services/NotificationService';
+import {
+  silentCheckPushStatus,
+  enablePushNotificationsExplicitly,
+  disablePushNotifications,
+  associateAuthenticatedDevice,
+  savePushBannerDismissed,
+  isNativineNativeApp,
+  detectPushPlatform,
+  resolvePlanTag,
+  type PushChoice,
+  type PushPlatform,
+  type NativineSdkStatus
+} from './services/nativinePushService';
+import {
+  shouldUseNativineNativeGoogleSignIn,
+  signInWithNativineGoogle,
+  signOutUnified
+} from './services/nativineAuthService';
 import { WorkforceManagement } from './components/WorkforceManagement';
 import { WorkforceSupportWidget } from './components/WorkforceSupportWidget';
 import { RegistrationProgressTracker } from './components/RegistrationProgressTracker';
@@ -42,7 +60,6 @@ import {
   signInWithRedirect,
   GoogleAuthProvider, 
   onAuthStateChanged, 
-  signOut,
   User as FirebaseUser,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -705,6 +722,10 @@ export interface UserProfile {
   occupation: string;
   phone: string;
   emailNotificationsEnabled?: boolean;
+  pushNotificationsEnabled?: boolean;
+  pushProvider?: string;
+  pushPlanTag?: string;
+  pushUpdatedAt?: any;
   // Social Media
   facebook?: string;
   whatsapp?: string;
@@ -2043,7 +2064,7 @@ export default function App() {
       localStorage.removeItem('tut_saved_profile');
       setIsAdminLoggedIn(false);
       try {
-        await signOut(auth);
+        await signOutUnified(auth);
       } catch (signOutErr) {
         console.warn("Signout error:", signOutErr);
       }
@@ -2053,10 +2074,16 @@ export default function App() {
     return false; // Not a session error
   };
 
-  // Notification State
+  // Notification State (Browser + Nativine Native Push)
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
   );
+  const [pushPlatform, setPushPlatform] = useState<PushPlatform>(() => detectPushPlatform());
+  const [nativineSdkStatus, setNativineSdkStatus] = useState<NativineSdkStatus>('idle');
+  const [pushError, setPushError] = useState<string | null>(null);
+  const [isSubscribingPush, setIsSubscribingPush] = useState(false);
+  const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
+  const [syncedPlanTag, setSyncedPlanTag] = useState<string>('free');
   const [isIframe, setIsIframe] = useState(false);
   const [swRegistration, setSwRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [notificationHistory, setNotificationHistory] = useState<{id: string, title: string, body: string, timestamp: number}[]>(() => {
@@ -2168,35 +2195,212 @@ export default function App() {
     }
   }, []);
 
+  const pushUserCtx = useMemo(() => ({
+    uid: user?.uid || null,
+    role: profile?.role || null,
+    status: profile?.status || null,
+    subscriptionTier: profile?.subscriptionTier || null,
+    subscriptionStatus: profile?.subscriptionStatus || null,
+  }), [user?.uid, profile?.role, profile?.status, profile?.subscriptionTier, profile?.subscriptionStatus]);
+
+  const syncUserPushMetadataToFirestore = useCallback(async (
+    uid: string,
+    enabled: boolean,
+    planTag: string,
+    provider: string
+  ) => {
+    if (!uid || !profile) return;
+    if (
+      profile.pushNotificationsEnabled === enabled &&
+      profile.pushPlanTag === planTag &&
+      profile.pushProvider === provider
+    ) {
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        pushNotificationsEnabled: enabled,
+        pushProvider: provider,
+        pushPlanTag: planTag,
+        pushUpdatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn('[Push Sync] Could not update device preference in Firestore:', err);
+    }
+  }, [profile?.pushNotificationsEnabled, profile?.pushPlanTag, profile?.pushProvider, profile]);
+
+  // Silent non-prompting SDK check & already-subscribed device/user association
+  useEffect(() => {
+    let active = true;
+    const runSilentPushCheck = async () => {
+      setNativineSdkStatus('loading');
+      const status = await silentCheckPushStatus(pushUserCtx);
+      if (!active) return;
+
+      setNotificationPermission(status.status as NotificationPermission);
+      setPushPlatform(status.platform);
+      setNativineSdkStatus(status.sdkStatus);
+      setPushBannerDismissed(status.bannerDismissed);
+      setSyncedPlanTag(status.planTag);
+
+      // Only associate device & tags silently if the user ALREADY granted permission
+      if (status.status === 'granted' && pushUserCtx.uid) {
+        await associateAuthenticatedDevice(pushUserCtx.uid, pushUserCtx);
+        if (!active) return;
+        const providerLabel = isNativineNativeApp() ? 'nativine' : 'web';
+        await syncUserPushMetadataToFirestore(pushUserCtx.uid, true, status.planTag, providerLabel);
+      }
+    };
+
+    runSilentPushCheck();
+    return () => {
+      active = false;
+    };
+  }, [pushUserCtx, syncUserPushMetadataToFirestore]);
+
   const lastUserCount = useRef<number | null>(null);
   const lastTxCount = useRef<number | null>(null);
   const lastProfileStatus = useRef<string | null>(null);
   const lastTxStatuses = useRef<Record<string, string>>({});
   const incrementedSponsorsRef = useRef<Set<string>>(new Set());
 
-  const requestNotificationPermission = async () => {
-    if (typeof Notification === 'undefined') {
-      addToast("Notifications", "Browser notifications are not supported on this platform.", "warning");
+  const requestNotificationPermission = useCallback(async (options?: { isRetryCheck?: boolean }) => {
+    if (isSubscribingPush) return;
+
+    // Respect prior explicit denial without repeatedly prompting OS
+    if (!options?.isRetryCheck && notificationPermission === 'denied') {
+      addToast(
+        'Permission Declined',
+        isNativineNativeApp()
+          ? 'Notifications were previously declined. Enable them in Android App Settings -> Apps -> T.U.T. -> Notifications.'
+          : 'Notifications are blocked in your browser settings.',
+        'info'
+      );
       return;
     }
-    
+
+    setIsSubscribingPush(true);
+    setPushError(null);
     try {
-      const permission = await Notification.requestPermission();
-      setNotificationPermission(permission);
-      
-      if (permission === 'denied' && isIframe) {
-        addToast("Notification Notice", "Browser notifications are restricted in embedded preview. In-app alerts remain active.", "info");
-      } else if (permission === 'granted') {
-        sendNotification('Notifications Enabled!', 'You will now receive real-time updates from T.U.T.', user?.email || undefined);
-        addToast("Notifications Active", "System alerts are now enabled.", "success");
+      const res = await enablePushNotificationsExplicitly(pushUserCtx, options);
+      setPushPlatform(res.platform);
+      if (res.planTag) setSyncedPlanTag(res.planTag);
+
+      if (res.sdkFailed) {
+        setNativineSdkStatus('error');
+      }
+
+      if (res.status === 'granted') {
+        setNotificationPermission('granted');
+        setPushBannerDismissed(true);
+        if (res.platform === 'nativine-android' || res.platform === 'nativine-ios') {
+          setNativineSdkStatus('ready');
+        }
+        if (pushUserCtx.uid) {
+          const providerLabel =
+            res.platform === 'nativine-android' || res.platform === 'nativine-ios' ? 'nativine' : 'web';
+          await syncUserPushMetadataToFirestore(
+            pushUserCtx.uid,
+            true,
+            res.planTag || resolvePlanTag(pushUserCtx),
+            providerLabel
+          );
+        }
+        if (res.platform === 'web') {
+          sendNotification('Notifications Enabled!', 'You will now receive real-time updates from T.U.T.', user?.email || undefined);
+        }
+        addToast('Notifications Enabled', res.message, 'success');
+      } else if (res.status === 'denied') {
+        setNotificationPermission('denied');
+        if (pushUserCtx.uid) {
+          const providerLabel =
+            res.platform === 'nativine-android' || res.platform === 'nativine-ios' ? 'nativine' : 'web';
+          await syncUserPushMetadataToFirestore(
+            pushUserCtx.uid,
+            false,
+            res.planTag || resolvePlanTag(pushUserCtx),
+            providerLabel
+          );
+        }
+        addToast('Permission Declined', res.message, 'info');
+      } else if (res.status === 'error') {
+        setPushError(res.message);
+        if (res.platform === 'web' && isIframe) {
+          addToast('Notification Notice', 'Browser notification prompts may be restricted inside preview frames; native Android push works inside the Nativine app.', 'info');
+        } else {
+          addToast('Push Setup Notice', res.message, 'warning');
+        }
+      } else {
+        setNotificationPermission('default');
+        addToast('Notifications', res.message, 'info');
       }
     } catch (error) {
-      console.error("Notification permission error:", error);
-      if (isIframe) {
-        addToast("Notice", "Notification permission prompt is restricted inside embedded iframe windows.", "info");
-      }
+      console.error('Notification permission error:', error);
+      setPushError('Unable to enable push notifications right now.');
+      addToast('Notification Notice', 'Could not complete push notification setup. Please try again.', 'warning');
+    } finally {
+      setIsSubscribingPush(false);
     }
-  };
+  }, [isSubscribingPush, notificationPermission, pushUserCtx, isIframe, user?.email, syncUserPushMetadataToFirestore]);
+
+  const handleRecheckPushStatus = useCallback(async () => {
+    setIsSubscribingPush(true);
+    setPushError(null);
+    try {
+      const status = await silentCheckPushStatus(pushUserCtx);
+      setNotificationPermission(status.status as NotificationPermission);
+      setPushPlatform(status.platform);
+      setNativineSdkStatus(status.sdkStatus);
+      setSyncedPlanTag(status.planTag);
+
+      if (status.status === 'granted' && pushUserCtx.uid) {
+        await associateAuthenticatedDevice(pushUserCtx.uid, pushUserCtx);
+        const providerLabel = isNativineNativeApp() ? 'nativine' : 'web';
+        await syncUserPushMetadataToFirestore(pushUserCtx.uid, true, status.planTag, providerLabel);
+        addToast('Notifications Active', 'Push notifications are enabled and linked to your account.', 'success');
+      } else if (status.status === 'denied') {
+        addToast('Still Declined', 'Notifications remain disabled in device settings.', 'info');
+      } else if (status.sdkStatus === 'error') {
+        setPushError(status.error || 'Nativine Push SDK unavailable.');
+        addToast('SDK Check', status.error || 'Could not reach Nativine Push SDK.', 'warning');
+      } else {
+        addToast('Ready to Enable', 'You can now tap Enable Notifications to activate alerts.', 'info');
+      }
+    } finally {
+      setIsSubscribingPush(false);
+    }
+  }, [pushUserCtx, syncUserPushMetadataToFirestore]);
+
+  const handleDisablePushNotifications = useCallback(async () => {
+    setIsSubscribingPush(true);
+    setPushError(null);
+    try {
+      const res = await disablePushNotifications(pushUserCtx.uid);
+      if (res.success) {
+        setNotificationPermission('default');
+        if (pushUserCtx.uid) {
+          const providerLabel = isNativineNativeApp() ? 'nativine' : 'web';
+          await syncUserPushMetadataToFirestore(
+            pushUserCtx.uid,
+            false,
+            resolvePlanTag(pushUserCtx),
+            providerLabel
+          );
+        }
+        addToast('Push Alerts Paused', res.message, 'info');
+      } else {
+        setPushError(res.message);
+        addToast('Update Failed', res.message, 'warning');
+      }
+    } finally {
+      setIsSubscribingPush(false);
+    }
+  }, [pushUserCtx, syncUserPushMetadataToFirestore]);
+
+  const handleDismissPushPrompt = useCallback(() => {
+    savePushBannerDismissed(true, user?.uid || null);
+    setPushBannerDismissed(true);
+  }, [user?.uid]);
 
   const [showGmailHelp, setShowGmailHelp] = useState(false);
   const [lastGmailError, setLastGmailError] = useState<string | null>(null);
@@ -2718,7 +2922,7 @@ export default function App() {
       if (!ok) delivered = false;
     }
 
-    if (notificationPermission === 'granted') {
+    if (notificationPermission === 'granted' && typeof Notification !== 'undefined' && !isNativineNativeApp()) {
       const options: NotificationOptions = {
         body,
         icon: 'https://cdn-icons-png.flaticon.com/512/1995/1995515.png',
@@ -3165,7 +3369,7 @@ export default function App() {
           localStorage.removeItem('tut_saved_profile');
           setIsAdminLoggedIn(false);
           try {
-            await signOut(auth);
+            await signOutUnified(auth);
           } catch (soErr) {
             console.warn("Signout after key expiry failed:", soErr);
           }
@@ -3452,7 +3656,7 @@ export default function App() {
               } else {
                 if (!isGmailAddress(user.email)) {
                   setGlobalError('New member accounts require a valid @gmail.com address.');
-                  signOut(auth).catch(() => {});
+                  signOutUnified(auth).catch(() => {});
                 } else {
                   setProfile(null);
                   localStorage.removeItem('tut_saved_profile');
@@ -3470,7 +3674,7 @@ export default function App() {
             });
           } else {
             setGlobalError('New member accounts require a valid @gmail.com address.');
-            signOut(auth).catch(() => {});
+            signOutUnified(auth).catch(() => {});
           }
         }
       }
@@ -4554,13 +4758,8 @@ export default function App() {
     // REMINDER: Ensure your current domain is added to the 'Authorized Domains' list 
     // in the Firebase Console (Authentication > Settings > Authorized Domains).
     // Primary Domain: t-u-t-money-lending-authority-apkma.vercel.app
-    
-    console.log(`${isRetry ? 'Retrying' : 'Initiating'} Google Login via Popup...`);
-    
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const result = await signInWithPopup(auth, provider);
+
+    const finalizeGoogleAuthResult = async (result: Awaited<ReturnType<typeof signInWithPopup>>) => {
       const signedEmail = result.user.email?.toLowerCase().trim() || '';
 
       if (!isGmailAddress(signedEmail)) {
@@ -4572,7 +4771,7 @@ export default function App() {
           if (getAdditionalUserInfo(result)?.isNewUser) {
             await deleteUser(result.user).catch(() => {});
           }
-          await signOut(auth).catch(() => {});
+          await signOutUnified(auth).catch(() => {});
           setIsLoggingIn(false);
           const msg = 'New user sign-in requires a personal @gmail.com account.';
           setGlobalError(msg);
@@ -4587,6 +4786,58 @@ export default function App() {
         return;
       }
       window.location.reload();
+    };
+
+    // Nativine Native Android / iOS WebView Wrapper Flow
+    if (shouldUseNativineNativeGoogleSignIn()) {
+      console.log(`${isRetry ? 'Retrying' : 'Initiating'} Native Google Login via Nativine bridge...`);
+      const nativeResult = await signInWithNativineGoogle(auth);
+
+      if (nativeResult.ok && 'userCredential' in nativeResult) {
+        try {
+          await finalizeGoogleAuthResult(nativeResult.userCredential);
+        } catch (postErr: any) {
+          setIsLoggingIn(false);
+          const msg = postErr?.message || 'Unable to verify your signed-in account. Please try again.';
+          setGlobalError(msg);
+          addToast('Sign In Issue', msg, 'warning');
+        }
+        return;
+      }
+
+      if (!nativeResult.ok && 'message' in nativeResult) {
+        if (nativeResult.outcome === 'cancelled') {
+          setIsLoggingIn(false);
+          console.info("Native Google Sign-In cancelled by user.");
+          addToast("Sign In Cancelled", nativeResult.message, "info");
+          return;
+        }
+
+        if (!isRetry && nativeResult.outcome === 'network') {
+          console.log("Network error detected during native Google Sign-In. Retrying once...");
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          return handleLogin(true);
+        }
+
+        setIsLoggingIn(false);
+        console.error("Native Google Sign-In failed:", nativeResult.code, nativeResult.message);
+        setGlobalError(nativeResult.message);
+        addToast("Sign In Issue", nativeResult.message, "warning");
+        return;
+      }
+
+      setIsLoggingIn(false);
+      return;
+    }
+
+    // Standard Web Browser Flow (Preserved for ordinary browsers)
+    console.log(`${isRetry ? 'Retrying' : 'Initiating'} Google Login via Popup...`);
+    
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await signInWithPopup(auth, provider);
+      await finalizeGoogleAuthResult(result);
     } catch (error: any) {
       // Automatic Retry logic: If the network fails, try to reconnect once.
       if (!isRetry && (error.code === 'auth/network-request-failed' || error.message?.includes('network'))) {
@@ -8604,8 +8855,8 @@ export default function App() {
     <div className="min-h-screen bg-[#040814] text-blue-50 font-sans selection:bg-[#DFC07C]/30">
       {/* Header — Sleek 3-Zone Banking Bar (Authenticated Session Only) */}
       {user && (
-        <header className="sticky top-0 z-40 bg-slate-950/88 backdrop-blur-xl border-b border-white/[0.07] px-3.5 sm:px-6 py-2.5">
-          <div className="w-full max-w-7xl mx-auto flex gap-4 justify-between items-center">
+        <header className="sticky top-0 z-40 bg-slate-950/88 backdrop-blur-xl border-b border-white/[0.07] px-3 sm:px-5 lg:px-8 py-2.5">
+          <div className="w-full max-w-[1440px] mx-auto flex gap-2 lg:gap-4 justify-between items-center">
             {/* Zone 1: Brand Identity */}
             <button
               type="button"
@@ -8618,7 +8869,7 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                 }
               }}
-              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group shrink-0"
+              className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left cursor-pointer group shrink-0"
             >
               <div className="logo-shield w-9 h-9 overflow-hidden rounded-xl border border-white/15 flex items-center justify-center flex-shrink-0 bg-slate-900 group-hover:border-blue-400/40 transition-colors">
                 <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
@@ -8632,13 +8883,13 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <p className="text-[10px] font-medium text-slate-400 tracking-wide truncate leading-none mt-1">Private Lending</p>
+                <p className="hidden min-[360px]:block text-[10px] font-medium text-slate-400 tracking-wide truncate leading-none mt-1">Private Lending</p>
               </div>
             </button>
 
-            {/* Zone 2: Desktop Primary Navigation (Single-row clean links) */}
+            {/* Zone 2: Tablet & Desktop Primary Navigation (Single-row clean links) */}
             {profile?.status === 'approved' && !isAdminLoggedIn && (
-              <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-1">
+              <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 min-w-0">
                 {[
                   { id: 'dashboard', label: 'Home', icon: Home },
                   { id: 'memos', label: 'Vault', icon: FileText, badge: pendingMemberTxCount },
@@ -8663,13 +8914,13 @@ export default function App() {
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                       }}
                       className={cn(
-                        "relative px-3.5 py-2 rounded-lg text-[13px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
+                        "relative px-2.5 lg:px-3.5 py-2 rounded-lg text-[12px] lg:text-[13px] font-semibold flex items-center gap-1 lg:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer",
                         isSelected
                           ? "text-white bg-white/[0.06]"
                           : "text-slate-400 hover:text-slate-100 hover:bg-white/[0.03]"
                       )}
                     >
-                      <Icon className={cn("w-3.5 h-3.5", isSelected ? "text-blue-400" : "text-current")} />
+                      <Icon className={cn("w-3.5 h-3.5 shrink-0", isSelected ? "text-blue-400" : "text-current")} />
                       <span>{item.label}</span>
                       {item.badge !== undefined && item.badge > 0 && (
                         <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[10px] font-bold leading-none tabular-nums">
@@ -8679,7 +8930,7 @@ export default function App() {
                       {isSelected && (
                         <motion.div
                           layoutId="desktopTopNavIndicator"
-                          className="absolute bottom-0 inset-x-3 h-[2px] bg-blue-400 rounded-full"
+                          className="absolute bottom-0 inset-x-2.5 lg:inset-x-3 h-[2px] bg-blue-400 rounded-full"
                           transition={{ type: 'spring', stiffness: 480, damping: 36 }}
                         />
                       )}
@@ -8735,7 +8986,7 @@ export default function App() {
                   )}
                 </button>
                 <button 
-                  onClick={() => signOut(auth)} 
+                  onClick={() => signOutUnified(auth)} 
                   className="w-9.5 h-9.5 sm:w-10 sm:h-10 rounded-xl border border-rose-500/25 text-rose-400 bg-slate-900/70 hover:bg-rose-500/10 hover:border-rose-500/40 transition-colors flex-shrink-0 cursor-pointer flex items-center justify-center"
                   title="Sign Out"
                 >
@@ -8747,7 +8998,7 @@ export default function App() {
         </header>
       )}
 
-      <main className={user ? 'w-full max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-8 py-4 sm:py-6 pb-24 md:pb-10' : 'w-full min-h-screen'}>
+      <main className={user ? 'w-full max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-8 py-4 sm:py-6 pb-24 md:pb-10' : 'w-full min-h-screen'}>
         {user && globalError && (
           <div className="mb-8 p-4 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center justify-between gap-4 text-red-400">
             <div className="flex items-center gap-3">
@@ -8863,7 +9114,7 @@ export default function App() {
                 console.error("Refresh status error:", e);
               }
             }}
-            onSignOut={() => signOut(auth)}
+            onSignOut={() => signOutUnified(auth)}
           />
         ) : showProfileModal ? (
           <motion.div
@@ -8871,7 +9122,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -15 }}
             transition={{ duration: 0.25 }}
-            className="space-y-4 text-left select-none pb-24"
+            className="w-full max-w-4xl mx-auto space-y-4 text-left select-none pb-24 md:pb-8"
           >
             {/* Header with Back Button */}
             <div className="flex items-center justify-between border-b border-white/5 pb-3">
@@ -9186,7 +9437,7 @@ export default function App() {
                             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Communication & Messaging Handles</span>
                           </div>
 
-                          <div className="space-y-2.5">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                             <div className="space-y-1">
                               <label className="text-[10px] font-semibold text-slate-300 ml-0.5 flex items-center gap-1.5">
                                 <Facebook className="w-3.5 h-3.5 text-blue-400" /> Facebook Profile Link
@@ -9310,7 +9561,16 @@ export default function App() {
               setActiveTransactionView(type);
             }}
             notificationPermission={notificationPermission}
-            onRequestPermission={requestNotificationPermission}
+            onRequestPermission={() => requestNotificationPermission()}
+            pushPlatform={pushPlatform}
+            sdkStatus={nativineSdkStatus}
+            pushError={pushError}
+            isSubscribingPush={isSubscribingPush}
+            pushBannerDismissed={pushBannerDismissed}
+            syncedPlanTag={syncedPlanTag}
+            onDisablePushNotifications={handleDisablePushNotifications}
+            onRecheckPushStatus={handleRecheckPushStatus}
+            onDismissPushPrompt={handleDismissPushPrompt}
             addToast={addToast}
             onUpdateEmailNotifications={async (enabled) => {
               if (!profile?.uid) return;
@@ -9370,6 +9630,15 @@ export default function App() {
             unreadNotificationsCount={memberUnreadCount}
             activeTab={activeMemberTab}
             onTabChange={setActiveMemberTab}
+            pushStatus={notificationPermission}
+            pushPlatform={pushPlatform}
+            sdkStatus={nativineSdkStatus}
+            pushError={pushError}
+            isSubscribingPush={isSubscribingPush}
+            syncedPlanTag={syncedPlanTag}
+            onEnablePushNotifications={() => requestNotificationPermission()}
+            onDisablePushNotifications={handleDisablePushNotifications}
+            onRecheckPushStatus={handleRecheckPushStatus}
           />
         )}
       </main>

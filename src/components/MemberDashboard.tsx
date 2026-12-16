@@ -55,9 +55,12 @@ import {
   ShieldCheck,
   LogOut,
   Bell,
+  BellOff,
+  RefreshCw,
   ChevronLeft,
   Trophy
 } from 'lucide-react';
+import type { PushPlatform, NativineSdkStatus } from '../services/nativinePushService';
 import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { 
@@ -88,11 +91,12 @@ import { db, auth } from '../firebase';
 import tutLogo from '../assets/images/tut_logo_1783437312744.jpg';
 import { 
   EmailAuthProvider, 
-  reauthenticateWithCredential, 
-  GoogleAuthProvider, 
-  reauthenticateWithPopup,
-  signOut
+  reauthenticateWithCredential
 } from 'firebase/auth';
+import {
+  reauthenticateGoogleUserUnified,
+  signOutUnified
+} from '../services/nativineAuthService';
 import { 
   collection, 
   query, 
@@ -460,6 +464,15 @@ interface MemberDashboardProps {
   unreadNotificationsCount?: number;
   activeTab?: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets';
   onTabChange?: (tab: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets') => void;
+  pushStatus?: NotificationPermission;
+  pushPlatform?: PushPlatform;
+  sdkStatus?: NativineSdkStatus;
+  pushError?: string | null;
+  isSubscribingPush?: boolean;
+  syncedPlanTag?: string;
+  onEnablePushNotifications?: () => void;
+  onDisablePushNotifications?: () => void;
+  onRecheckPushStatus?: () => void;
 }
 
 export function MemberDashboard({
@@ -486,7 +499,16 @@ export function MemberDashboard({
   onOpenNotifications,
   unreadNotificationsCount,
   activeTab,
-  onTabChange
+  onTabChange,
+  pushStatus = 'default',
+  pushPlatform = 'web',
+  sdkStatus = 'idle',
+  pushError = null,
+  isSubscribingPush = false,
+  syncedPlanTag = 'free',
+  onEnablePushNotifications,
+  onDisablePushNotifications,
+  onRecheckPushStatus
 }: MemberDashboardProps) {
   const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const memberTab = activeTab ?? internalMemberTab;
@@ -1629,8 +1651,7 @@ export function MemberDashboard({
     setTransferError('');
 
     try {
-      const provider = new GoogleAuthProvider();
-      await reauthenticateWithPopup(auth.currentUser, provider);
+      await reauthenticateGoogleUserUnified(auth.currentUser);
       
       // If successful, execute the transfer
       await executeTransfer(amount);
@@ -1655,16 +1676,7 @@ export function MemberDashboard({
   };
 
   return (
-    <div className={cn(
-      "space-y-4 pb-24 md:pb-8 text-left mx-auto px-1 sm:px-3 lg:px-4 relative",
-      memberTab === 'partners'
-        ? "w-full max-w-5xl xl:max-w-6xl"
-        : (memberTab === 'memos' || memberTab === 'subscription' || memberTab === 'contributions')
-          ? "w-full max-w-6xl xl:max-w-7xl"
-          : memberTab === 'wallets'
-            ? "w-full max-w-4xl xl:max-w-5xl"
-            : "w-full max-w-lg lg:max-w-5xl xl:max-w-6xl"
-    )}>
+    <div className="w-full max-w-[1440px] space-y-4 pb-24 md:pb-8 text-left mx-auto relative">
       
       {/* Top Executive Banking Bar - Visible on Home (dashboard) tab when not inside a sub-page */}
       {memberTab === 'dashboard' && !showCreditModal && (() => {
@@ -1779,9 +1791,9 @@ export function MemberDashboard({
         <>
         {/* TAB 1: HOME (Dashboard, limits, actions, recent activity) */}
         {memberTab === 'dashboard' && (
-          <div className="space-y-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:space-y-0 items-start">
-            {/* Left Executive Column: Virtual Balance Card, Limits & Actions */}
-            <div className="lg:col-span-5 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5 xl:gap-6 items-start">
+            {/* Left Executive Column: Virtual Balance Card & Borrowing Limits */}
+            <div className="md:col-span-5 xl:col-span-4 space-y-4">
 
             {/* Balance Card & Interactive Finish Selector */}
             {(() => {
@@ -2033,97 +2045,79 @@ export function MemberDashboard({
               );
             })()}
 
-            {/* Quick Actions Rail — Modern Revolut/Wise Inspired */}
-            <div className="space-y-2">
-              <h4 className="text-[11px] font-semibold text-slate-400 tracking-wide px-0.5">Quick Actions</h4>
-              <div className="p-2.5 rounded-2xl border border-white/[0.07] bg-[#0B1222] grid grid-cols-5 gap-1.5">
-                {[
-                  {
-                    action: 'loan' as const,
-                    label: 'Borrow',
-                    icon: ArrowUpRight,
-                    ring: 'bg-blue-500/12 border-blue-500/25 text-blue-400 group-hover:bg-blue-500/20',
-                  },
-                  {
-                    action: 'pay_due' as const,
-                    label: 'Repay',
-                    icon: CreditCard,
-                    ring: 'bg-rose-500/12 border-rose-500/25 text-rose-400 group-hover:bg-rose-500/20',
-                  },
-                  {
-                    action: 'deposit' as const,
-                    label: 'Deposit',
-                    icon: Wallet,
-                    ring: 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400 group-hover:bg-emerald-500/20',
-                  },
-                  {
-                    action: 'refund' as const,
-                    label: 'Withdraw',
-                    icon: ArrowDownLeft,
-                    ring: 'bg-amber-500/12 border-amber-500/25 text-amber-300 group-hover:bg-amber-500/20',
-                  },
-                  {
-                    action: 'transfer' as const,
-                    label: 'Transfer',
-                    icon: Send,
-                    ring: 'bg-indigo-500/12 border-indigo-500/25 text-indigo-300 group-hover:bg-indigo-500/20',
-                  },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.action}
-                      type="button"
-                      onClick={() => onRequestAction(item.action)}
-                      className="flex flex-col items-center justify-center py-2.5 px-1 rounded-xl hover:bg-white/[0.04] transition-all cursor-pointer group tap-interactive"
-                    >
-                      <div className={cn("w-10 h-10 rounded-2xl border flex items-center justify-center transition-transform duration-150 group-hover:-translate-y-0.5", item.ring)}>
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <span className="text-[11px] font-semibold text-slate-300 group-hover:text-white transition-colors whitespace-nowrap mt-1.5">
-                        {item.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
-            {/* Direct Concierge Support Link */}
-            <a 
-              href="https://wa.me/8801713710607" 
-              target="_blank" 
-              rel="noopener noreferrer"
-              className="px-4 py-3 rounded-2xl border border-white/[0.07] bg-[#0B1222] hover:border-emerald-500/30 hover:bg-slate-900/90 transition-colors group flex items-center justify-between"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0">
-                  <MessageSquare className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-white">Direct Member Desk</p>
-                  <p className="text-[11px] text-slate-400">WhatsApp concierge support</p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-            </a>
-            </div>
-
-            {/* Right Operations Column: Pending Queue & Activity Ledger */}
-            <div className="lg:col-span-7 space-y-4">
-            {/* Awaiting Pending Verification Queue */}
-            {pendingTransactions.length > 0 && (
+            {/* Right Operations Column: Quick Actions, Pending Queue, Ledger & Concierge */}
+            <div className="md:col-span-7 xl:col-span-8 space-y-4">
+              {/* Quick Actions Rail — Modern Revolut/Wise Inspired */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between px-0.5">
-                  <h4 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Awaiting Verification</span>
-                  </h4>
-                  <span className="text-[11px] font-mono tabular-nums text-amber-300/80">
-                    {pendingTransactions.length} pending
-                  </span>
+                <h4 className="text-[11px] font-semibold text-slate-400 tracking-wide px-0.5">Quick Actions</h4>
+                <div className="p-2 sm:p-3 rounded-2xl border border-white/[0.07] bg-[#0B1222] grid grid-cols-5 gap-1 sm:gap-2.5">
+                  {[
+                    {
+                      action: 'loan' as const,
+                      label: 'Borrow',
+                      icon: ArrowUpRight,
+                      ring: 'bg-blue-500/12 border-blue-500/25 text-blue-400 group-hover:bg-blue-500/20',
+                    },
+                    {
+                      action: 'pay_due' as const,
+                      label: 'Repay',
+                      icon: CreditCard,
+                      ring: 'bg-rose-500/12 border-rose-500/25 text-rose-400 group-hover:bg-rose-500/20',
+                    },
+                    {
+                      action: 'deposit' as const,
+                      label: 'Deposit',
+                      icon: Wallet,
+                      ring: 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400 group-hover:bg-emerald-500/20',
+                    },
+                    {
+                      action: 'refund' as const,
+                      label: 'Withdraw',
+                      icon: ArrowDownLeft,
+                      ring: 'bg-amber-500/12 border-amber-500/25 text-amber-300 group-hover:bg-amber-500/20',
+                    },
+                    {
+                      action: 'transfer' as const,
+                      label: 'Transfer',
+                      icon: Send,
+                      ring: 'bg-indigo-500/12 border-indigo-500/25 text-indigo-300 group-hover:bg-indigo-500/20',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.action}
+                        type="button"
+                        onClick={() => onRequestAction(item.action)}
+                        className="flex flex-col items-center justify-center py-2 sm:py-2.5 px-1 rounded-xl hover:bg-white/[0.04] transition-all cursor-pointer group tap-interactive min-w-0"
+                      >
+                        <div className={cn("w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl border flex items-center justify-center transition-transform duration-150 group-hover:-translate-y-0.5", item.ring)}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-300 group-hover:text-white transition-colors whitespace-nowrap mt-1.5">
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Awaiting Pending Verification Queue */}
+              {pendingTransactions.length > 0 && (
                 <div className="space-y-2">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h4 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Awaiting Verification</span>
+                    </h4>
+                    <span className="text-[11px] font-mono tabular-nums text-amber-300/80">
+                      {pendingTransactions.length} pending
+                    </span>
+                  </div>
+                  <div className={cn("grid gap-2.5", pendingTransactions.length > 1 ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1")}>
                   {pendingTransactions.map(tx => (
                     <button
                       type="button"
@@ -2324,6 +2318,25 @@ export function MemberDashboard({
                 )}
               </div>
             </div>
+
+            {/* Direct Concierge Support Link */}
+            <a 
+              href="https://wa.me/8801713710607" 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="px-4 py-3 rounded-2xl border border-white/[0.07] bg-[#0B1222] hover:border-emerald-500/30 hover:bg-slate-900/90 transition-colors group flex items-center justify-between"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-white">Direct Member Desk</p>
+                  <p className="text-[11px] text-slate-400">WhatsApp concierge support</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+            </a>
             </div>
           </div>
         )}
@@ -2338,7 +2351,7 @@ export function MemberDashboard({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -12 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="space-y-3 pb-12 select-none font-sans text-left w-full max-w-6xl xl:max-w-7xl mx-auto"
+                className="space-y-4 pb-12 select-none font-sans text-left w-full mx-auto"
               >
               
               {/* Clean Editorial Header */}
@@ -2625,172 +2638,177 @@ export function MemberDashboard({
 
               </div>
 
-              {/* Quick Actions Bar */}
-              <div className="space-y-1 pt-0.5">
-                <h4 className="text-[9px] font-black uppercase tracking-wider text-slate-400">Quick Actions</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {/* Repayment */}
-                  <button 
-                    onClick={() => onRequestAction('pay_due')}
-                    className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-rose-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
-                  >
-                    <div className="w-6.5 h-6.5 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                      <Banknote className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-white uppercase tracking-tight truncate">Repayment</p>
-                      <p className="text-[8.5px] text-slate-400 truncate">Pay loan dues</p>
-                    </div>
-                  </button>
+              {/* Responsive Vault Workbench: Ledger Main + Sidebar Tools/Metrics on Laptop/Desktop */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pt-0.5">
+                {/* Vault Quick Actions & Metric Rail */}
+                <div className="lg:col-span-4 lg:order-2 space-y-3.5 lg:sticky lg:top-20">
+                  {/* Quick Actions Bar */}
+                  <div className="space-y-1.5">
+                    <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-400">Quick Actions</h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
+                      {/* Repayment */}
+                      <button 
+                        onClick={() => onRequestAction('pay_due')}
+                        className="p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-rose-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <Banknote className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-black text-white uppercase tracking-tight truncate">Repayment</p>
+                          <p className="text-[9px] text-slate-400 truncate">Pay loan dues</p>
+                        </div>
+                      </button>
 
-                  {/* Deposit */}
-                  <button 
-                    onClick={() => onRequestAction('deposit')}
-                    className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-emerald-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
-                  >
-                    <div className="w-6.5 h-6.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                      <PlusCircle className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-white uppercase tracking-tight truncate">Deposit</p>
-                      <p className="text-[8.5px] text-slate-400 truncate">Add vault funds</p>
-                    </div>
-                  </button>
+                      {/* Deposit */}
+                      <button 
+                        onClick={() => onRequestAction('deposit')}
+                        className="p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-emerald-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <PlusCircle className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-black text-white uppercase tracking-tight truncate">Deposit</p>
+                          <p className="text-[9px] text-slate-400 truncate">Add vault funds</p>
+                        </div>
+                      </button>
 
-                  {/* Statement */}
-                  <button 
-                    onClick={() => {
-                      if (userConfirmedTxs.length > 0) {
-                        setSelectedDoc(userConfirmedTxs[0]);
-                      } else {
-                        setSelectedDoc({
-                          id: 'STMT-OFFICIAL-2026',
-                          type: 'certificate',
-                          amount: profile.totalDeposit || 0,
-                          method: 'Bank Sync',
-                          status: 'confirmed',
-                          memoId: `STMT-${profile.memberId || '2026'}`
-                        });
-                      }
-                    }}
-                    className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-blue-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
-                  >
-                    <div className="w-6.5 h-6.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                      <FileText className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-white uppercase tracking-tight truncate">Statement</p>
-                      <p className="text-[8.5px] text-slate-400 truncate">PDF & PNG</p>
-                    </div>
-                  </button>
+                      {/* Statement */}
+                      <button 
+                        onClick={() => {
+                          if (userConfirmedTxs.length > 0) {
+                            setSelectedDoc(userConfirmedTxs[0]);
+                          } else {
+                            setSelectedDoc({
+                              id: 'STMT-OFFICIAL-2026',
+                              type: 'certificate',
+                              amount: profile.totalDeposit || 0,
+                              method: 'Bank Sync',
+                              status: 'confirmed',
+                              memoId: `STMT-${profile.memberId || '2026'}`
+                            });
+                          }
+                        }}
+                        className="p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-blue-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <FileText className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-black text-white uppercase tracking-tight truncate">Statement</p>
+                          <p className="text-[9px] text-slate-400 truncate">PDF & PNG</p>
+                        </div>
+                      </button>
 
-                  {/* History */}
-                  <button 
-                    onClick={() => {
-                      setDocFilter('all');
-                      const el = document.getElementById('recent-activity-section');
-                      if (el) el.scrollIntoView({ behavior: 'smooth' });
-                    }}
-                    className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-purple-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
-                  >
-                    <div className="w-6.5 h-6.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                      <HistoryIcon className="w-3.5 h-3.5" />
+                      {/* History */}
+                      <button 
+                        onClick={() => {
+                          setDocFilter('all');
+                          const el = document.getElementById('recent-activity-section');
+                          if (el) el.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className="p-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-purple-500/30 transition-all flex items-center gap-2 text-left cursor-pointer group shadow-sm"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <HistoryIcon className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] font-black text-white uppercase tracking-tight truncate">History</p>
+                          <p className="text-[9px] text-slate-400 truncate">Activity logs</p>
+                        </div>
+                      </button>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-white uppercase tracking-tight truncate">History</p>
-                      <p className="text-[8.5px] text-slate-400 truncate">Activity logs</p>
-                    </div>
-                  </button>
-                </div>
-              </div>
+                  </div>
 
-              {/* Four Metric Strip Card */}
-              <div className="p-2 rounded-xl bg-[#0B1222] border border-white/[0.08] grid grid-cols-2 md:grid-cols-4 gap-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.06]">
-                {/* Available Limit */}
-                <div 
-                  onClick={() => openVaultPage('available_limit')}
-                  className="space-y-0.5 pr-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      <div className="w-5 h-5 rounded bg-blue-500/10 text-blue-400 flex items-center justify-center">
-                        <PieChart className="w-3 h-3" />
+                  {/* Four Metric Matrix Card */}
+                  <div className="p-2.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
+                    {/* Available Limit */}
+                    <div 
+                      onClick={() => openVaultPage('available_limit')}
+                      className="space-y-1 cursor-pointer hover:bg-white/[0.04] p-2 rounded-xl border border-white/[0.04] transition-all group"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 rounded bg-blue-500/10 text-blue-400 flex items-center justify-center shrink-0">
+                            <PieChart className="w-3 h-3" />
+                          </div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-blue-400 transition-colors truncate">Available</span>
+                        </div>
+                        <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-blue-400 transition-colors shrink-0" />
                       </div>
-                      <span className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-blue-400 transition-colors">Available Limit</span>
+                      <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                        {hideBalances ? '৳ •••••' : `৳ ${availableLimitVal.toLocaleString()}`}
+                      </p>
+                      <p className="text-[9px] text-blue-400 font-semibold">Utilization {utilizationPctVal}%</p>
                     </div>
-                    <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-blue-400 transition-colors" />
-                  </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
-                    {hideBalances ? '৳ •••••' : `৳ ${availableLimitVal.toLocaleString()}`}
-                  </p>
-                  <p className="text-[8.5px] text-blue-400 font-semibold">Utilization {utilizationPctVal}%</p>
-                </div>
 
-                {/* Total Repaid */}
-                <div 
-                  onClick={() => openVaultPage('total_repaid')}
-                  className="space-y-0.5 pt-1.5 md:pt-0 md:px-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      <div className="w-5 h-5 rounded bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                        <CheckCircle2 className="w-3 h-3" />
+                    {/* Total Repaid */}
+                    <div 
+                      onClick={() => openVaultPage('total_repaid')}
+                      className="space-y-1 cursor-pointer hover:bg-white/[0.04] p-2 rounded-xl border border-white/[0.04] transition-all group"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 rounded bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                            <CheckCircle2 className="w-3 h-3" />
+                          </div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-emerald-400 transition-colors truncate">Repaid</span>
+                        </div>
+                        <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-emerald-400 transition-colors shrink-0" />
                       </div>
-                      <span className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-emerald-400 transition-colors">Total Repaid</span>
+                      <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                        {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
+                      </p>
+                      <p className="text-[9px] text-emerald-400 font-semibold">Verified Total</p>
                     </div>
-                    <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-emerald-400 transition-colors" />
-                  </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
-                    {hideBalances ? '৳ •••••' : `৳ ${totalRepaidVal.toLocaleString()}`}
-                  </p>
-                  <p className="text-[8.5px] text-emerald-400 font-semibold">Verified Total</p>
-                </div>
 
-                {/* Reserve Fund */}
-                <div 
-                  onClick={() => openVaultPage('reserve_fund')}
-                  className="space-y-0.5 pt-1.5 md:pt-0 md:px-2 cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      <div className="w-5 h-5 rounded bg-purple-500/10 text-purple-400 flex items-center justify-center">
-                        <Shield className="w-3 h-3" />
+                    {/* Reserve Fund */}
+                    <div 
+                      onClick={() => openVaultPage('reserve_fund')}
+                      className="space-y-1 cursor-pointer hover:bg-white/[0.04] p-2 rounded-xl border border-white/[0.04] transition-all group"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 rounded bg-purple-500/10 text-purple-400 flex items-center justify-center shrink-0">
+                            <Shield className="w-3 h-3" />
+                          </div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-purple-400 transition-colors truncate">Reserve</span>
+                        </div>
+                        <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-purple-400 transition-colors shrink-0" />
                       </div>
-                      <span className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-purple-400 transition-colors">Reserve Fund</span>
+                      <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
+                        {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
+                      </p>
+                      <p className="text-[9px] text-purple-400 font-semibold">Your contribution</p>
                     </div>
-                    <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-purple-400 transition-colors" />
-                  </div>
-                  <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">
-                    {hideBalances ? '৳ •••••' : `৳ ${reserveContribVal.toLocaleString()}`}
-                  </p>
-                  <p className="text-[8.5px] text-purple-400 font-semibold">Your contribution</p>
-                </div>
 
-                {/* Total Documents */}
-                <div 
-                  onClick={() => openVaultPage('total_documents')}
-                  className="space-y-0.5 pt-1.5 md:pt-0 md:pl-2 flex flex-col justify-between cursor-pointer hover:bg-white/5 p-1.5 rounded-lg transition-all group"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1">
-                      <div className="w-5 h-5 rounded bg-amber-500/10 text-amber-400 flex items-center justify-center">
-                        <FileText className="w-3 h-3" />
+                    {/* Total Documents */}
+                    <div 
+                      onClick={() => openVaultPage('total_documents')}
+                      className="space-y-1 flex flex-col justify-between cursor-pointer hover:bg-white/[0.04] p-2 rounded-xl border border-white/[0.04] transition-all group"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="w-5 h-5 rounded bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+                            <FileText className="w-3 h-3" />
+                          </div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-amber-400 transition-colors truncate">Documents</span>
+                        </div>
+                        <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-amber-400 transition-colors shrink-0" />
                       </div>
-                      <span className="text-[8.5px] font-bold text-slate-400 uppercase tracking-wider group-hover:text-amber-400 transition-colors">Total Documents</span>
+                      <div className="flex items-baseline justify-between">
+                        <p className="text-xs sm:text-sm font-black text-white font-mono tabular-nums">{totalDocsCount}</p>
+                        <span className="text-[9px] font-black text-blue-400 uppercase group-hover:underline">
+                          View all
+                        </span>
+                      </div>
                     </div>
-                    <ChevronRight className="w-2.5 h-2.5 text-slate-500 group-hover:text-amber-400 transition-colors" />
-                  </div>
-                  <div className="flex items-baseline justify-between">
-                    <p className="text-xs sm:text-sm font-black text-white font-mono">{totalDocsCount}</p>
-                    <span className="text-[8.5px] font-black text-blue-400 uppercase group-hover:underline">
-                      View all
-                    </span>
                   </div>
                 </div>
-              </div>
 
-              {/* Smart Recent Activity & Ledger History Section matching user image */}
-              <div id="recent-activity-section" className="space-y-2 pt-1 select-none">
+                {/* Smart Recent Activity & Ledger History Section */}
+                <div id="recent-activity-section" className="lg:col-span-8 lg:order-1 space-y-2.5 select-none">
                 {/* Search Bar at top */}
                 <div className="relative w-full">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3016,6 +3034,7 @@ export function MemberDashboard({
                   );
                 })()}
               </div>
+              </div>
 
               </motion.div>
             ) : (
@@ -3025,7 +3044,7 @@ export function MemberDashboard({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 18 }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="space-y-4 pb-12 select-none font-sans text-left w-full max-w-5xl mx-auto"
+                className="space-y-4 pb-12 select-none font-sans text-left w-full max-w-6xl xl:max-w-7xl mx-auto"
               >
                 {/* Full-Page Vault Sub-Page Header */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
@@ -3870,7 +3889,7 @@ export function MemberDashboard({
           };
 
           return (
-            <div className="space-y-3.5 text-left pb-20 md:pb-8 max-w-4xl mx-auto select-none">
+            <div className="space-y-4 text-left pb-20 md:pb-8 w-full mx-auto select-none">
               
               {/* Clean Editorial Header */}
               <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
@@ -4068,61 +4087,116 @@ export function MemberDashboard({
                 ))}
               </div>
 
-              {/* 4. REFERRAL BLITZ CARD (With Back Button) */}
-              <div className="rounded-2xl bg-slate-900/80 border border-amber-500/25 p-3.5 relative overflow-hidden shadow-lg shadow-black/40">
-                <div className="absolute top-0 right-0 w-24 h-24 rounded-full bg-amber-500/5 blur-xl pointer-events-none -mr-6 -mt-6" />
-                <div className="flex gap-3 relative z-10">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-xl shrink-0">
-                    🚀
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-extrabold text-white">Referral Blitz</span>
-                        <span className="text-[8px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                          2/3 Active
-                        </span>
-                      </div>
-                      
-                      <div className="flex items-center gap-1.5">
-                        {/* Back button on Card */}
-                        <button
-                          type="button"
-                          onClick={() => setMemberTab('dashboard')}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 text-[9.5px] font-semibold transition-all cursor-pointer"
-                          title="Back to Dashboard"
-                        >
-                          <ArrowLeft className="w-2.5 h-2.5" />
-                          <span>Back</span>
-                        </button>
+              {/* 4. HIGHLIGHTS TRIO: REFERRAL BLITZ, FLASH SALE & EXECUTIVE SPOTLIGHT */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-stretch">
+                {/* Referral Blitz */}
+                <div className="rounded-2xl bg-slate-900/80 border border-amber-500/25 p-4 relative overflow-hidden shadow-lg shadow-black/40 flex flex-col justify-between">
+                  <div className="flex gap-3 relative z-10">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-xl shrink-0">
+                      🚀
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-extrabold text-white truncate">Referral Blitz</span>
+                          <span className="text-[8px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+                            2/3 Active
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => copyCodeWithToast(profile.memberId || profile.phone || 'TUT-VIP', 'Referral Code')}
-                          className="text-[10px] font-black text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
+                          className="text-[10.5px] font-black text-amber-400 hover:text-amber-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                         >
                           Invite →
                         </button>
                       </div>
+                      <p className="text-[10.5px] text-slate-400 mt-1 leading-snug">
+                        Invite 3 friends to unlock an instant ৳500 ledger vault bonus.
+                      </p>
                     </div>
-
-                    <div className="text-[10px] text-slate-400 mt-0.5">
-                      Invite 3 friends to get an instant ৳500 ledger vault bonus credited to your account.
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="mt-2.5 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-white/5 space-y-1.5 relative z-10">
+                    <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
                       <div className="h-full w-[66%] bg-gradient-to-r from-amber-500 to-amber-300 rounded-full" />
                     </div>
-
-                    <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-400 font-mono">
-                      <span>1 more member registration to unlock</span>
-                      <span className="text-amber-400 font-bold">Reward: ৳500 BDT</span>
+                    <div className="flex items-center justify-between text-[9.5px] text-slate-400 font-mono tabular-nums">
+                      <span>1 registration left</span>
+                      <span className="text-amber-400 font-bold">Reward: ৳500</span>
                     </div>
+                  </div>
+                </div>
+
+                {/* Urgent Flash Sale */}
+                <div className="rounded-2xl border border-rose-500/25 bg-gradient-to-r from-slate-900 via-slate-900 to-rose-950/30 p-4 flex flex-col justify-between gap-3 relative overflow-hidden shadow-lg shadow-black/40">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-500 text-white flex items-center justify-center shrink-0 text-lg shadow-md shadow-rose-500/30">
+                      ⚡
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-black uppercase tracking-wider text-white">Flash Sale</span>
+                          <span className="text-[8px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500 text-white">
+                            LIVE
+                          </span>
+                        </div>
+                        <DealCountdownBadge />
+                      </div>
+                      <p className="text-[11px] text-slate-300 font-medium mt-1 leading-snug">
+                        Daraz + Foodpanda bundle extra 10% — limited-window member privilege
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2.5 border-t border-white/5">
+                    <span className="text-[9.5px] font-mono text-slate-400">Code: <strong className="text-rose-300">FLASH10</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => copyCodeWithToast('FLASH10', 'Flash Sale Bundle')}
+                      className="text-xs font-bold text-rose-400 hover:text-rose-300 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Grab →
+                    </button>
+                  </div>
+                </div>
+
+                {/* Spotlight Executive Partner Interview */}
+                <div className="md:col-span-2 xl:col-span-1 rounded-2xl bg-slate-900/70 border border-slate-800/80 p-4 flex flex-col justify-between gap-2.5 relative overflow-hidden shadow-lg shadow-black/40">
+                  <div className="flex gap-3 items-start">
+                    <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0 font-black text-sm text-[#E2136E] shadow-md">
+                      bK
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
+                          Spotlight
+                        </span>
+                        <span className="text-[9.5px] text-slate-400">CEO Interview</span>
+                      </div>
+                      <p className="text-[11px] text-slate-200 italic leading-snug mt-1 line-clamp-2">
+                        “T.U.T. Authority members are our highest LTV - we built Zero Interest Week just for them.”
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-white/5">
+                    <span className="text-[9.5px] font-bold text-amber-400">— Kamal Quadir, bKash</span>
+                    <button
+                      type="button"
+                      onClick={() => setActivePromoVideoModal({
+                        title: 'Executive Interview: Kamal Quadir (bKash) on Zero Usury Lending',
+                        brand: 'bKash Leadership',
+                        url: 'https://www.youtube.com'
+                      })}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10px] font-semibold text-blue-300 hover:text-white transition-all cursor-pointer"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>Watch 45s</span>
+                    </button>
                   </div>
                 </div>
               </div>
 
-              {/* 5. FEATURED DROPS CAROUSEL (With Back Buttons & Deal Memo View) */}
+              {/* 5. FEATURED DROPS CAROUSEL */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -4137,14 +4211,14 @@ export function MemberDashboard({
                     <button
                       type="button"
                       onClick={() => scrollFeatured('left')}
-                      className="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-all cursor-pointer"
+                      className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-all cursor-pointer"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => scrollFeatured('right')}
-                      className="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-all cursor-pointer"
+                      className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-all cursor-pointer"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -4158,7 +4232,7 @@ export function MemberDashboard({
                   {featuredOffers.map((offer) => (
                     <div
                       key={`feat-${offer.id}`}
-                      className="snap-start shrink-0 w-[270px] sm:w-[290px] h-[155px] rounded-2xl border border-slate-800/80 relative overflow-hidden shadow-lg shadow-black/40 group flex flex-col justify-between p-3 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950"
+                      className="snap-start shrink-0 w-[265px] sm:w-[295px] h-[155px] rounded-2xl border border-slate-800/80 relative overflow-hidden shadow-lg shadow-black/40 group flex flex-col justify-between p-3.5 bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950"
                     >
                       {/* Ambient background glow */}
                       <div 
@@ -4186,20 +4260,9 @@ export function MemberDashboard({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1">
-                          {/* Back Button on Card */}
-                          <button
-                            type="button"
-                            onClick={() => setMemberTab('dashboard')}
-                            className="p-1 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white border border-white/5 transition-colors cursor-pointer"
-                            title="Back to Dashboard"
-                          >
-                            <ArrowLeft className="w-3 h-3" />
-                          </button>
-                          <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shadow-sm">
-                            {offer.discount}
-                          </span>
-                        </div>
+                        <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 shadow-sm">
+                          {offer.discount}
+                        </span>
                       </div>
 
                       {/* Card Middle */}
@@ -4212,7 +4275,6 @@ export function MemberDashboard({
                       <div className="relative z-10 flex items-center justify-between pt-1.5 border-t border-white/5">
                         <span className="text-[9px] font-mono text-slate-400">Till {offer.valid}</span>
                         <div className="flex items-center gap-2">
-                          {/* Deal Memo Button */}
                           <button
                             type="button"
                             onClick={() => setSelectedDealMemo(offer)}
@@ -4239,91 +4301,7 @@ export function MemberDashboard({
                 </div>
               </div>
 
-              {/* 6. URGENT FLASH SALE BANNER (With Back Button) */}
-              <div className="rounded-2xl border border-rose-500/25 bg-gradient-to-r from-slate-900 via-slate-900 to-rose-950/30 p-3 flex items-center gap-3 relative overflow-hidden shadow-lg shadow-black/40">
-                <div className="w-9 h-9 rounded-xl bg-rose-500 text-white flex items-center justify-center shrink-0 text-lg shadow-md shadow-rose-500/30 animate-pulse">
-                  ⚡
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black uppercase tracking-wider text-white">Flash Sale</span>
-                    <span className="text-[8px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500 text-white">
-                      LIVE
-                    </span>
-                  </div>
-                  <div className="text-[10px] sm:text-xs text-slate-300 font-medium truncate mt-0.5">
-                    Daraz + Foodpanda bundle extra 10% - next 2h only
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-1.5 shrink-0">
-                  <DealCountdownBadge />
-                  <button
-                    type="button"
-                    onClick={() => copyCodeWithToast('FLASH10', 'Flash Sale Bundle')}
-                    className="text-xs font-bold text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
-                  >
-                    Grab →
-                  </button>
-                </div>
-              </div>
-
-              {/* 7. SPOTLIGHT EXECUTIVE PARTNER INTERVIEW CARD (With Back Button) */}
-              <div className="rounded-2xl bg-slate-900/70 border border-slate-800/80 p-3.5 flex gap-3 items-center relative overflow-hidden shadow-lg shadow-black/40">
-                <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0 font-black text-sm text-[#E2136E] shadow-md">
-                  bK
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
-                      Spotlight
-                    </span>
-                    <span className="text-[9px] text-slate-400">CEO Interview</span>
-                  </div>
-                  <p className="text-[11px] text-slate-200 italic leading-snug mt-1 line-clamp-2">
-                    “T.U.T. Authority members are our highest LTV - we built Zero Interest Week just for them.”
-                  </p>
-                  <div className="mt-1 flex items-center gap-2">
-                    <span className="text-[9px] font-bold text-amber-400">— Kamal Quadir, bKash</span>
-                    <button
-                      type="button"
-                      onClick={() => setActivePromoVideoModal({
-                        title: 'Executive Interview: Kamal Quadir (bKash) on Zero Usury Lending',
-                        brand: 'bKash Leadership',
-                        url: 'https://www.youtube.com'
-                      })}
-                      className="text-[9px] font-semibold text-blue-400 hover:underline cursor-pointer"
-                    >
-                      Watch 45s
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {/* Back button on Card */}
-                  <button
-                    type="button"
-                    onClick={() => setMemberTab('dashboard')}
-                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 text-[9.5px] font-semibold flex items-center gap-1 cursor-pointer"
-                    title="Back to Dashboard"
-                  >
-                    <ArrowLeft className="w-2.5 h-2.5" /> Back
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActivePromoVideoModal({
-                      title: 'Executive Interview: Kamal Quadir (bKash) on Zero Usury Lending',
-                      brand: 'bKash Leadership',
-                      url: 'https://www.youtube.com'
-                    })}
-                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 flex items-center justify-center shrink-0 text-white transition-all cursor-pointer"
-                    title="Watch Video"
-                  >
-                    <Play className="w-3 h-3 fill-current ml-0.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* 8. PARTNER OFFERS WITH FILTER CATEGORY TABS & 2-COLUMN GRID */}
+              {/* 8. PARTNER OFFERS WITH FILTER CATEGORY TABS & RESPONSIVE MULTI-COLUMN GRID */}
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -4352,12 +4330,12 @@ export function MemberDashboard({
                   ))}
                 </div>
 
-                {/* Offers Grid: 2 columns on desktop, 1 on mobile */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Offers Grid: 1 col mobile, 2 cols tablet, 3 cols desktop */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                   {filteredOffers.map((offer) => (
                     <div
                       key={offer.id}
-                      className="rounded-2xl bg-slate-900/70 border border-slate-800/80 p-3 flex flex-col justify-between relative overflow-hidden hover:border-slate-700 transition-all shadow-md group"
+                      className="rounded-2xl bg-slate-900/70 border border-slate-800/80 p-3.5 flex flex-col justify-between relative overflow-hidden hover:border-slate-700 transition-all shadow-md group"
                     >
                       <div 
                         className="absolute top-0 right-0 w-20 h-20 rounded-full blur-xl opacity-15 pointer-events-none"
@@ -4365,19 +4343,19 @@ export function MemberDashboard({
                       />
 
                       <div className="relative z-10 space-y-2">
-                        {/* Top: Brand info, Back Button & discount badge */}
+                        {/* Top: Brand info & discount badge */}
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
                             <div 
-                              className="w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs text-white border border-white/10 shadow-sm"
+                              className="w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs text-white border border-white/10 shadow-sm shrink-0"
                               style={{ backgroundColor: offer.color }}
                             >
                               {offer.logoLetter}
                             </div>
-                            <div>
-                              <div className="text-xs font-black text-white flex items-center gap-1">
-                                <span>{offer.name}</span>
-                                <CheckCircle2 className="w-3 h-3 text-blue-400" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-white flex items-center gap-1 truncate">
+                                <span className="truncate">{offer.name}</span>
+                                <CheckCircle2 className="w-3 h-3 text-blue-400 shrink-0" />
                               </div>
                               <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">
                                 {offer.category}
@@ -4385,22 +4363,9 @@ export function MemberDashboard({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
-                            {/* Back button on Card */}
-                            <button
-                              type="button"
-                              onClick={() => setMemberTab('dashboard')}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white border border-white/5 text-[9px] font-semibold transition-all cursor-pointer"
-                              title="Back to Dashboard"
-                            >
-                              <ArrowLeft className="w-2.5 h-2.5" />
-                              <span>Back</span>
-                            </button>
-
-                            <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 shrink-0">
-                              {offer.discount}
-                            </span>
-                          </div>
+                          <span className="text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 shrink-0">
+                            {offer.discount}
+                          </span>
                         </div>
 
                         {/* Title & Description */}
@@ -4481,47 +4446,38 @@ export function MemberDashboard({
                   </button>
                 </div>
 
-                <div className="space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {promotionalCampaigns.map((camp) => (
                     <div
                       key={camp.id}
-                      className="rounded-2xl bg-slate-900/70 border border-slate-800/80 p-3 flex items-center gap-3 relative overflow-hidden shadow-md group hover:border-slate-700 transition-all"
+                      className="rounded-2xl bg-slate-900/70 border border-slate-800/80 p-3.5 flex items-center justify-between gap-3 relative overflow-hidden shadow-md group hover:border-slate-700 transition-all"
                     >
-                      <div 
-                        className="w-12 h-12 rounded-xl flex items-center justify-center font-black text-sm text-white border border-white/10 shrink-0 shadow-md"
-                        style={{ backgroundColor: camp.color }}
-                      >
-                        {camp.brand[0]}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[7.5px] font-black uppercase px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/5 tracking-wider">
-                            {camp.tag}
-                          </span>
-                          <span className="text-[8.5px] font-mono text-slate-400">• {camp.time}</span>
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div 
+                          className="w-11 h-11 rounded-xl flex items-center justify-center font-black text-sm text-white border border-white/10 shrink-0 shadow-md"
+                          style={{ backgroundColor: camp.color }}
+                        >
+                          {camp.brand[0]}
                         </div>
-                        <div className="text-xs font-black text-white truncate mt-0.5">{camp.title}</div>
-                        <p className="text-[10px] text-slate-300/80 mt-0.5 line-clamp-1">{camp.desc}</p>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[7.5px] font-black uppercase px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/5 tracking-wider">
+                              {camp.tag}
+                            </span>
+                            <span className="text-[8.5px] font-mono text-slate-400 truncate">• {camp.time}</span>
+                          </div>
+                          <div className="text-xs font-black text-white truncate mt-0.5">{camp.title}</div>
+                          <p className="text-[10px] text-slate-300/80 mt-0.5 line-clamp-1">{camp.desc}</p>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {/* Back button on Card */}
-                        <button
-                          type="button"
-                          onClick={() => setMemberTab('dashboard')}
-                          className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[10px] font-semibold flex items-center gap-1 cursor-pointer border border-white/5"
-                          title="Back to Dashboard"
-                        >
-                          <ArrowLeft className="w-2.5 h-2.5" /> Back
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => copyCodeWithToast(camp.code, camp.title)}
-                          className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 transition-all shadow-md active:scale-95 cursor-pointer"
-                        >
-                          {camp.cta}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyCodeWithToast(camp.code, camp.title)}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-200 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap"
+                      >
+                        {camp.cta}
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -4887,16 +4843,16 @@ export function MemberDashboard({
                 <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">Payment Methods Workspace</h2>
                 <p className="text-[10px] sm:text-xs text-slate-400 font-bold">Securely configure your payout networks, automate receipts, and manage beta products.</p>
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
                 <button
                   onClick={() => setMemberTab('dashboard')}
-                  className="px-3.5 py-2 bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 font-black text-[9.5px] uppercase tracking-widest rounded-xl transition-all cursor-pointer"
+                  className="px-3.5 py-2 bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 font-black text-[9.5px] uppercase tracking-widest rounded-xl transition-all cursor-pointer whitespace-nowrap"
                 >
                   Home Console
                 </button>
                 <button
                   onClick={() => setShowAddWalletModal(true)}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[9.5px] uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-indigo-500/15 cursor-pointer flex items-center gap-1.5"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[9.5px] uppercase tracking-widest rounded-xl transition-all shadow-lg shadow-indigo-500/15 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Link Wallet
@@ -4922,8 +4878,8 @@ export function MemberDashboard({
               </motion.div>
             )}
 
-            {/* 2-Column Split Layout on Desktop */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+            {/* 2-Column Split Layout on Tablet, Laptop & Desktop */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6 items-start">
               
               {/* ACTIVE DIGITAL WALLETS (bKash / Nagad) */}
               <div className="bg-slate-900/40 border border-white/5 rounded-3xl p-6 space-y-5">
@@ -5551,7 +5507,7 @@ export function MemberDashboard({
           const healthScore = remainingDebt > 0 ? Math.max(60, 100 - Math.floor((remainingDebt / limit) * 40)) : 100;
 
           return (
-            <div className="space-y-4 text-left select-none pb-20 md:pb-8 max-w-md lg:max-w-lg mx-auto">
+            <div className="w-full space-y-5 text-left select-none pb-20 md:pb-8 mx-auto">
               
               {/* Clean Profile Header */}
               <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
@@ -5572,11 +5528,16 @@ export function MemberDashboard({
                 <button
                   type="button"
                   onClick={() => setShowProfileModal(true)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Edit Profile
                 </button>
               </div>
+
+              {/* Responsive 12-Column Profile Workbench */}
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
+                {/* Left Identity & Quick Tools Rail */}
+                <div className="md:col-span-5 lg:col-span-4 space-y-4 md:sticky md:top-20">
 
               {/* HERO CARD */}
               <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/60 to-slate-950 border border-white/10 p-3.5 sm:p-4 shadow-xl">
@@ -5687,7 +5648,7 @@ export function MemberDashboard({
                   QUICK ACTIONS
                 </h3>
                 
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-3 gap-2">
                   {/* Action 1: Edit Profile */}
                   <button
                     onClick={() => setShowProfileModal(true)}
@@ -5767,11 +5728,28 @@ export function MemberDashboard({
                 </div>
               </div>
 
-              {/* ACCOUNT SETTINGS GROUPS */}
-              <div className="space-y-2 pt-1">
+              {/* DANGER ZONE */}
+              <div className="pt-1 space-y-1.5">
+                <div className="text-[9px] font-black uppercase tracking-[0.18em] text-rose-400/90 ml-1">
+                  DANGER ZONE
+                </div>
+                <button
+                  onClick={() => signOutUnified(auth)}
+                  className="w-full py-3 rounded-2xl bg-rose-950/20 border border-rose-500/30 hover:bg-rose-500/10 text-rose-400 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                >
+                  <LogOut className="w-4 h-4 text-rose-400" />
+                  <span>Secure Ledger Log Out</span>
+                </button>
+              </div>
+              </div>
+
+              {/* Right Account Settings Groups Workspace */}
+              <div className="md:col-span-7 lg:col-span-8 space-y-3">
                 <h3 className="text-[9.5px] font-black uppercase tracking-[0.18em] text-slate-400 ml-1">
                   ACCOUNT SETTINGS
                 </h3>
+
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
 
                 {/* Group 1: Personal Information */}
                 <details open className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
@@ -5812,17 +5790,17 @@ export function MemberDashboard({
                       <span className="text-[9.5px] font-bold uppercase text-slate-400">Phone Line</span>
                       <span className="font-semibold font-mono text-white text-[11px]">{profile.phone}</span>
                     </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Email</span>
-                      <span className="font-semibold text-white text-[11px] truncate max-w-[170px]">{profile.email || 'Not Specified'}</span>
+                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
+                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Email</span>
+                      <span className="font-semibold text-white text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.email || 'Not Specified'}</span>
                     </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Registered Address</span>
-                      <span className="font-semibold text-slate-200 text-[11px] truncate max-w-[170px]">{profile.address}</span>
+                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
+                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Registered Address</span>
+                      <span className="font-semibold text-slate-200 text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.address}</span>
                     </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Permanent Address</span>
-                      <span className="font-semibold text-slate-300 text-[11px] truncate max-w-[170px]">{profile.permanentAddress || 'Same as Registered'}</span>
+                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
+                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Permanent Address</span>
+                      <span className="font-semibold text-slate-300 text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.permanentAddress || 'Same as Registered'}</span>
                     </div>
                     <div className="flex justify-between items-center py-1 border-b border-white/5">
                       <span className="text-[9.5px] font-bold uppercase text-slate-400">Emergency Contact</span>
@@ -6146,20 +6124,156 @@ export function MemberDashboard({
                     </button>
                   </div>
                 </details>
-              </div>
 
-              {/* DANGER ZONE */}
-              <div className="pt-2.5 space-y-1.5">
-                <div className="text-[9px] font-black uppercase tracking-[0.18em] text-rose-400/90 ml-1">
-                  DANGER ZONE
+                {/* Group 7: Notifications & Push Alerts */}
+                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden xl:col-span-2">
+                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
+                    <div className={cn(
+                      "w-8 h-8 rounded-xl border flex items-center justify-center shrink-0",
+                      pushStatus === 'granted'
+                        ? "bg-emerald-600/10 border-emerald-500/20 text-emerald-400"
+                        : pushStatus === 'denied'
+                          ? "bg-rose-600/10 border-rose-500/20 text-rose-400"
+                          : "bg-blue-600/10 border-blue-500/20 text-blue-400"
+                    )}>
+                      {pushStatus === 'denied' ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Notifications & Push Alerts</div>
+                      <div className="text-[9px] text-slate-400 font-medium">
+                        Push: {pushStatus === 'granted' ? 'Enabled' : pushStatus === 'denied' ? 'Declined' : 'Not Enabled'} · Email: {profile.emailNotificationsEnabled !== false ? 'Active' : 'Muted'}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
+                  </summary>
+                  <div className="px-3 sm:px-3.5 pb-3.5 pt-2 border-t border-white/5 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 py-1 border-b border-white/5">
+                      <div className="min-w-0">
+                        <span className="text-[9.5px] font-bold uppercase text-slate-400 block">
+                          {pushPlatform === 'nativine-android'
+                            ? 'Android Push Notifications'
+                            : pushPlatform === 'nativine-ios'
+                              ? 'Mobile Push Notifications'
+                              : 'Device Push Alerts'}
+                        </span>
+                        <span className={cn(
+                          "text-[11px] font-semibold block",
+                          pushStatus === 'granted'
+                            ? "text-emerald-400"
+                            : pushStatus === 'denied'
+                              ? "text-rose-400"
+                              : "text-slate-200"
+                        )}>
+                          {pushStatus === 'granted'
+                            ? `Active (${pushPlatform === 'nativine-android' ? 'Nativine Android' : 'Browser'})`
+                            : pushStatus === 'denied'
+                              ? 'Permission Declined in Settings'
+                              : sdkStatus === 'error'
+                                ? 'Push SDK Unavailable'
+                                : 'Off — Click to activate real-time updates'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {pushStatus === 'granted' ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
+                              <Check className="w-3.5 h-3.5" /> Enabled
+                            </span>
+                            {(pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && onDisablePushNotifications && (
+                              <button
+                                type="button"
+                                disabled={isSubscribingPush}
+                                onClick={onDisablePushNotifications}
+                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              >
+                                Disable
+                              </button>
+                            )}
+                          </>
+                        ) : pushStatus === 'denied' ? (
+                          onRecheckPushStatus ? (
+                            <button
+                              type="button"
+                              disabled={isSubscribingPush}
+                              onClick={onRecheckPushStatus}
+                              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <RefreshCw className={cn("w-3 h-3", isSubscribingPush && "animate-spin")} />
+                              <span>Recheck Status</span>
+                            </button>
+                          ) : null
+                        ) : onEnablePushNotifications ? (
+                          <button
+                            type="button"
+                            disabled={isSubscribingPush}
+                            onClick={onEnablePushNotifications}
+                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                          >
+                            {isSubscribingPush && <RefreshCw className="w-3 h-3 animate-spin" />}
+                            <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {pushStatus === 'denied' && (
+                      <p className="text-[10.5px] text-slate-400 leading-relaxed">
+                        {pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios'
+                          ? 'To re-enable notifications, open Android App Settings -> Apps -> T.U.T. -> Notifications, then tap Recheck Status.'
+                          : 'Browser notifications were declined. Re-enable them in your browser site permissions if you change your mind.'}
+                      </p>
+                    )}
+
+                    {pushError && (
+                      <div className="px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2 text-[10.5px] text-amber-200">
+                        <span className="leading-snug">{pushError}</span>
+                        {onRecheckPushStatus && (
+                          <button
+                            type="button"
+                            disabled={isSubscribingPush}
+                            onClick={onRecheckPushStatus}
+                            className="font-semibold text-amber-300 hover:text-white shrink-0 cursor-pointer"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex justify-between items-center py-1 border-b border-white/5">
+                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Account Tag Sync</span>
+                      <span className="font-mono font-semibold text-slate-200 text-[10.5px]">
+                        plan: {syncedPlanTag}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center py-1 border-b border-white/5">
+                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Email Statements</span>
+                      <span className={cn(
+                        "font-semibold text-[10.5px]",
+                        profile.emailNotificationsEnabled !== false ? "text-emerald-400" : "text-slate-400"
+                      )}>
+                        {profile.emailNotificationsEnabled !== false ? 'Active' : 'Muted'}
+                      </span>
+                    </div>
+
+                    {onOpenNotifications && (
+                      <button
+                        type="button"
+                        onClick={onOpenNotifications}
+                        className="w-full flex items-center justify-between pt-1.5 text-blue-400 hover:text-blue-300 font-bold text-[10.5px] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Bell className="w-3.5 h-3.5" /> Open Notification Center & Preferences
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+                      </button>
+                    )}
+                  </div>
+                </details>
                 </div>
-                <button
-                  onClick={() => signOut(auth)}
-                  className="w-full py-3 rounded-2xl bg-rose-950/20 border border-rose-500/30 hover:bg-rose-500/10 text-rose-400 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
-                >
-                  <LogOut className="w-4 h-4 text-rose-400" />
-                  <span>Secure Ledger Log Out</span>
-                </button>
+              </div>
               </div>
 
               {/* QR Modal Overlay */}
@@ -6559,7 +6673,7 @@ export function MemberDashboard({
               type="button"
               onClick={() => navigateTab(item.id as any)}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 min-h-[48px] px-1.5 transition-colors relative cursor-pointer text-center min-w-[50px] tap-interactive rounded-xl",
+                "flex-1 min-w-0 flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 transition-colors relative cursor-pointer text-center tap-interactive rounded-xl",
                 isSelected ? "text-blue-400 bg-blue-500/10" : "text-slate-400 hover:text-slate-200"
               )}
             >
