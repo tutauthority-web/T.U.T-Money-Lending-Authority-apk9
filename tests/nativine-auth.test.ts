@@ -286,6 +286,27 @@ async function main() {
     assert.equal(nativineSignedOut, true);
   });
 
+  await runTest('signInWithNativineGoogle maps Android "Init failed: Given String is empty or null" to missing-web-client-id', async () => {
+    const res = await signInWithNativineGoogle({} as any, {
+      bridge: {
+        isNativeApp: true,
+        isAndroid: true,
+        auth: {
+          googleSignIn: async () => {
+            throw new Error('Init failed: Given String is empty or null');
+          },
+        },
+      },
+    });
+
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.outcome, 'misconfigured');
+      assert.equal(res.code, 'nativine/missing-web-client-id');
+      assert.match(res.message, /Web Client ID/i);
+    }
+  });
+
   console.log(`\nALL ${passed} NATIVINE AUTH TESTS PASSED`);
 }
 

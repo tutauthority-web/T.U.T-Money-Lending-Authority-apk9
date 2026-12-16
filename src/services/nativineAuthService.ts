@@ -417,6 +417,10 @@ function mapNativeOrFirebaseAuthError(
   }
 
   if (
+    lower.includes('given string is empty or null') ||
+    lower.includes('init failed') ||
+    lower.includes('default_web_client_id') ||
+    lower.includes('serverclientid') ||
     code === '10' ||
     code === '12500' ||
     lower.includes('developer_error') ||
@@ -425,12 +429,20 @@ function mapNativeOrFirebaseAuthError(
     lower.includes('web client') ||
     lower.includes('audience')
   ) {
+    const isEmptyClientId =
+      lower.includes('given string is empty or null') ||
+      lower.includes('init failed') ||
+      lower.includes('default_web_client_id') ||
+      lower.includes('serverclientid');
     return {
       ok: false,
       outcome: 'misconfigured',
-      code: code || 'nativine/oauth-misconfigured',
-      message:
-        'Native Google Sign-In is not configured for this build yet. Enable OAuth & Social Login in Nativine, set your Firebase Web Client ID, and register your Custom Keystore SHA-1 in Firebase.',
+      code: isEmptyClientId
+        ? 'nativine/missing-web-client-id'
+        : code || 'nativine/oauth-misconfigured',
+      message: isEmptyClientId
+        ? 'Android Google Sign-In initialization failed because the Google Web Client ID is empty in this APK build. Add your Firebase Web Client ID in Nativine (Add-ons & Plugins → OAuth & Social Login → Config), use a Custom Keystore, and rebuild the APK — or sign in with your email and password above.'
+        : 'Native Google Sign-In is not configured for this build yet. Enable OAuth & Social Login in Nativine, set your Firebase Web Client ID, and register your Custom Keystore SHA-1 in Firebase.',
       platform,
     };
   }
@@ -598,7 +610,19 @@ export async function reauthenticateGoogleUserUnified(
     return doPopup(user, provider);
   }
 
-  const payload = await invokeNativineGoogleSignInBridge(deps);
+  let payload: NativineGoogleSignInPayload;
+  try {
+    payload = await invokeNativineGoogleSignInBridge(deps);
+  } catch (bridgeErr) {
+    const mapped = mapNativeOrFirebaseAuthError(
+      bridgeErr,
+      deps?.bridge?.isIos ? 'ios' : 'android'
+    );
+    const reauthErr: any = new Error(mapped.message);
+    reauthErr.code = mapped.outcome === 'cancelled' ? 'auth/popup-closed-by-user' : mapped.code;
+    throw reauthErr;
+  }
+
   if (isNativineCancellationError(payload)) {
     const cancelErr: any = new Error('Google verification was cancelled.');
     cancelErr.code = 'auth/popup-closed-by-user';
