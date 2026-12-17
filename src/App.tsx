@@ -58,7 +58,7 @@ import {
   getReceiptMeta,
   downloadReceiptPng
 } from './utils/receiptGenerator';
-import tutLogo from './assets/images/tut_logo_1783437312744.jpg';
+import tutLogo from './assets/images/tut-logo-main.png';
 import { 
   auth, db, storage 
 } from './firebase';
@@ -1556,8 +1556,8 @@ const VisionBranding = ({ showMotto = true }: { showMotto?: boolean }) => (
       {/* The Authority Header */}
       <div className="flex flex-col items-center mb-16">
         <div className="mb-6 relative">
-          <div className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center border border-white/20 shadow-[0_0_40px_rgba(59,130,246,0.3)] bg-slate-900">
-             <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+          <div className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center border border-white/20 shadow-[0_0_40px_rgba(59,130,246,0.3)] bg-transparent">
+             <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
           </div>
           <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-blue-400 border-4 border-slate-950 shadow-lg animate-pulse" />
         </div>
@@ -2214,8 +2214,23 @@ export default function App() {
 
     if ('serviceWorker' in navigator) {
       const handleSwMessage = (event: MessageEvent) => {
-        if (event.data && event.data.type === 'OPEN_NOTIFICATIONS') {
+        const msgType = event.data?.type;
+        if (msgType === 'OPEN_NOTIFICATIONS') {
           setShowNotificationCenter(true);
+        } else if (msgType === 'OPEN_VAULT') {
+          setShowProfileModal(false);
+          setShowNotificationCenter(false);
+          setActiveTransactionView(null);
+          setActiveMemberTab('memos');
+          window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+        } else if (msgType === 'OPEN_MEMO') {
+          try { sessionStorage.setItem('tut_pending_open_memo', '1'); } catch {}
+          setShowProfileModal(false);
+          setShowNotificationCenter(false);
+          setActiveTransactionView(null);
+          setActiveMemberTab('memos');
+          window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+          window.dispatchEvent(new CustomEvent('tut-open-latest-memo'));
         }
       };
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
@@ -3283,6 +3298,20 @@ export default function App() {
 
     if (cleanPath === '/notifications' || viewParam === 'notifications' || params.get('notifications') === '1') {
       setShowNotificationCenter(true);
+      window.history.replaceState({}, '', '/');
+    } else if (cleanPath === '/memo' || viewParam === 'memo' || action === 'view_memo') {
+      try { sessionStorage.setItem('tut_pending_open_memo', '1'); } catch {}
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setActiveMemberTab('memos');
+      window.dispatchEvent(new CustomEvent('tut-open-latest-memo'));
+      window.history.replaceState({}, '', '/');
+    } else if (cleanPath === '/vault' || viewParam === 'vault' || action === 'open_vault') {
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setActiveMemberTab('memos');
       window.history.replaceState({}, '', '/');
     } else if (action === 'loan') {
       setActiveTransactionView('loan');
@@ -5557,8 +5586,8 @@ export default function App() {
               <div className="absolute -inset-2 bg-gradient-to-tr from-blue-500/25 to-indigo-500/25 rounded-3xl opacity-50 blur-sm animate-pulse duration-1500" />
               
               {/* Main metallic-bordered shield badge */}
-              <div className="relative w-16 sm:w-20 h-16 sm:h-20 rounded-2xl sm:rounded-3xl overflow-hidden flex items-center justify-center border border-white/10 shadow-[0_20px_40px_rgba(0,0,0,0.7)] bg-slate-900">
-                <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              <div className="relative w-16 sm:w-20 h-16 sm:h-20 rounded-2xl sm:rounded-3xl overflow-hidden flex items-center justify-center border border-white/10 shadow-[0_20px_40px_rgba(0,0,0,0.7)] bg-transparent">
+                <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
               </div>
             </div>
 
@@ -9028,8 +9057,8 @@ export default function App() {
               }}
               className="flex items-center gap-2 sm:gap-2.5 min-w-0 text-left cursor-pointer group shrink-0"
             >
-              <div className="logo-shield w-9 h-9 overflow-hidden rounded-xl border border-white/15 flex items-center justify-center flex-shrink-0 bg-slate-900 group-hover:border-blue-400/40 transition-colors">
-                <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              <div className="logo-shield w-9 h-9 overflow-hidden rounded-xl border border-white/15 flex items-center justify-center flex-shrink-0 bg-transparent group-hover:border-blue-400/40 transition-colors">
+                <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">

@@ -240,7 +240,7 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
           senderEmail: data.config.senderEmail || prev.senderEmail || null,
           activeSenderEmail: data.config.activeSenderEmail || data.config.senderEmail || prev.activeSenderEmail || null,
           senderDisplayName: data.config.senderDisplayName || prev.senderDisplayName || 'T.U.T Authority',
-          senderAvatarUrl: data.config.senderAvatarUrl || prev.senderAvatarUrl || '/assets/tut-authority-logo.jpg',
+          senderAvatarUrl: data.config.senderAvatarUrl || prev.senderAvatarUrl || '/assets/tut-authority-logo.png',
           senderSource: data.config.senderSource || prev.senderSource || null,
           adminInbox: data.config.adminEmail || prev.adminInbox || null,
           connected: typeof verified === 'boolean' ? verified : Boolean(data.config.emailGatewayReady),
@@ -272,7 +272,7 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
         senderEmail: data.senderEmail,
         activeSenderEmail: data.activeSenderEmail || data.senderEmail,
         senderDisplayName: data.senderDisplayName || 'T.U.T Authority',
-        senderAvatarUrl: data.senderAvatarUrl || '/assets/tut-authority-logo.jpg',
+        senderAvatarUrl: data.senderAvatarUrl || '/assets/tut-authority-logo.png',
         senderSource: data.senderSource || null,
         adminInbox: data.adminEmail || null,
         gmailUserSet: Boolean(data.gmailUserSet),
@@ -1123,9 +1123,9 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full overflow-hidden border border-amber-500/35 bg-[#0C152E] shrink-0">
                 <img
-                  src={adminPhoto || smtpState.senderAvatarUrl || '/assets/tut-authority-logo.jpg'}
+                  src={adminPhoto || smtpState.senderAvatarUrl || '/assets/tut-authority-logo.png'}
                   alt="T.U.T Authority"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain"
                   referrerPolicy="no-referrer"
                 />
               </div>

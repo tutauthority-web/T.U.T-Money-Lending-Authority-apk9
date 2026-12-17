@@ -88,7 +88,7 @@ import { ContributionRecognitionView } from './ContributionRecognitionView';
 import { purchaseSubscriptionWithBalanceViaApi } from '../utils/contributionApi';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import { db, auth } from '../firebase';
-import tutLogo from '../assets/images/tut_logo_1783437312744.jpg';
+import tutLogo from '../assets/images/tut-logo-main.png';
 import { 
   EmailAuthProvider, 
   reauthenticateWithCredential
@@ -796,6 +796,40 @@ export function MemberDashboard({
     setVaultModalType(page);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
+
+  // Open latest loan/confirmed memo directly when triggered from a notification View Memo action
+  const openLatestLoanMemo = useCallback(() => {
+    const confirmedLoan = transactions.find(
+      (t) => t.status === 'confirmed' && (t.type === 'loan' || t.type === 'subscription' || t.type === 'deposit')
+    );
+    if (confirmedLoan) {
+      setVaultModalType(null);
+      setSelectedDoc(confirmedLoan);
+    } else {
+      openVaultPage('total_documents');
+    }
+  }, [transactions, openVaultPage]);
+
+  useEffect(() => {
+    const handleOpenLatestMemo = () => {
+      try { sessionStorage.removeItem('tut_pending_open_memo'); } catch {}
+      openLatestLoanMemo();
+    };
+    window.addEventListener('tut-open-latest-memo', handleOpenLatestMemo);
+    return () => window.removeEventListener('tut-open-latest-memo', handleOpenLatestMemo);
+  }, [openLatestLoanMemo]);
+
+  useEffect(() => {
+    if (memberTab !== 'memos') return;
+    let hasPending = false;
+    try {
+      hasPending = sessionStorage.getItem('tut_pending_open_memo') === '1';
+      if (hasPending) sessionStorage.removeItem('tut_pending_open_memo');
+    } catch {}
+    if (hasPending) {
+      openLatestLoanMemo();
+    }
+  }, [memberTab, openLatestLoanMemo]);
 
   const openCreditPage = useCallback(() => {
     setShowCreditModal(true);

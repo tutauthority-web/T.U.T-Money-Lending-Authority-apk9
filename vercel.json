@@ -48,7 +48,7 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|push/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|icon-192\\.png|icon-512\\.png).*)",
+      "source": "/((?!api/|assets/|push/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|badge-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

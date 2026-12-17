@@ -1,4 +1,27 @@
 // Dedicated W3C Web Push Service Worker (scope: /push/) for true closed-app push notifications
+function isLoanApprovedNotification(title, body) {
+  const text = `${title || ''} ${body || ''}`.toLowerCase();
+  return text.includes('loan') && (
+    text.includes('approv') ||
+    text.includes('memo issued') ||
+    text.includes('memo ready') ||
+    text.includes('disburs') ||
+    text.includes('confirm')
+  );
+}
+
+function getNotificationActions(title, body) {
+  if (isLoanApprovedNotification(title, body)) {
+    return [
+      { action: 'view_memo', title: 'View Memo' },
+      { action: 'open_vault', title: 'Open Vault' }
+    ];
+  }
+  return [
+    { action: 'open_vault', title: 'Open Vault' }
+  ];
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
@@ -34,24 +57,43 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body,
       icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      badge: '/badge-192.png',
       tag,
       renotify: false,
-      data: { url: targetUrl }
+      actions: getNotificationActions(title, body),
+      data: {
+        url: targetUrl,
+        memoUrl: '/memo',
+        vaultUrl: '/vault'
+      }
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/notifications';
+  const notifData = event.notification.data || {};
+  let targetUrl = notifData.url || '/notifications';
+  let messageType = 'OPEN_NOTIFICATIONS';
+
+  if (event.action === 'view_memo') {
+    targetUrl = notifData.memoUrl || '/memo';
+    messageType = 'OPEN_MEMO';
+  } else if (event.action === 'open_vault') {
+    targetUrl = notifData.vaultUrl || '/vault';
+    messageType = 'OPEN_VAULT';
+  } else if (targetUrl === '/memo') {
+    messageType = 'OPEN_MEMO';
+  } else if (targetUrl === '/vault') {
+    messageType = 'OPEN_VAULT';
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i];
         if ('focus' in client) {
-          client.postMessage({ type: 'OPEN_NOTIFICATIONS', url: targetUrl });
+          client.postMessage({ type: messageType, action: event.action || null, url: targetUrl });
           return client.focus();
         }
       }

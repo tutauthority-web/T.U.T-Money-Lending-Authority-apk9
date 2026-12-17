@@ -433,7 +433,7 @@ export function mountApiRoutes(
         senderEmail: maskEmail(gmailUser),
         activeSenderEmail: gmailUser || null,
         senderDisplayName: "T.U.T Authority",
-        senderAvatarUrl: "/assets/tut-authority-logo.jpg",
+        senderAvatarUrl: "/assets/tut-authority-logo.png",
         senderSource,
         emailGatewayReady: lastSmtpCheck.checked
           ? Boolean(lastSmtpCheck.connected || resendConfigured)
@@ -1537,7 +1537,7 @@ export function mountApiRoutes(
         senderEmail: maskEmail(result.gmailUser),
         activeSenderEmail: result.gmailUser || null,
         senderDisplayName: "T.U.T Authority",
-        senderAvatarUrl: "/assets/tut-authority-logo.jpg",
+        senderAvatarUrl: "/assets/tut-authority-logo.png",
         senderSource: (result as any).senderSource || null,
         adminEmail: process.env.ADMIN_EMAIL?.trim() || "tahsinullahtusher999@gmail.com",
         gmailUserSet: !!result.gmailUser,

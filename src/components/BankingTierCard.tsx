@@ -6,7 +6,7 @@ import React, { useId, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ShieldCheck, Copy, Check } from 'lucide-react';
 import { format } from 'date-fns';
-import tutLogo from '../assets/images/tut_logo_1783437312744.jpg';
+import tutLogo from '../assets/images/tut-logo-main.png';
 import { TierEmblem } from './TierEmblems';
 
 export type TierType = 'gold' | 'silver' | 'bronze' | 'standard' | null;
@@ -361,8 +361,8 @@ export const BankingTierCard: React.FC<BankingTierCardProps> = ({
                 {/* Top: Brand Lockup & Unboxed Metallic Tier Moniker */}
                 <div className="flex justify-between items-start gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg overflow-hidden bg-slate-950 border border-white/15 flex-shrink-0">
-                      <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg overflow-hidden bg-transparent flex-shrink-0">
+                      <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                     </div>
                     <div>
                       <p className="text-[12px] sm:text-[13px] font-black tracking-[0.18em] text-white leading-none uppercase">
@@ -433,8 +433,8 @@ export const BankingTierCard: React.FC<BankingTierCardProps> = ({
                 {/* TOP ROW: Authority Brand, Tier Emblem & Contactless + CVV Flip */}
                 <div className="flex justify-between items-start gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-slate-950 border border-white/15 flex-shrink-0">
-                      <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-transparent flex-shrink-0">
+                      <img src={tutLogo} alt="T.U.T. Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

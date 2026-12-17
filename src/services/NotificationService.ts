@@ -1304,7 +1304,7 @@ export const generateBrandedEmailHtml = (
   const normalizedAppUrl = resolvePublicAppUrl(appUrl);
   const safeHref = normalizedAppUrl && normalizedAppUrl.startsWith('http') ? normalizedAppUrl : PRIMARY_PUBLIC_APP_URL;
   const showButton = Boolean(options.ctaLabel && safeHref !== '#');
-  const logoSrc = safeHref !== '#' ? `${safeHref.replace(/\/$/, '')}/assets/tut-authority-logo.jpg` : '';
+  const logoSrc = safeHref !== '#' ? `${safeHref.replace(/\/$/, '')}/assets/tut-authority-logo.png` : '';
 
   return `
   <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; padding: 28px 14px; color: #0f172a; margin: 0;">
@@ -1520,8 +1520,8 @@ export function generateDirectMemoEmailHtml(
             <td style="vertical-align: middle; padding-bottom: 14px;">
               <table style="border-collapse: collapse;">
                 <tr>
-                  <td style="width: 36px; height: 36px; background-color: #0f172a; border-radius: 10px; text-align: center; vertical-align: middle; color: #fbbf24; font-weight: 800; font-size: 14px; overflow: hidden;">
-                    ${safeHref !== '#' ? `<img src="${escapeHtml(`${safeHref.replace(/\/$/, '')}/assets/tut-authority-logo.jpg`)}" alt="T.U.T Authority" width="36" height="36" style="display: block; width: 36px; height: 36px; object-fit: cover; border-radius: 10px;" />` : 'T'}
+                  <td style="width: 36px; height: 36px; border-radius: 10px; text-align: center; vertical-align: middle; color: #0f172a; font-weight: 800; font-size: 14px; overflow: hidden;">
+                    ${safeHref !== '#' ? `<img src="${escapeHtml(`${safeHref.replace(/\/$/, '')}/assets/tut-authority-logo.png`)}" alt="T.U.T Authority" width="36" height="36" style="display: block; width: 36px; height: 36px; object-fit: contain; border-radius: 10px;" />` : 'T'}
                   </td>
                   <td style="padding-left: 10px; vertical-align: middle;">
                     <div style="font-size: 14px; font-weight: 800; color: #0f172a; line-height: 1.15;">T.U.T Authority</div>

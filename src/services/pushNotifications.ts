@@ -303,22 +303,49 @@ export async function sendClosedAppWebPush(params: {
   }
 }
 
+function getNotificationActions(title: string, body: string): Array<{ action: string; title: string }> {
+  const text = `${title || ""} ${body || ""}`.toLowerCase();
+  const isLoanApproved =
+    text.includes("loan") &&
+    (text.includes("approv") ||
+      text.includes("memo issued") ||
+      text.includes("memo ready") ||
+      text.includes("disburs") ||
+      text.includes("confirm"));
+  if (isLoanApproved) {
+    return [
+      { action: "view_memo", title: "View Memo" },
+      { action: "open_vault", title: "Open Vault" }
+    ];
+  }
+  return [{ action: "open_vault", title: "Open Vault" }];
+}
+
 export async function showForegroundSystemNotification(title: string, body: string, tag?: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   const resolvedTag = tag || buildPushTag(title, body);
-  const options: NotificationOptions & { data?: Record<string, string>; renotify?: boolean } = {
+  const swOptions: NotificationOptions & {
+    data?: Record<string, string>;
+    renotify?: boolean;
+    actions?: Array<{ action: string; title: string }>;
+  } = {
     body,
     icon: "/icon-192.png",
-    badge: "/icon-192.png",
+    badge: "/badge-192.png",
     tag: resolvedTag,
     renotify: false,
-    data: { url: "/notifications" }
+    actions: getNotificationActions(title, body),
+    data: { url: "/notifications", memoUrl: "/memo", vaultUrl: "/vault" }
   };
 
   try {
-    const reg = cachedRegistration || (await navigator.serviceWorker?.getRegistration("/"));
+    const reg =
+      cachedPushRegistration ||
+      cachedRegistration ||
+      (await navigator.serviceWorker?.getRegistration("/push/")) ||
+      (await navigator.serviceWorker?.getRegistration("/"));
     if (reg && typeof reg.showNotification === "function") {
-      await reg.showNotification(title, options);
+      await reg.showNotification(title, swOptions);
       return;
     }
   } catch {
@@ -326,7 +353,12 @@ export async function showForegroundSystemNotification(title: string, body: stri
   }
 
   try {
-    const n = new Notification(title, options);
+    const n = new Notification(title, {
+      body,
+      icon: "/icon-192.png",
+      tag: resolvedTag,
+      data: { url: "/notifications" }
+    });
     n.onclick = () => {
       window.focus();
       window.dispatchEvent(new CustomEvent("tut-open-notifications"));

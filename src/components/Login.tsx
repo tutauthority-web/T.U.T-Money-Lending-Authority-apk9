@@ -497,11 +497,11 @@ export const LoginPage: React.FC<LoginProps> = ({
           {/* Real T.U.T. Emblem Shield */}
           <div className="flex items-center gap-3.5 sm:gap-4">
             <div className="relative w-15 h-15 sm:w-20 sm:h-20 rounded-2xl p-[2px] bg-gradient-to-br from-[#FFF1C7] via-[#D4A243] to-[#6E4D12] shadow-[0_14px_38px_rgba(223,192,124,0.28)] shrink-0">
-              <div className="w-full h-full rounded-[14px] bg-[#060C1A] border border-white/[0.1] overflow-hidden flex items-center justify-center p-0.5">
+              <div className="w-full h-full rounded-[14px] bg-transparent overflow-hidden flex items-center justify-center">
                 <img
                   src={tutLogo}
                   alt="T.U.T. Official Emblem"
-                  className="w-full h-full object-cover rounded-[12px]"
+                  className="w-full h-full object-contain"
                   referrerPolicy="no-referrer"
                 />
               </div>
