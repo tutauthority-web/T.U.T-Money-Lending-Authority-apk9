@@ -8,6 +8,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { generateHumanEmployeeResponse } from "../src/utils/workforceKnowledge";
 import embeddedFirebaseConfig from "../firebase-applet-config.json";
 import { mountContributionRoutes } from "./contributionRoutes";
+import { sendNotification as sendWebPushNotification, type PushSubscription as WebPushSubscription } from "web-push";
 
 dotenv.config();
 
@@ -1944,6 +1945,345 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
     firebaseConfig: FIREBASE_PUBLIC_CONFIG,
     signingSecret: GATEWAY_SIGNING_SECRET
   });
+
+  // ==============================================================================
+  // CLOSED-APP W3C WEB PUSH DELIVERY (STARTER-TIER COMPATIBLE, ZERO FIREBASE ADMIN)
+  // ==============================================================================
+  const PUSH_ADMIN_PRIMARY_UID = "qLF3AOrlPaX4Jv43zy2uOOKeq952";
+  const PUSH_ADMIN_EMAILS = new Set([
+    "tahsinullahtusher999@gmail.com",
+    "tahsinullahtusher@gmail.com",
+    "admin@tut.org"
+  ]);
+  const PUSH_ADMIN_NAMES = new Set([
+    "Tusnut Jahan",
+    "Adnan Chowdhury",
+    "Sajib Rahman",
+    "Farhana Yasmin",
+    "Tahsin Ullah Tusher"
+  ]);
+
+  const getWebPushConfig = () => {
+    const publicKey = (
+      process.env.WEB_PUSH_VAPID_PUBLIC_KEY ||
+      process.env.VAPID_PUBLIC_KEY ||
+      ""
+    ).trim();
+    const privateKey = (
+      process.env.WEB_PUSH_VAPID_PRIVATE_KEY ||
+      process.env.VAPID_PRIVATE_KEY ||
+      ""
+    ).trim();
+    const rawSubject = (
+      process.env.WEB_PUSH_SUBJECT ||
+      process.env.VAPID_SUBJECT ||
+      "mailto:tahsinullahtusher999@gmail.com"
+    ).trim();
+    const subject =
+      rawSubject.startsWith("mailto:") || rawSubject.startsWith("https://")
+        ? rawSubject
+        : `mailto:${rawSubject}`;
+
+    return {
+      configured: Boolean(publicKey && privateKey),
+      publicKey,
+      privateKey,
+      subject
+    };
+  };
+
+  const deriveRelayKey = (privateKey: string): Buffer =>
+    crypto.createHash("sha256").update(`tut-push-relay-v1:${privateKey}`).digest();
+
+  const encryptPushRelay = (payload: unknown, privateKey: string): string => {
+    const iv = crypto.randomBytes(12);
+    const key = deriveRelayKey(privateKey);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
+  };
+
+  const decryptPushRelay = <T = any>(token: string, privateKey: string): T | null => {
+    if (typeof token !== "string") return null;
+    const parts = token.trim().split(".");
+    if (parts.length !== 4 || parts[0] !== "v1") return null;
+    try {
+      const iv = Buffer.from(parts[1], "base64url");
+      const tag = Buffer.from(parts[2], "base64url");
+      const ciphertext = Buffer.from(parts[3], "base64url");
+      const key = deriveRelayKey(privateKey);
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+      return JSON.parse(decrypted) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  const normalizePushSub = (raw: any): WebPushSubscription | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const endpoint = typeof raw.endpoint === "string" ? raw.endpoint.trim() : "";
+    const p256dh = typeof raw.keys?.p256dh === "string" ? raw.keys.p256dh.trim() : "";
+    const auth = typeof raw.keys?.auth === "string" ? raw.keys.auth.trim() : "";
+    if (!endpoint.startsWith("https://") || endpoint.length < 12 || endpoint.length > 2048) return null;
+    if (p256dh.length < 16 || auth.length < 8) return null;
+    return {
+      endpoint,
+      keys: { p256dh, auth }
+    };
+  };
+
+  const extractPushSubscriptions = (docData: Record<string, any> | null): WebPushSubscription[] => {
+    if (!docData) return [];
+    const seen = new Set<string>();
+    const results: WebPushSubscription[] = [];
+    const pushIfValid = (item: any) => {
+      const sub = normalizePushSub(item);
+      if (sub && !seen.has(sub.endpoint)) {
+        seen.add(sub.endpoint);
+        results.push(sub);
+      }
+    };
+    if (Array.isArray(docData.devices)) {
+      docData.devices.forEach(pushIfValid);
+    }
+    pushIfValid(docData);
+    return results;
+  };
+
+  const verifyCallerIsPushAdmin = async (
+    tokenUser: { localId: string; email?: string; emailVerified?: boolean },
+    idToken: string
+  ): Promise<boolean> => {
+    if (tokenUser.localId === PUSH_ADMIN_PRIMARY_UID) return true;
+    const normalizedEmail = (tokenUser.email || "").toLowerCase().trim();
+    if (tokenUser.emailVerified && normalizedEmail && PUSH_ADMIN_EMAILS.has(normalizedEmail)) {
+      return true;
+    }
+    try {
+      const profileDoc = await readFirestoreDocWithUserToken("users", tokenUser.localId, idToken);
+      const role = typeof profileDoc?.role === "string" ? profileDoc.role.toLowerCase().trim() : "";
+      const name = typeof profileDoc?.name === "string" ? profileDoc.name.trim() : "";
+      if (role === "admin" || role === "superadmin" || role === "authority") return true;
+      if (name && PUSH_ADMIN_NAMES.has(name)) return true;
+    } catch {
+      // ignore Firestore lookup failures and treat as non-admin
+    }
+    return false;
+  };
+
+  app.get("/api/push/public-key", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const cfg = getWebPushConfig();
+    res.json({
+      configured: cfg.configured,
+      publicKey: cfg.configured ? cfg.publicKey : null
+    });
+  });
+
+  app.post(
+    "/api/push/encrypt-relay",
+    safeAsync(async (req, res) => {
+      const authHeader = String(req.headers.authorization || "");
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        return res.status(401).json({ error: "Missing Bearer authorization token." });
+      }
+
+      const tokenUser = await verifyFirebaseIdToken(idToken);
+      if (!tokenUser?.localId) {
+        return res.status(401).json({ error: "Invalid Firebase authentication token." });
+      }
+
+      const isCallerAdmin = await verifyCallerIsPushAdmin(tokenUser, idToken);
+      if (!isCallerAdmin) {
+        return res.status(403).json({ error: "Only authority administrators may update push relays." });
+      }
+
+      const cfg = getWebPushConfig();
+      if (!cfg.configured) {
+        return res.status(503).json({ error: "WEB_PUSH_VAPID_PUBLIC_KEY / WEB_PUSH_VAPID_PRIVATE_KEY not configured." });
+      }
+
+      const rawList = Array.isArray(req.body?.subscriptions)
+        ? req.body.subscriptions
+        : req.body?.subscription
+        ? [req.body.subscription]
+        : [];
+
+      const seen = new Set<string>();
+      const validSubs: WebPushSubscription[] = [];
+      for (const item of rawList) {
+        const sub = normalizePushSub(item);
+        if (sub && !seen.has(sub.endpoint)) {
+          seen.add(sub.endpoint);
+          validSubs.push(sub);
+        }
+        if (validSubs.length >= 5) break;
+      }
+
+      if (validSubs.length === 0) {
+        return res.status(400).json({ error: "No valid HTTPS Web Push subscription provided." });
+      }
+
+      const encryptedSubscription = encryptPushRelay(
+        {
+          updatedBy: tokenUser.localId,
+          subscriptions: validSubs,
+          updatedAt: new Date().toISOString()
+        },
+        cfg.privateKey
+      );
+
+      res.json({
+        success: true,
+        encryptedSubscription
+      });
+    })
+  );
+
+  app.post(
+    "/api/push/send",
+    safeAsync(async (req, res) => {
+      const rateKey = `push:${req.ip || "unknown"}`;
+      if (!checkGatewayRateLimit(rateKey, 60)) {
+        return res.status(429).json({ error: "Push rate limit exceeded. Please try again shortly." });
+      }
+
+      const authHeader = String(req.headers.authorization || "");
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        return res.status(401).json({ error: "Missing Bearer authorization token." });
+      }
+
+      const tokenUser = await verifyFirebaseIdToken(idToken);
+      if (!tokenUser?.localId) {
+        return res.status(401).json({ error: "Invalid Firebase authentication token." });
+      }
+
+      const cfg = getWebPushConfig();
+      if (!cfg.configured) {
+        return res.json({
+          success: false,
+          configured: false,
+          sentCount: 0,
+          message: "Web Push VAPID environment variables are not configured."
+        });
+      }
+
+      const targetUid = typeof req.body?.targetUid === "string" ? req.body.targetUid.trim() : "";
+      const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 300) : "";
+      const body = typeof req.body?.body === "string" ? req.body.body.trim().slice(0, 4000) : "";
+      const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "/notifications";
+      const safeUrl = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/notifications";
+      const tag =
+        typeof req.body?.tag === "string" && req.body.tag.trim()
+          ? req.body.tag.trim().slice(0, 80)
+          : `tut-${title.slice(0, 24)}-${Date.now()}`;
+
+      if (!targetUid || !title || !body) {
+        return res.status(400).json({ error: "targetUid, title, and body are required." });
+      }
+
+      const isSelf = tokenUser.localId === targetUid;
+      const isTargetAdmin = targetUid === PUSH_ADMIN_PRIMARY_UID;
+      const callerIsAdmin = isSelf ? false : await verifyCallerIsPushAdmin(tokenUser, idToken);
+
+      if (!isSelf && !isTargetAdmin && !callerIsAdmin) {
+        return res.status(403).json({ error: "Not authorized to send push notifications to this recipient." });
+      }
+
+      let targetSubscriptions: WebPushSubscription[] = [];
+
+      if (isTargetAdmin && !callerIsAdmin && !isSelf) {
+        const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
+        if (typeof relayDoc?.encryptedSubscription === "string") {
+          const decrypted = decryptPushRelay<{ subscriptions?: WebPushSubscription[] }>(
+            relayDoc.encryptedSubscription,
+            cfg.privateKey
+          );
+          if (Array.isArray(decrypted?.subscriptions)) {
+            targetSubscriptions = decrypted.subscriptions
+              .map(normalizePushSub)
+              .filter((s): s is WebPushSubscription => Boolean(s));
+          }
+        }
+      } else {
+        const subDoc = await readFirestoreDocWithUserToken("pushSubscriptions", targetUid, idToken).catch(() => null);
+        targetSubscriptions = extractPushSubscriptions(subDoc);
+        if (targetSubscriptions.length === 0 && isTargetAdmin) {
+          const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
+          if (typeof relayDoc?.encryptedSubscription === "string") {
+            const decrypted = decryptPushRelay<{ subscriptions?: WebPushSubscription[] }>(
+              relayDoc.encryptedSubscription,
+              cfg.privateKey
+            );
+            if (Array.isArray(decrypted?.subscriptions)) {
+              targetSubscriptions = decrypted.subscriptions
+                .map(normalizePushSub)
+                .filter((s): s is WebPushSubscription => Boolean(s));
+            }
+          }
+        }
+      }
+
+      if (targetSubscriptions.length === 0) {
+        return res.json({
+          success: true,
+          configured: true,
+          sentCount: 0,
+          totalTargets: 0
+        });
+      }
+
+      const payload = JSON.stringify({
+        title,
+        body,
+        url: safeUrl,
+        tag
+      });
+
+      const deliveries = await Promise.allSettled(
+        targetSubscriptions.map((subscription) =>
+          sendWebPushNotification(subscription, payload, {
+            TTL: 86400,
+            urgency: "high",
+            vapidDetails: {
+              subject: cfg.subject,
+              publicKey: cfg.publicKey,
+              privateKey: cfg.privateKey
+            }
+          })
+        )
+      );
+
+      let sentCount = 0;
+      let expiredCount = 0;
+      for (const result of deliveries) {
+        if (result.status === "fulfilled") {
+          sentCount += 1;
+        } else {
+          const statusCode = Number((result.reason as any)?.statusCode || 0);
+          if (statusCode === 404 || statusCode === 410) {
+            expiredCount += 1;
+          } else {
+            console.warn("[WebPush Send Error]:", statusCode || result.reason?.message || result.reason);
+          }
+        }
+      }
+
+      res.json({
+        success: sentCount > 0,
+        configured: true,
+        sentCount,
+        totalTargets: targetSubscriptions.length,
+        expiredCount
+      });
+    })
+  );
 
   // Guard unmatched /api/* endpoints from returning SPA HTML
   app.all("/api/*", (_req, res) => {

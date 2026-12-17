@@ -448,6 +448,38 @@ service cloud.firestore {
              (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
     }
 
+    function isValidPushSubscription(data, userId) {
+      return data.keys().hasAll(['uid', 'endpoint', 'keys', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'endpoint', 'keys', 'devices', 'updatedAt']) &&
+             data.uid is string &&
+             data.uid == userId &&
+             data.uid == request.auth.uid &&
+             data.endpoint is string &&
+             data.endpoint.size() >= 12 &&
+             data.endpoint.size() <= 2048 &&
+             data.endpoint.matches('https://.*') &&
+             data.keys is map &&
+             data.keys.keys().hasAll(['p256dh', 'auth']) &&
+             data.keys.keys().hasOnly(['p256dh', 'auth']) &&
+             data.keys.p256dh is string &&
+             data.keys.p256dh.size() >= 16 &&
+             data.keys.p256dh.size() <= 512 &&
+             data.keys.auth is string &&
+             data.keys.auth.size() >= 8 &&
+             data.keys.auth.size() <= 256 &&
+             (!('devices' in data) || (data.devices is list && data.devices.size() <= 5)) &&
+             (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt));
+    }
+
+    function isValidPushRelay(data) {
+      return data.keys().hasAll(['encryptedSubscription', 'updatedAt']) &&
+             data.keys().hasOnly(['encryptedSubscription', 'updatedAt']) &&
+             data.encryptedSubscription is string &&
+             data.encryptedSubscription.size() >= 32 &&
+             data.encryptedSubscription.size() <= 16384 &&
+             (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt));
+    }
+
     match /users/{userId} {
       allow get: if isAuthenticated() && (
         isOwner(userId) || 
@@ -861,6 +893,20 @@ service cloud.firestore {
         )
       );
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+    }
+
+    match /pushSubscriptions/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow create, update: if isOwner(userId) && isValidPushSubscription(request.resource.data, userId);
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /pushRelays/{relayId} {
+      allow get: if isAuthenticated() && (relayId == 'admin' || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && relayId == 'admin' && isValidPushRelay(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     match /test/{docId} {

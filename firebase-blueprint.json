@@ -505,6 +505,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "title", "body", "status", "createdAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "W3C Web Push subscription endpoints for true closed-app push delivery",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "endpoint": { "type": "string", "minLength": 12, "maxLength": 2048 },
+        "keys": {
+          "type": "object",
+          "properties": {
+            "p256dh": { "type": "string", "minLength": 16, "maxLength": 512 },
+            "auth": { "type": "string", "minLength": 8, "maxLength": 256 }
+          },
+          "required": ["p256dh", "auth"]
+        },
+        "devices": {
+          "type": "array",
+          "description": "Up to 5 recent browser/PWA device subscriptions for this user"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "endpoint", "keys", "updatedAt"]
+    },
+    "PushRelay": {
+      "title": "PushRelay",
+      "description": "AES-256-GCM encrypted admin push subscription relay envelope",
+      "type": "object",
+      "properties": {
+        "encryptedSubscription": { "type": "string", "minLength": 32, "maxLength": 16384 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["encryptedSubscription", "updatedAt"]
     }
   },
   "firestore": {
@@ -527,6 +560,14 @@
     "/pushQueue/{queueId}": {
       "schema": "PushQueueItem",
       "description": "Queued push notifications mirrored from existing in-app notifications"
+    },
+    "/pushSubscriptions/{userId}": {
+      "schema": "PushSubscription",
+      "description": "Authenticated user's W3C Web Push subscription endpoints for closed-app delivery"
+    },
+    "/pushRelays/{relayId}": {
+      "schema": "PushRelay",
+      "description": "Server-encrypted admin push relay envelope for member-to-admin notifications"
     },
     "/tut_cards/{userId}": {
       "schema": "TutPayCard",

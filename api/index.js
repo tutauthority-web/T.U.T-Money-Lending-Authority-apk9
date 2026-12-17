@@ -4,7 +4,7 @@ import { createRequire as __createRequire } from 'module'; const require = __cre
 import express from "express";
 import path from "path";
 import fs from "fs";
-import crypto from "crypto";
+import crypto2 from "crypto";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -363,7 +363,2499 @@ var firebase_applet_config_default = {
   measurementId: ""
 };
 
+// server/contributionRoutes.ts
+import crypto from "crypto";
+
+// src/utils/contributionTypes.ts
+var DEFAULT_ACHIEVEMENT_CATALOG = [
+  {
+    id: "first_contribution",
+    title: "First Contribution",
+    description: "Completed your first verified subscription contribution.",
+    metric: "verifiedTxCount",
+    threshold: 1,
+    badgeColor: "#34D399"
+  },
+  {
+    id: "consistent_supporter",
+    title: "Consistent Supporter",
+    description: "Supported the community across multiple billing cycles.",
+    metric: "consecutiveMonths",
+    threshold: 3,
+    badgeColor: "#60A5FA"
+  },
+  {
+    id: "silver_contributor",
+    title: "Silver Contributor",
+    description: "Reached \u09F3250+ in cumulative verified contributions.",
+    metric: "lifetimeVerifiedAmount",
+    threshold: 250,
+    badgeColor: "#CBD5E1"
+  },
+  {
+    id: "gold_contributor",
+    title: "Gold Contributor",
+    description: "Reached \u09F3600+ in cumulative verified contributions.",
+    metric: "lifetimeVerifiedAmount",
+    threshold: 600,
+    badgeColor: "#EAD39C"
+  },
+  {
+    id: "lifetime_supporter",
+    title: "Lifetime Supporter",
+    description: "Reached \u09F31,500+ in cumulative verified ecosystem support.",
+    metric: "lifetimeVerifiedAmount",
+    threshold: 1500,
+    badgeColor: "#F59E0B"
+  }
+];
+var DEFAULT_CONTRIBUTION_POLICY = {
+  bronzeSupportAllocationPercent: 25,
+  lendingPoolAllocationPercent: 75,
+  lateBufferIncludedInContribution: false,
+  achievementThresholds: {
+    first_contribution: 1,
+    consistent_supporter: 3,
+    silver_contributor: 250,
+    gold_contributor: 600,
+    lifetime_supporter: 1500
+  },
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  updatedBy: "system_default"
+};
+function roundMoney(n) {
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+function getPeriodKeys(dateInput = /* @__PURE__ */ new Date()) {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  const safe = isNaN(d.getTime()) ? /* @__PURE__ */ new Date() : d;
+  const y = safe.getUTCFullYear();
+  const m = String(safe.getUTCMonth() + 1).padStart(2, "0");
+  return {
+    monthKey: `${y}-${m}`,
+    yearKey: `${y}`
+  };
+}
+function normalizeContributionPolicy(raw) {
+  const bronzePct = Number(raw?.bronzeSupportAllocationPercent);
+  const safeBronzePct = Number.isFinite(bronzePct) && bronzePct >= 0 && bronzePct <= 100 ? bronzePct : DEFAULT_CONTRIBUTION_POLICY.bronzeSupportAllocationPercent;
+  const safeLendingPct = roundMoney(Math.max(0, 100 - safeBronzePct));
+  const rawThresholds = raw?.achievementThresholds || {};
+  return {
+    bronzeSupportAllocationPercent: safeBronzePct,
+    lendingPoolAllocationPercent: safeLendingPct,
+    lateBufferIncludedInContribution: Boolean(raw?.lateBufferIncludedInContribution),
+    achievementThresholds: {
+      first_contribution: Math.max(1, Number(rawThresholds.first_contribution) || 1),
+      consistent_supporter: Math.max(1, Number(rawThresholds.consistent_supporter) || 3),
+      silver_contributor: Math.max(1, Number(rawThresholds.silver_contributor) || 250),
+      gold_contributor: Math.max(1, Number(rawThresholds.gold_contributor) || 600),
+      lifetime_supporter: Math.max(1, Number(rawThresholds.lifetime_supporter) || 1500)
+    },
+    updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : DEFAULT_CONTRIBUTION_POLICY.updatedAt,
+    updatedBy: typeof raw?.updatedBy === "string" ? raw.updatedBy : "system_default"
+  };
+}
+function calculateAllocationSplit(grossVerifiedAmount, policy) {
+  const safeAmount = Math.max(0, roundMoney(grossVerifiedAmount));
+  const pct = Math.min(100, Math.max(0, Number(policy.bronzeSupportAllocationPercent) || 0));
+  const bronzeSupportAmount = roundMoney(safeAmount * pct / 100);
+  const lendingReserveAmount = roundMoney(Math.max(0, safeAmount - bronzeSupportAmount));
+  return {
+    bronzeSupportAmount,
+    lendingReserveAmount,
+    allocationPercent: pct
+  };
+}
+function computeReserveBalance(r) {
+  return roundMoney(
+    Math.max(
+      0,
+      (Number(r.openingBalance) || 0) + (Number(r.totalAllocations) || 0) + (Number(r.historicalAllocations) || 0) - (Number(r.totalExpenditures) || 0) - (Number(r.totalRefundsReversed) || 0) + (Number(r.totalAdjustments) || 0)
+    )
+  );
+}
+function evaluateAchievements(stats, policy) {
+  const unlocked = [];
+  const t = policy.achievementThresholds;
+  if (stats.verifiedTxCount >= t.first_contribution) unlocked.push("first_contribution");
+  if (stats.consecutiveMonths >= t.consistent_supporter) unlocked.push("consistent_supporter");
+  if (stats.lifetimeVerifiedAmount >= t.silver_contributor) unlocked.push("silver_contributor");
+  if (stats.lifetimeVerifiedAmount >= t.gold_contributor) unlocked.push("gold_contributor");
+  if (stats.lifetimeVerifiedAmount >= t.lifetime_supporter) unlocked.push("lifetime_supporter");
+  return unlocked;
+}
+function computeCanonicalPackagePrice(tier, durationMonths, includeLateBuffer = true) {
+  const normTier = tier === "gold" ? "gold" : tier === "silver" ? "silver" : "bronze";
+  const validDurations = [1, 3, 6, 12];
+  const months = validDurations.includes(Number(durationMonths)) ? Number(durationMonths) : 1;
+  if (normTier === "bronze") {
+    return {
+      tier: "bronze",
+      durationMonths: months,
+      monthlyRate: 0,
+      baseRateTotal: 0,
+      discountPercent: 0,
+      discountAmount: 0,
+      lateBuffer: 0,
+      netSubscriptionFee: 0,
+      finalPayable: 0
+    };
+  }
+  const monthlyRate = normTier === "gold" ? 100 : 50;
+  const discountPercent = months === 12 ? 20 : months === 6 ? 15 : months === 3 ? 10 : 0;
+  const baseRateTotal = monthlyRate * months;
+  const discountAmount = Math.round(baseRateTotal * (discountPercent / 100));
+  const netSubscriptionFee = Math.max(0, baseRateTotal - discountAmount);
+  const lateBuffer = includeLateBuffer ? 10 : 0;
+  const finalPayable = netSubscriptionFee + lateBuffer;
+  return {
+    tier: normTier,
+    durationMonths: months,
+    monthlyRate,
+    baseRateTotal,
+    discountPercent,
+    discountAmount,
+    lateBuffer,
+    netSubscriptionFee,
+    finalPayable
+  };
+}
+function getLeaderboardMetricValue(entry, category, nowPeriod = getPeriodKeys()) {
+  switch (category) {
+    case "since_joining":
+      return Number(entry.lifetimeVerifiedAmount) || 0;
+    case "this_year":
+      return entry.currentYearKey === nowPeriod.yearKey ? Number(entry.yearlyVerifiedAmount) || 0 : 0;
+    case "this_month":
+      return entry.currentMonthKey === nowPeriod.monthKey ? Number(entry.monthlyVerifiedAmount) || 0 : 0;
+    case "support_impact":
+      return Number(entry.bronzeSupportAllocatedTotal) || 0;
+    case "recent_growth":
+      return Number(entry.recentGrowthAmount) || 0;
+    default:
+      return 0;
+  }
+}
+function buildRankedAnonymousLeaderboard(entries, category, callerAliasDocId, searchTerm, nowPeriod = getPeriodKeys()) {
+  const active = entries.filter((e) => {
+    const lifetime = Number(e.lifetimeVerifiedAmount) || 0;
+    if (lifetime <= 0) return false;
+    if (category === "this_month" && getLeaderboardMetricValue(e, "this_month", nowPeriod) <= 0) return false;
+    if (category === "this_year" && getLeaderboardMetricValue(e, "this_year", nowPeriod) <= 0) return false;
+    if (category === "support_impact" && getLeaderboardMetricValue(e, "support_impact", nowPeriod) <= 0) return false;
+    if (category === "recent_growth" && getLeaderboardMetricValue(e, "recent_growth", nowPeriod) <= 0) return false;
+    return true;
+  }).sort((a, b) => {
+    const diff = getLeaderboardMetricValue(b, category, nowPeriod) - getLeaderboardMetricValue(a, category, nowPeriod);
+    if (diff !== 0) return diff;
+    const lifeDiff = (Number(b.lifetimeVerifiedAmount) || 0) - (Number(a.lifetimeVerifiedAmount) || 0);
+    if (lifeDiff !== 0) return lifeDiff;
+    return (a.publicAlias || "").localeCompare(b.publicAlias || "");
+  });
+  let callerRank = null;
+  const ranked = active.map((entry, idx) => {
+    const rank = idx + 1;
+    const isCurrentUser = Boolean(callerAliasDocId && entry.aliasDocId === callerAliasDocId);
+    if (isCurrentUser) callerRank = rank;
+    return {
+      rank,
+      publicAlias: entry.publicAlias,
+      lifetimeVerifiedAmount: roundMoney(entry.lifetimeVerifiedAmount),
+      monthlyVerifiedAmount: entry.currentMonthKey === nowPeriod.monthKey ? roundMoney(entry.monthlyVerifiedAmount) : 0,
+      yearlyVerifiedAmount: entry.currentYearKey === nowPeriod.yearKey ? roundMoney(entry.yearlyVerifiedAmount) : 0,
+      bronzeSupportAllocatedTotal: roundMoney(entry.bronzeSupportAllocatedTotal),
+      recentGrowthAmount: roundMoney(entry.recentGrowthAmount),
+      verifiedTxCount: Number(entry.verifiedTxCount) || 0,
+      unlockedAchievements: Array.isArray(entry.unlockedAchievements) ? entry.unlockedAchievements : [],
+      activeSinceMonth: entry.activeSinceMonth || nowPeriod.monthKey,
+      isCurrentUser
+    };
+  });
+  const cleanSearch = (searchTerm || "").trim().toLowerCase();
+  const filtered = cleanSearch ? ranked.filter((r) => r.publicAlias.toLowerCase().includes(cleanSearch)) : ranked;
+  return {
+    rows: filtered,
+    totalContributors: ranked.length,
+    callerRank
+  };
+}
+
+// server/contributionRoutes.ts
+var ADMIN_UID_ALLOWLIST = /* @__PURE__ */ new Set(["qLF3AOrlPaX4Jv43zy2uOOKeq952"]);
+var ADMIN_EMAIL_ALLOWLIST = /* @__PURE__ */ new Set([
+  "tahsinullahtusher999@gmail.com",
+  "tahsinullahtusher@gmail.com",
+  "admin@tut.org"
+]);
+var ADMIN_NAME_ALLOWLIST = /* @__PURE__ */ new Set([
+  "Tusnut Jahan",
+  "Adnan Chowdhury",
+  "Sajib Rahman",
+  "Farhana Yasmin",
+  "Tahsin Ullah Tusher"
+]);
+function encodeFirestoreValue(val) {
+  if (val === null) return { nullValue: null };
+  if (typeof val === "boolean") return { booleanValue: val };
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return { integerValue: "0" };
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: roundMoney(val) };
+  }
+  if (typeof val === "string") return { stringValue: val };
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map((item) => encodeFirestoreValue(item)) } };
+  }
+  if (typeof val === "object") {
+    const fields = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== void 0) {
+        fields[k] = encodeFirestoreValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+function encodeFirestoreFields(obj) {
+  const fields = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== void 0) {
+      fields[k] = encodeFirestoreValue(v);
+    }
+  }
+  return fields;
+}
+function decodeFirestoreValue(val) {
+  if (!val || typeof val !== "object") return void 0;
+  if ("stringValue" in val) return val.stringValue;
+  if ("integerValue" in val) return Number(val.integerValue);
+  if ("doubleValue" in val) return Number(val.doubleValue);
+  if ("booleanValue" in val) return Boolean(val.booleanValue);
+  if ("timestampValue" in val) return val.timestampValue;
+  if ("nullValue" in val) return null;
+  if ("arrayValue" in val) {
+    const values = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return values.map(decodeFirestoreValue);
+  }
+  if ("mapValue" in val) {
+    const fields = val.mapValue?.fields || {};
+    const out = {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreValue(v);
+    }
+    return out;
+  }
+  return void 0;
+}
+function decodeFirestoreDocument(docJson) {
+  const fullName = String(docJson?.name || "");
+  const id = fullName.split("/").pop() || "";
+  const fields = docJson?.fields || {};
+  const result = { id };
+  for (const [k, v] of Object.entries(fields)) {
+    result[k] = decodeFirestoreValue(v);
+  }
+  return result;
+}
+function mountContributionRoutes(deps) {
+  const { app: app2, safeAsync: safeAsync2, verifyFirebaseIdToken, firebaseConfig, signingSecret } = deps;
+  const projectId = firebaseConfig.projectId || "";
+  const databaseId = firebaseConfig.firestoreDatabaseId || "(default)";
+  const docsBasePath = `projects/${projectId}/databases/${databaseId}/documents`;
+  const apiBaseUrl = `https://firestore.googleapis.com/v1/${docsBasePath}`;
+  const docName = (col, id) => `${docsBasePath}/${col}/${id}`;
+  const getDoc = async (col, id, idToken) => {
+    const resp = await fetch(`${apiBaseUrl}/${col}/${encodeURIComponent(id)}`, {
+      headers: { Authorization: `Bearer ${idToken}` }
+    });
+    if (resp.status === 404) return null;
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Firestore read ${col}/${id} failed (${resp.status}): ${txt.slice(0, 200)}`);
+    }
+    const json = await resp.json();
+    return decodeFirestoreDocument(json);
+  };
+  const listCollection = async (col, idToken, maxDocs = 500) => {
+    return runStructuredQuery(col, idToken, [], maxDocs);
+  };
+  const runStructuredQuery = async (col, idToken, filters, limitCount = 200) => {
+    const structuredQuery = {
+      from: [{ collectionId: col }],
+      limit: limitCount
+    };
+    if (filters.length === 1) {
+      structuredQuery.where = {
+        fieldFilter: {
+          field: { fieldPath: filters[0].field },
+          op: filters[0].op,
+          value: encodeFirestoreValue(filters[0].value)
+        }
+      };
+    } else if (filters.length > 1) {
+      structuredQuery.where = {
+        compositeFilter: {
+          op: "AND",
+          filters: filters.map((f) => ({
+            fieldFilter: {
+              field: { fieldPath: f.field },
+              op: f.op,
+              value: encodeFirestoreValue(f.value)
+            }
+          }))
+        }
+      };
+    }
+    const resp = await fetch(`${apiBaseUrl}:runQuery`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ structuredQuery })
+    });
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`Firestore query ${col} failed (${resp.status}): ${txt.slice(0, 200)}`);
+    }
+    const rows = await resp.json().catch(() => []);
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((r) => r?.document).map((r) => decodeFirestoreDocument(r.document));
+  };
+  const commitWrites = async (writes, idToken) => {
+    if (writes.length === 0) return;
+    const chunkSize = 400;
+    for (let i = 0; i < writes.length; i += chunkSize) {
+      const slice = writes.slice(i, i + chunkSize);
+      const resp = await fetch(`${apiBaseUrl}:commit`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ writes: slice })
+      });
+      if (!resp.ok) {
+        const txt = await resp.text().catch(() => "");
+        const err = new Error(`Firestore atomic commit failed (${resp.status}): ${txt.slice(0, 300)}`);
+        err.statusCode = resp.status;
+        throw err;
+      }
+    }
+  };
+  const makeUpdateWrite = (col, id, data, precondition) => ({
+    update: {
+      name: docName(col, id),
+      fields: encodeFirestoreFields(data)
+    },
+    ...precondition !== void 0 ? { currentDocument: precondition } : {}
+  });
+  const makeDeleteWrite = (col, id) => ({
+    delete: docName(col, id)
+  });
+  const extractCallerToken = async (req, res) => {
+    const authHeader = String(req.headers.authorization || "");
+    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!idToken) {
+      res.status(401).json({ success: false, error: "Authentication token missing." });
+      return null;
+    }
+    const tokenUser = await verifyFirebaseIdToken(idToken);
+    if (!tokenUser?.localId) {
+      res.status(401).json({ success: false, error: "Invalid or expired Firebase session token." });
+      return null;
+    }
+    return { idToken, tokenUser };
+  };
+  const assertAdminCaller = async (req, res) => {
+    const caller = await extractCallerToken(req, res);
+    if (!caller) return null;
+    const { idToken, tokenUser } = caller;
+    if (ADMIN_UID_ALLOWLIST.has(tokenUser.localId)) return caller;
+    const emailLower = (tokenUser.email || "").toLowerCase();
+    if (tokenUser.emailVerified && ADMIN_EMAIL_ALLOWLIST.has(emailLower)) {
+      return caller;
+    }
+    const userDoc = await getDoc("users", tokenUser.localId, idToken).catch(() => null);
+    if (userDoc && (["admin", "superadmin", "authority"].includes(String(userDoc.role || "").toLowerCase()) || ADMIN_NAME_ALLOWLIST.has(String(userDoc.name || "")))) {
+      return caller;
+    }
+    res.status(403).json({ success: false, error: "Authorized administrative permission required." });
+    return null;
+  };
+  const deriveAnonymousIdentity = (uid) => {
+    const salt = process.env.TUT_ALIAS_SALT?.trim() || signingSecret || "tut-pla-anonymous-salt";
+    const docHash = crypto.createHmac("sha256", salt).update(`alias-doc:${uid}`).digest("hex");
+    const numHash = crypto.createHmac("sha256", salt).update(`alias-code:${uid}`).digest();
+    const numericSuffix = String((numHash[0] << 8 | numHash[1]) % 9e3 + 1e3).slice(-3);
+    return {
+      publicAliasDocId: `pub_${docHash.slice(0, 20)}`,
+      publicAlias: `TUT-****${numericSuffix}`
+    };
+  };
+  const getPolicy = async (idToken) => {
+    const docData = await getDoc("contribution_settings", "policy", idToken).catch(() => null);
+    return normalizeContributionPolicy(docData || DEFAULT_CONTRIBUTION_POLICY);
+  };
+  const getReserveSummary = async (idToken) => {
+    const docData = await getDoc("bronze_support_reserve", "main", idToken).catch(() => null);
+    if (!docData) {
+      return {
+        openingBalance: 0,
+        totalAllocations: 0,
+        historicalAllocations: 0,
+        totalExpenditures: 0,
+        totalRefundsReversed: 0,
+        totalAdjustments: 0,
+        availableBalance: 0,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+    }
+    const summary = {
+      openingBalance: Number(docData.openingBalance) || 0,
+      totalAllocations: Number(docData.totalAllocations) || 0,
+      historicalAllocations: Number(docData.historicalAllocations) || 0,
+      totalExpenditures: Number(docData.totalExpenditures) || 0,
+      totalRefundsReversed: Number(docData.totalRefundsReversed) || 0,
+      totalAdjustments: Number(docData.totalAdjustments) || 0,
+      availableBalance: 0,
+      updatedAt: typeof docData.updatedAt === "string" ? docData.updatedAt : (/* @__PURE__ */ new Date()).toISOString(),
+      updatedBy: docData.updatedBy
+    };
+    summary.availableBalance = computeReserveBalance(summary);
+    return summary;
+  };
+  const ensureContributionMember = async (uid, idToken, existingDoc) => {
+    const raw = existingDoc !== void 0 ? existingDoc : await getDoc("contribution_members", uid, idToken);
+    const period = getPeriodKeys();
+    const derived = deriveAnonymousIdentity(uid);
+    if (!raw) {
+      return {
+        uid,
+        publicAlias: derived.publicAlias,
+        publicAliasDocId: derived.publicAliasDocId,
+        optedOut: false,
+        lifetimeVerifiedAmount: 0,
+        monthlyVerifiedAmount: 0,
+        yearlyVerifiedAmount: 0,
+        bronzeSupportAllocatedTotal: 0,
+        recentGrowthAmount: 0,
+        verifiedTxCount: 0,
+        consecutiveMonths: 0,
+        currentMonthKey: period.monthKey,
+        currentYearKey: period.yearKey,
+        activeSinceMonth: period.monthKey,
+        unlockedAchievements: [],
+        rankHistory: [],
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+    }
+    return {
+      uid,
+      publicAlias: String(raw.publicAlias || derived.publicAlias),
+      publicAliasDocId: String(raw.publicAliasDocId || derived.publicAliasDocId),
+      optedOut: Boolean(raw.optedOut),
+      lifetimeVerifiedAmount: roundMoney(Number(raw.lifetimeVerifiedAmount) || 0),
+      monthlyVerifiedAmount: raw.currentMonthKey === period.monthKey ? roundMoney(Number(raw.monthlyVerifiedAmount) || 0) : 0,
+      yearlyVerifiedAmount: raw.currentYearKey === period.yearKey ? roundMoney(Number(raw.yearlyVerifiedAmount) || 0) : 0,
+      bronzeSupportAllocatedTotal: roundMoney(Number(raw.bronzeSupportAllocatedTotal) || 0),
+      recentGrowthAmount: roundMoney(Number(raw.recentGrowthAmount) || 0),
+      verifiedTxCount: Number(raw.verifiedTxCount) || 0,
+      consecutiveMonths: Number(raw.consecutiveMonths) || 0,
+      currentMonthKey: period.monthKey,
+      currentYearKey: period.yearKey,
+      activeSinceMonth: String(raw.activeSinceMonth || period.monthKey),
+      unlockedAchievements: Array.isArray(raw.unlockedAchievements) ? raw.unlockedAchievements : [],
+      rankHistory: Array.isArray(raw.rankHistory) ? raw.rankHistory : [],
+      updatedAt: String(raw.updatedAt || (/* @__PURE__ */ new Date()).toISOString())
+    };
+  };
+  const toPublicLeaderboardDoc = (m) => ({
+    aliasDocId: m.publicAliasDocId,
+    publicAlias: m.publicAlias,
+    lifetimeVerifiedAmount: roundMoney(m.lifetimeVerifiedAmount),
+    monthlyVerifiedAmount: roundMoney(m.monthlyVerifiedAmount),
+    yearlyVerifiedAmount: roundMoney(m.yearlyVerifiedAmount),
+    bronzeSupportAllocatedTotal: roundMoney(m.bronzeSupportAllocatedTotal),
+    recentGrowthAmount: roundMoney(m.recentGrowthAmount),
+    verifiedTxCount: Number(m.verifiedTxCount) || 0,
+    currentMonthKey: m.currentMonthKey,
+    currentYearKey: m.currentYearKey,
+    activeSinceMonth: m.activeSinceMonth,
+    unlockedAchievements: m.unlockedAchievements,
+    updatedAt: m.updatedAt
+  });
+  const recomputeMemberTotalsFromRecords = async (uid, idToken, policy, baseMember) => {
+    const nowPeriod = getPeriodKeys();
+    const member = baseMember || await ensureContributionMember(uid, idToken);
+    const records = await runStructuredQuery("contribution_records", idToken, [
+      { field: "userId", op: "EQUAL", value: uid }
+    ]);
+    const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1e3;
+    let lifetime = 0;
+    let monthly = 0;
+    let yearly = 0;
+    let bronzeSupportTotal = 0;
+    let recentGrowth = 0;
+    let verifiedCount = 0;
+    const distinctMonths = /* @__PURE__ */ new Set();
+    let earliestMonth = nowPeriod.monthKey;
+    for (const r of records) {
+      const net = Math.max(0, roundMoney(Number(r.netVerifiedAmount) || 0));
+      const bronzeAmt = Math.max(0, roundMoney(Number(r.bronzeSupportAmount) || 0));
+      if (r.status === "refunded" || r.status === "reversed" || net <= 0) {
+        continue;
+      }
+      verifiedCount += 1;
+      lifetime = roundMoney(lifetime + net);
+      bronzeSupportTotal = roundMoney(bronzeSupportTotal + bronzeAmt);
+      const recMonth = String(r.monthKey || getPeriodKeys(r.verifiedAt).monthKey);
+      const recYear = String(r.yearKey || getPeriodKeys(r.verifiedAt).yearKey);
+      distinctMonths.add(recMonth);
+      if (recMonth < earliestMonth) earliestMonth = recMonth;
+      if (recYear === nowPeriod.yearKey) yearly = roundMoney(yearly + net);
+      if (recMonth === nowPeriod.monthKey) monthly = roundMoney(monthly + net);
+      const verTime = new Date(r.verifiedAt || "").getTime();
+      if (!isNaN(verTime) && verTime >= thirtyDaysAgoMs) {
+        recentGrowth = roundMoney(recentGrowth + net);
+      }
+    }
+    const updated = {
+      ...member,
+      lifetimeVerifiedAmount: lifetime,
+      monthlyVerifiedAmount: monthly,
+      yearlyVerifiedAmount: yearly,
+      bronzeSupportAllocatedTotal: bronzeSupportTotal,
+      recentGrowthAmount: recentGrowth,
+      verifiedTxCount: verifiedCount,
+      consecutiveMonths: distinctMonths.size,
+      currentMonthKey: nowPeriod.monthKey,
+      currentYearKey: nowPeriod.yearKey,
+      activeSinceMonth: verifiedCount > 0 ? earliestMonth : nowPeriod.monthKey,
+      unlockedAchievements: [],
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    updated.unlockedAchievements = evaluateAchievements(
+      {
+        verifiedTxCount: updated.verifiedTxCount,
+        consecutiveMonths: updated.consecutiveMonths,
+        lifetimeVerifiedAmount: updated.lifetimeVerifiedAmount
+      },
+      policy
+    );
+    return updated;
+  };
+  app2.get(
+    "/api/contributions/policy",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const policy = await getPolicy(caller.idToken);
+      res.json({
+        success: true,
+        policy,
+        achievementCatalog: DEFAULT_ACHIEVEMENT_CATALOG.map((item) => ({
+          ...item,
+          threshold: policy.achievementThresholds[item.id] ?? item.threshold
+        }))
+      });
+    })
+  );
+  app2.get(
+    "/api/contributions/overview",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const uid = tokenUser.localId;
+      const [policy, reserve, existingMemberDoc, records, publicEntries] = await Promise.all([
+        getPolicy(idToken),
+        getReserveSummary(idToken),
+        getDoc("contribution_members", uid, idToken).catch(() => null),
+        runStructuredQuery("contribution_records", idToken, [{ field: "userId", op: "EQUAL", value: uid }]),
+        listCollection("contribution_public_leaderboard", idToken, 500)
+      ]);
+      const member = await ensureContributionMember(uid, idToken, existingMemberDoc);
+      if (!existingMemberDoc) {
+        try {
+          await commitWrites(
+            [makeUpdateWrite("contribution_members", uid, member, { exists: false })],
+            idToken
+          );
+        } catch {
+        }
+      }
+      const publicTyped = publicEntries;
+      const sinceBoard = buildRankedAnonymousLeaderboard(publicTyped, "since_joining", member.publicAliasDocId);
+      const yearBoard = buildRankedAnonymousLeaderboard(publicTyped, "this_year", member.publicAliasDocId);
+      const monthBoard = buildRankedAnonymousLeaderboard(publicTyped, "this_month", member.publicAliasDocId);
+      const impactBoard = buildRankedAnonymousLeaderboard(publicTyped, "support_impact", member.publicAliasDocId);
+      const growthBoard = buildRankedAnonymousLeaderboard(publicTyped, "recent_growth", member.publicAliasDocId);
+      const sortedRecords = [...records].sort(
+        (a, b) => String(b.verifiedAt || "").localeCompare(String(a.verifiedAt || ""))
+      );
+      res.json({
+        success: true,
+        policy,
+        achievementCatalog: DEFAULT_ACHIEVEMENT_CATALOG.map((item) => ({
+          ...item,
+          threshold: policy.achievementThresholds[item.id] ?? item.threshold
+        })),
+        bronzeSupportReserveSummary: {
+          availableBalance: reserve.availableBalance,
+          totalAllocations: reserve.totalAllocations,
+          historicalAllocations: reserve.historicalAllocations,
+          totalExpenditures: reserve.totalExpenditures,
+          updatedAt: reserve.updatedAt
+        },
+        member: {
+          ...member,
+          // Never expose another user's data; member sees their own alias + real totals
+          ranks: {
+            since_joining: sinceBoard.callerRank,
+            this_year: yearBoard.callerRank,
+            this_month: monthBoard.callerRank,
+            support_impact: impactBoard.callerRank,
+            recent_growth: growthBoard.callerRank
+          },
+          totalPublicContributors: sinceBoard.totalContributors
+        },
+        history: sortedRecords
+      });
+    })
+  );
+  app2.get(
+    "/api/contributions/leaderboard",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const rawCat = String(req.query.category || "since_joining");
+      const validCats = [
+        "since_joining",
+        "this_year",
+        "this_month",
+        "support_impact",
+        "recent_growth"
+      ];
+      const category = validCats.includes(rawCat) ? rawCat : "since_joining";
+      const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
+      const limit = Math.min(50, Math.max(5, parseInt(String(req.query.limit || "20"), 10) || 20));
+      const search = String(req.query.search || "").trim();
+      const [memberDoc, publicEntries] = await Promise.all([
+        getDoc("contribution_members", tokenUser.localId, idToken).catch(() => null),
+        listCollection("contribution_public_leaderboard", idToken, 600)
+      ]);
+      const member = await ensureContributionMember(tokenUser.localId, idToken, memberDoc);
+      const { rows, totalContributors, callerRank } = buildRankedAnonymousLeaderboard(
+        publicEntries,
+        category,
+        member.optedOut ? null : member.publicAliasDocId,
+        search
+      );
+      const start = (page - 1) * limit;
+      const paginated = rows.slice(start, start + limit);
+      res.json({
+        success: true,
+        category,
+        page,
+        limit,
+        totalItems: rows.length,
+        totalPages: Math.max(1, Math.ceil(rows.length / limit)),
+        totalContributors,
+        callerOptedOut: member.optedOut,
+        callerPublicAlias: member.publicAlias,
+        callerRank: member.optedOut ? null : callerRank,
+        entries: paginated
+      });
+    })
+  );
+  app2.post(
+    "/api/contributions/opt-out",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const optedOut = Boolean(req.body?.optedOut);
+      const [policy, existingMember] = await Promise.all([
+        getPolicy(idToken),
+        getDoc("contribution_members", tokenUser.localId, idToken).catch(() => null)
+      ]);
+      const member = await ensureContributionMember(tokenUser.localId, idToken, existingMember);
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const updatedMember = {
+        ...member,
+        optedOut,
+        updatedAt: nowIso
+      };
+      const writes = [makeUpdateWrite("contribution_members", tokenUser.localId, updatedMember)];
+      if (optedOut || updatedMember.lifetimeVerifiedAmount <= 0) {
+        writes.push(makeDeleteWrite("contribution_public_leaderboard", updatedMember.publicAliasDocId));
+      } else {
+        writes.push(
+          makeUpdateWrite(
+            "contribution_public_leaderboard",
+            updatedMember.publicAliasDocId,
+            toPublicLeaderboardDoc(updatedMember)
+          )
+        );
+      }
+      await commitWrites(writes, idToken);
+      res.json({
+        success: true,
+        optedOut,
+        publicAlias: updatedMember.publicAlias,
+        achievementsCount: updatedMember.unlockedAchievements.length,
+        policyPercent: policy.bronzeSupportAllocationPercent
+      });
+    })
+  );
+  app2.post(
+    "/api/contributions/purchase-with-balance",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const uid = tokenUser.localId;
+      const rawTier = String(req.body?.tier || "bronze").toLowerCase();
+      const rawMonths = Number(req.body?.durationMonths) || 1;
+      const idempotencyKey = String(req.body?.idempotencyKey || "").trim();
+      const pricing = computeCanonicalPackagePrice(rawTier, rawMonths, true);
+      if (pricing.tier === "bronze" || pricing.finalPayable <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Bronze Basic is free and does not process monetary contributions."
+        });
+      }
+      if (idempotencyKey) {
+        const existingIdem = await getDoc("contribution_records", idempotencyKey, idToken).catch(() => null);
+        if (existingIdem) {
+          return res.status(200).json({
+            success: true,
+            idempotentReplay: true,
+            record: existingIdem
+          });
+        }
+      }
+      const [userDoc, policy, reserve, memberDoc] = await Promise.all([
+        getDoc("users", uid, idToken),
+        getPolicy(idToken),
+        getReserveSummary(idToken),
+        getDoc("contribution_members", uid, idToken).catch(() => null)
+      ]);
+      if (!userDoc || userDoc.status !== "approved") {
+        return res.status(403).json({
+          success: false,
+          error: "Membership must be approved before purchasing a subscription."
+        });
+      }
+      const currentDeposit = Number(userDoc.totalDeposit) || 0;
+      if (currentDeposit < pricing.finalPayable) {
+        return res.status(400).json({
+          success: false,
+          error: `Insufficient Account Balance. Available: \u09F3${currentDeposit.toLocaleString()}, Required: \u09F3${pricing.finalPayable.toLocaleString()}.`
+        });
+      }
+      const newDeposit = roundMoney(currentDeposit - pricing.finalPayable);
+      const now = /* @__PURE__ */ new Date();
+      const nowIso = now.toISOString();
+      const period = getPeriodKeys(now);
+      let expiresAt = /* @__PURE__ */ new Date();
+      if (userDoc.subscriptionStatus === "active" && userDoc.subscriptionExpiresAt) {
+        const currentExp = new Date(userDoc.subscriptionExpiresAt);
+        if (currentExp > now) expiresAt = currentExp;
+      }
+      expiresAt.setDate(expiresAt.getDate() + pricing.durationMonths * 30);
+      let baseLimit = pricing.tier === "gold" ? 2500 : 1500;
+      const prevStreak = Number(userDoc.continuousSubscriptionMonths) || 0;
+      const nextStreak = prevStreak + pricing.durationMonths;
+      if (nextStreak >= 3) baseLimit += 500;
+      const txId = idempotencyKey && /^[a-zA-Z0-9_-]{8,100}$/.test(idempotencyKey) ? idempotencyKey : `SUB_${uid.slice(0, 8)}_${Date.now()}`;
+      const memoId = `TUT-${Date.now().toString().slice(-6)}`;
+      const trxRef = `SUB-BAL-${Date.now().toString(36).toUpperCase()}`;
+      const contributableAmount = policy.lateBufferIncludedInContribution ? pricing.finalPayable : pricing.netSubscriptionFee;
+      const split = calculateAllocationSplit(contributableAmount, policy);
+      const member = await ensureContributionMember(uid, idToken, memberDoc);
+      const updatedMember = {
+        ...member,
+        lifetimeVerifiedAmount: roundMoney(member.lifetimeVerifiedAmount + contributableAmount),
+        monthlyVerifiedAmount: roundMoney(member.monthlyVerifiedAmount + contributableAmount),
+        yearlyVerifiedAmount: roundMoney(member.yearlyVerifiedAmount + contributableAmount),
+        bronzeSupportAllocatedTotal: roundMoney(member.bronzeSupportAllocatedTotal + split.bronzeSupportAmount),
+        recentGrowthAmount: roundMoney(member.recentGrowthAmount + contributableAmount),
+        verifiedTxCount: member.verifiedTxCount + 1,
+        consecutiveMonths: member.consecutiveMonths + pricing.durationMonths,
+        currentMonthKey: period.monthKey,
+        currentYearKey: period.yearKey,
+        updatedAt: nowIso
+      };
+      updatedMember.unlockedAchievements = evaluateAchievements(
+        {
+          verifiedTxCount: updatedMember.verifiedTxCount,
+          consecutiveMonths: updatedMember.consecutiveMonths,
+          lifetimeVerifiedAmount: updatedMember.lifetimeVerifiedAmount
+        },
+        policy
+      );
+      const balanceBefore = reserve.availableBalance;
+      const nextReserve = {
+        ...reserve,
+        totalAllocations: roundMoney(reserve.totalAllocations + split.bronzeSupportAmount),
+        availableBalance: 0,
+        updatedAt: nowIso,
+        updatedBy: uid
+      };
+      nextReserve.availableBalance = computeReserveBalance(nextReserve);
+      const contribRecord = {
+        recordId: txId,
+        idempotencyKey: txId,
+        sourceTxId: txId,
+        userId: uid,
+        publicAlias: updatedMember.publicAlias,
+        plan: pricing.tier,
+        durationMonths: pricing.durationMonths,
+        grossAmount: pricing.finalPayable,
+        refundedAmount: 0,
+        netVerifiedAmount: contributableAmount,
+        allocationPercent: split.allocationPercent,
+        bronzeSupportAmount: split.bronzeSupportAmount,
+        lendingReserveAmount: roundMoney(pricing.finalPayable - split.bronzeSupportAmount),
+        paymentMethod: "Account Balance",
+        paymentRef: trxRef,
+        status: "verified",
+        isHistorical: false,
+        reconciledForReserve: true,
+        verifiedAt: nowIso,
+        monthKey: period.monthKey,
+        yearKey: period.yearKey,
+        updatedAt: nowIso
+      };
+      const ledgerEntryId = `bsl_alloc_${txId}`;
+      const ledgerEntry = {
+        entryId: ledgerEntryId,
+        type: "allocation",
+        amount: split.bronzeSupportAmount,
+        signedDelta: split.bronzeSupportAmount,
+        balanceBefore,
+        balanceAfter: nextReserve.availableBalance,
+        referenceId: txId,
+        sourceTxId: txId,
+        reason: `Verified ${pricing.tier.toUpperCase()} (${pricing.durationMonths}M) allocation (${split.allocationPercent}%)`,
+        actorUid: uid,
+        actorEmail: tokenUser.email || userDoc.email || "member@tut.org",
+        timestamp: nowIso
+      };
+      const existingFunds = await getDoc("system_controls", "funds", idToken).catch(() => null);
+      const existingReserves = await getDoc("system_controls", "reserves", idToken).catch(() => null);
+      const lendingShare = roundMoney(pricing.finalPayable - split.bronzeSupportAmount);
+      const nextPersonalFund = roundMoney((Number(existingFunds?.personalFund) || 0) + lendingShare);
+      const nextSubFund = roundMoney((Number(existingFunds?.subscriptionFund) || 0) + lendingShare);
+      const nextTotalReserve = roundMoney((Number(existingFunds?.totalReserve) || 0) + lendingShare);
+      const nextPrimaryTarget = roundMoney((Number(existingReserves?.primaryTarget) || 0) + lendingShare);
+      const nextSubReserveContrib = roundMoney(
+        (Number(existingReserves?.subscriptionReserveContribution) || 0) + lendingShare
+      );
+      const auditId = `aud_sub_${txId}`;
+      const writes = [
+        makeUpdateWrite("users", uid, {
+          ...userDoc,
+          totalDeposit: newDeposit,
+          subscriptionStatus: "active",
+          subscriptionTier: pricing.tier,
+          subscriptionExpiresAt: expiresAt.toISOString(),
+          continuousSubscriptionMonths: nextStreak,
+          borrowingLimit: baseLimit,
+          lastSubscriptionPaidAt: nowIso,
+          updatedAt: nowIso
+        }),
+        makeUpdateWrite(
+          "transactions",
+          txId,
+          {
+            userId: uid,
+            userName: userDoc.name || "T.U.T. Member",
+            type: "subscription",
+            amount: pricing.finalPayable,
+            method: "Account Balance",
+            accountNumber: userDoc.memberId || userDoc.phone || "INTERNAL-WALLET",
+            transactionId: trxRef,
+            memoId,
+            status: "confirmed",
+            subscriptionTier: pricing.tier,
+            subscriptionMonths: pricing.durationMonths,
+            approvedAt: nowIso,
+            timestamp: now
+          },
+          { exists: false }
+        ),
+        makeUpdateWrite("contribution_records", txId, contribRecord, { exists: false }),
+        makeUpdateWrite("contribution_members", uid, updatedMember),
+        makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+        makeUpdateWrite("bronze_support_ledger", ledgerEntryId, ledgerEntry, { exists: false }),
+        makeUpdateWrite("system_controls", "funds", {
+          ...existingFunds || {},
+          personalFund: nextPersonalFund,
+          subscriptionFund: nextSubFund,
+          totalReserve: nextTotalReserve,
+          updatedAt: now
+        }),
+        makeUpdateWrite("system_controls", "reserves", {
+          ...existingReserves || {},
+          primaryTarget: nextPrimaryTarget,
+          subscriptionReserveContribution: nextSubReserveContrib,
+          updatedAt: nowIso
+        }),
+        makeUpdateWrite("audit_logs", auditId, {
+          timestamp: now,
+          actorEmail: userDoc.email || tokenUser.email || "member@tut.org",
+          actorName: userDoc.name || "Member",
+          action: "VERIFIED_SUBSCRIPTION_CONTRIBUTION",
+          details: `Verified ${pricing.tier.toUpperCase()} (${pricing.durationMonths}M) purchase \u09F3${pricing.finalPayable}. Contribution: \u09F3${contributableAmount} -> Bronze Support Reserve +\u09F3${split.bronzeSupportAmount}, Lending Pool +\u09F3${lendingShare}.`,
+          severity: "info"
+        })
+      ];
+      if (!updatedMember.optedOut) {
+        writes.push(
+          makeUpdateWrite(
+            "contribution_public_leaderboard",
+            updatedMember.publicAliasDocId,
+            toPublicLeaderboardDoc(updatedMember)
+          )
+        );
+      }
+      try {
+        await commitWrites(writes, idToken);
+      } catch (err) {
+        if (err?.statusCode === 409) {
+          return res.status(409).json({
+            success: false,
+            error: "Duplicate payment transaction detected. Contribution has already been recorded."
+          });
+        }
+        throw err;
+      }
+      res.json({
+        success: true,
+        txId,
+        memoId,
+        transactionRef: trxRef,
+        newDeposit,
+        newBorrowLimit: baseLimit,
+        record: contribRecord,
+        member: updatedMember,
+        bronzeReserveAvailable: nextReserve.availableBalance
+      });
+    })
+  );
+  app2.post(
+    "/api/contributions/submit-external-slip",
+    safeAsync2(async (req, res) => {
+      const caller = await extractCallerToken(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const uid = tokenUser.localId;
+      const { tier, durationMonths, paymentMethod, accountNumber, transactionId } = req.body || {};
+      const cleanTrx = String(transactionId || "").trim().toUpperCase();
+      const cleanAcct = String(accountNumber || "").trim();
+      const cleanMethod = paymentMethod === "Nagad" || paymentMethod === "nagad" ? "Nagad" : paymentMethod === "Cash" || paymentMethod === "desk" ? "Cash" : "Bkash";
+      if (!cleanAcct || cleanAcct.length < 6) {
+        return res.status(400).json({ success: false, error: "Valid sender phone/account number required." });
+      }
+      if (cleanMethod !== "Cash" && (!cleanTrx || cleanTrx.length < 4)) {
+        return res.status(400).json({ success: false, error: "Valid payment TrxID required." });
+      }
+      const pricing = computeCanonicalPackagePrice(String(tier || "silver"), Number(durationMonths) || 1, true);
+      if (pricing.tier === "bronze" || pricing.finalPayable <= 0) {
+        return res.status(400).json({ success: false, error: "Free Bronze does not require external payment." });
+      }
+      const userDoc = await getDoc("users", uid, idToken);
+      if (!userDoc || userDoc.status !== "approved") {
+        return res.status(403).json({ success: false, error: "Approved membership required." });
+      }
+      if (cleanTrx) {
+        const userTxs = await runStructuredQuery("transactions", idToken, [
+          { field: "userId", op: "EQUAL", value: uid }
+        ]);
+        const dup = userTxs.find(
+          (t) => String(t.transactionId || "").toUpperCase() === cleanTrx && t.status !== "rejected" && t.status !== "cancelled"
+        );
+        if (dup) {
+          return res.status(409).json({
+            success: false,
+            error: `Transaction ID ${cleanTrx} has already been submitted (${dup.status}).`
+          });
+        }
+      }
+      const now = /* @__PURE__ */ new Date();
+      const txId = `SUB_EXT_${uid.slice(0, 6)}_${Date.now()}`;
+      const memoId = `TUT-${Date.now().toString().slice(-6)}`;
+      const effectiveTrx = cleanTrx || `CASH-${Date.now().toString().slice(-6)}`;
+      await commitWrites(
+        [
+          makeUpdateWrite(
+            "transactions",
+            txId,
+            {
+              userId: uid,
+              userName: userDoc.name || "Member",
+              type: "subscription",
+              amount: pricing.finalPayable,
+              method: cleanMethod,
+              accountNumber: cleanAcct,
+              transactionId: effectiveTrx,
+              memoId,
+              status: "pending",
+              subscriptionTier: pricing.tier,
+              subscriptionMonths: pricing.durationMonths,
+              timestamp: now
+            },
+            { exists: false }
+          )
+        ],
+        idToken
+      );
+      res.json({
+        success: true,
+        txId,
+        memoId,
+        transactionId: effectiveTrx,
+        status: "pending",
+        amount: pricing.finalPayable,
+        message: "Payment slip submitted to Clearing Desk. Contribution & Reserve allocation credit once verified."
+      });
+    })
+  );
+  app2.get(
+    "/api/admin/contributions/dashboard",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken } = caller;
+      const [
+        policy,
+        reserve,
+        ledgerEntries,
+        grants,
+        records,
+        members,
+        publicEntries,
+        migrations,
+        allSubTxs,
+        legacySubFunds,
+        allUsers
+      ] = await Promise.all([
+        getPolicy(idToken),
+        getReserveSummary(idToken),
+        listCollection("bronze_support_ledger", idToken, 500),
+        listCollection("bronze_support_grants", idToken, 300),
+        listCollection("contribution_records", idToken, 800),
+        listCollection("contribution_members", idToken, 500),
+        listCollection("contribution_public_leaderboard", idToken, 500),
+        listCollection("contribution_migrations", idToken, 100),
+        runStructuredQuery("transactions", idToken, [{ field: "type", op: "EQUAL", value: "subscription" }], 800),
+        listCollection("subscription_funds", idToken, 600),
+        listCollection("users", idToken, 600)
+      ]);
+      const nowPeriod = getPeriodKeys();
+      const userMap = new Map(allUsers.map((u) => [u.id, u]));
+      let totalVerifiedRevenue = 0;
+      let totalRefunds = 0;
+      let monthlyRevenue = 0;
+      let yearlyRevenue = 0;
+      const planBreakdown = {
+        bronze: { count: 0, grossAmount: 0, netAmount: 0 },
+        silver: { count: 0, grossAmount: 0, netAmount: 0 },
+        gold: { count: 0, grossAmount: 0, netAmount: 0 }
+      };
+      for (const r of records) {
+        const gross = Number(r.grossAmount) || 0;
+        const refunded = Number(r.refundedAmount) || 0;
+        const net = Number(r.netVerifiedAmount) || 0;
+        const plan = String(r.plan || "bronze").toLowerCase();
+        totalRefunds = roundMoney(totalRefunds + refunded);
+        if (r.status !== "refunded" && r.status !== "reversed") {
+          totalVerifiedRevenue = roundMoney(totalVerifiedRevenue + net);
+          if (r.yearKey === nowPeriod.yearKey) yearlyRevenue = roundMoney(yearlyRevenue + net);
+          if (r.monthKey === nowPeriod.monthKey) monthlyRevenue = roundMoney(monthlyRevenue + net);
+        }
+        if (!planBreakdown[plan]) planBreakdown[plan] = { count: 0, grossAmount: 0, netAmount: 0 };
+        planBreakdown[plan].count += 1;
+        planBreakdown[plan].grossAmount = roundMoney(planBreakdown[plan].grossAmount + gross);
+        planBreakdown[plan].netAmount = roundMoney(planBreakdown[plan].netAmount + net);
+      }
+      const pendingSubTxs = allSubTxs.filter((t) => t.status === "pending");
+      const bronzeEligibleMembers = allUsers.filter(
+        (u) => u.status === "approved" && (u.subscriptionTier === "bronze" || !u.subscriptionTier)
+      );
+      const enrichedMembers = members.map((m) => {
+        const u = userMap.get(m.uid);
+        return {
+          ...m,
+          memberName: u?.name || "Unknown Member",
+          memberEmail: u?.email || "",
+          memberId: u?.memberId || ""
+        };
+      });
+      const publicTyped = publicEntries;
+      const leaderboards = {
+        since_joining: buildRankedAnonymousLeaderboard(publicTyped, "since_joining").rows,
+        this_month: buildRankedAnonymousLeaderboard(publicTyped, "this_month").rows,
+        this_year: buildRankedAnonymousLeaderboard(publicTyped, "this_year").rows
+      };
+      res.json({
+        success: true,
+        policy,
+        achievementCatalog: DEFAULT_ACHIEVEMENT_CATALOG.map((item) => ({
+          ...item,
+          threshold: policy.achievementThresholds[item.id] ?? item.threshold
+        })),
+        subscriptionOverview: {
+          totalVerifiedRevenue,
+          verifiedPaymentsCount: records.filter((r) => r.status !== "refunded" && r.status !== "reversed").length,
+          monthlyRevenue,
+          yearlyRevenue,
+          totalRefunds,
+          pendingApprovalsCount: pendingSubTxs.length,
+          planBreakdown
+        },
+        pendingSubscriptionTransactions: pendingSubTxs,
+        bronzeSupportReserve: reserve,
+        ledgerEntries: [...ledgerEntries].sort(
+          (a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || ""))
+        ),
+        grants: [...grants].sort(
+          (a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+        ),
+        eligibleBronzeMembersCount: bronzeEligibleMembers.length,
+        contributionRecords: [...records].sort(
+          (a, b) => String(b.verifiedAt || "").localeCompare(String(a.verifiedAt || ""))
+        ),
+        members: enrichedMembers.sort((a, b) => b.lifetimeVerifiedAmount - a.lifetimeVerifiedAmount),
+        leaderboards,
+        migrations: [...migrations].sort(
+          (a, b) => String(b.executedAt || "").localeCompare(String(a.executedAt || ""))
+        ),
+        legacyStats: {
+          legacyTransactionsCount: allSubTxs.length,
+          legacySubscriptionFundsCount: legacySubFunds.length
+        }
+      });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/verify-transaction",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const txId = String(req.body?.txId || "").trim();
+      const notes = String(req.body?.notes || "Verified by Clearing Desk").trim().slice(0, 500);
+      if (!txId) {
+        return res.status(400).json({ success: false, error: "txId is required." });
+      }
+      const [txDoc, existingRecord, policy, reserve] = await Promise.all([
+        getDoc("transactions", txId, idToken),
+        getDoc("contribution_records", txId, idToken).catch(() => null),
+        getPolicy(idToken),
+        getReserveSummary(idToken)
+      ]);
+      if (!txDoc || txDoc.type !== "subscription") {
+        return res.status(404).json({ success: false, error: "Subscription transaction not found." });
+      }
+      if (existingRecord || txDoc.status === "confirmed") {
+        return res.status(409).json({
+          success: false,
+          error: "This subscription payment has already been verified and allocated."
+        });
+      }
+      if (txDoc.status === "rejected" || txDoc.status === "cancelled" || txDoc.status === "refunded") {
+        return res.status(400).json({
+          success: false,
+          error: `Cannot verify a ${txDoc.status} transaction.`
+        });
+      }
+      const uid = String(txDoc.userId || "");
+      const [userDoc, memberDoc, existingFunds, existingReserves] = await Promise.all([
+        getDoc("users", uid, idToken),
+        getDoc("contribution_members", uid, idToken).catch(() => null),
+        getDoc("system_controls", "funds", idToken).catch(() => null),
+        getDoc("system_controls", "reserves", idToken).catch(() => null)
+      ]);
+      if (!userDoc) {
+        return res.status(404).json({ success: false, error: "Member account record missing." });
+      }
+      const now = /* @__PURE__ */ new Date();
+      const nowIso = now.toISOString();
+      const period = getPeriodKeys(now);
+      const grossAmount = roundMoney(Number(txDoc.amount) || 0);
+      const tier = String(txDoc.subscriptionTier || "bronze").toLowerCase();
+      const months = Number(txDoc.subscriptionMonths) || 1;
+      const pricing = computeCanonicalPackagePrice(tier, months, true);
+      const contributableAmount = grossAmount <= 0 ? 0 : policy.lateBufferIncludedInContribution ? grossAmount : Math.min(grossAmount, pricing.netSubscriptionFee || grossAmount);
+      const split = calculateAllocationSplit(contributableAmount, policy);
+      let expiresAt = /* @__PURE__ */ new Date();
+      if (userDoc.subscriptionStatus === "active" && userDoc.subscriptionExpiresAt) {
+        const currentExp = new Date(userDoc.subscriptionExpiresAt);
+        if (currentExp > now) expiresAt = currentExp;
+      }
+      expiresAt.setDate(expiresAt.getDate() + months * 30);
+      let baseLimit = tier === "gold" ? 2500 : tier === "silver" ? 1500 : 500;
+      const nextStreak = (Number(userDoc.continuousSubscriptionMonths) || 0) + months;
+      if (nextStreak >= 3) baseLimit += 500;
+      const cleanMemoId = txDoc.memoId || `TUT-MEMO-${Math.floor(1e5 + Math.random() * 9e5)}`;
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const writes = [
+        makeUpdateWrite("users", uid, {
+          ...userDoc,
+          subscriptionTier: tier,
+          subscriptionStatus: "active",
+          subscriptionExpiresAt: expiresAt.toISOString(),
+          continuousSubscriptionMonths: nextStreak,
+          borrowingLimit: baseLimit,
+          lastSubscriptionPaidAt: nowIso,
+          updatedAt: nowIso
+        }),
+        makeUpdateWrite("transactions", txId, {
+          ...txDoc,
+          status: "confirmed",
+          memoId: cleanMemoId,
+          exactAmount: grossAmount,
+          decidedBy: adminEmail,
+          decidedAt: nowIso,
+          adminNotes: `${txDoc.adminNotes || ""}
+[${now.toLocaleDateString()}] Verified by ${adminEmail}: ${notes}`.trim(),
+          updatedAt: nowIso
+        })
+      ];
+      if (contributableAmount > 0) {
+        const member = await ensureContributionMember(uid, idToken, memberDoc);
+        const updatedMember = {
+          ...member,
+          lifetimeVerifiedAmount: roundMoney(member.lifetimeVerifiedAmount + contributableAmount),
+          monthlyVerifiedAmount: roundMoney(member.monthlyVerifiedAmount + contributableAmount),
+          yearlyVerifiedAmount: roundMoney(member.yearlyVerifiedAmount + contributableAmount),
+          bronzeSupportAllocatedTotal: roundMoney(member.bronzeSupportAllocatedTotal + split.bronzeSupportAmount),
+          recentGrowthAmount: roundMoney(member.recentGrowthAmount + contributableAmount),
+          verifiedTxCount: member.verifiedTxCount + 1,
+          consecutiveMonths: member.consecutiveMonths + months,
+          currentMonthKey: period.monthKey,
+          currentYearKey: period.yearKey,
+          updatedAt: nowIso
+        };
+        updatedMember.unlockedAchievements = evaluateAchievements(
+          {
+            verifiedTxCount: updatedMember.verifiedTxCount,
+            consecutiveMonths: updatedMember.consecutiveMonths,
+            lifetimeVerifiedAmount: updatedMember.lifetimeVerifiedAmount
+          },
+          policy
+        );
+        const contribRecord = {
+          recordId: txId,
+          idempotencyKey: txId,
+          sourceTxId: txId,
+          userId: uid,
+          publicAlias: updatedMember.publicAlias,
+          plan: tier,
+          durationMonths: months,
+          grossAmount,
+          refundedAmount: 0,
+          netVerifiedAmount: contributableAmount,
+          allocationPercent: split.allocationPercent,
+          bronzeSupportAmount: split.bronzeSupportAmount,
+          lendingReserveAmount: roundMoney(grossAmount - split.bronzeSupportAmount),
+          paymentMethod: String(txDoc.method || "Bkash"),
+          paymentRef: String(txDoc.transactionId || cleanMemoId),
+          status: "verified",
+          isHistorical: false,
+          reconciledForReserve: true,
+          verifiedAt: nowIso,
+          monthKey: period.monthKey,
+          yearKey: period.yearKey,
+          updatedAt: nowIso
+        };
+        const balanceBefore = reserve.availableBalance;
+        const nextReserve = {
+          ...reserve,
+          totalAllocations: roundMoney(reserve.totalAllocations + split.bronzeSupportAmount),
+          availableBalance: 0,
+          updatedAt: nowIso,
+          updatedBy: adminEmail
+        };
+        nextReserve.availableBalance = computeReserveBalance(nextReserve);
+        const ledgerId = `bsl_alloc_${txId}`;
+        const ledgerEntry = {
+          entryId: ledgerId,
+          type: "allocation",
+          amount: split.bronzeSupportAmount,
+          signedDelta: split.bronzeSupportAmount,
+          balanceBefore,
+          balanceAfter: nextReserve.availableBalance,
+          referenceId: txId,
+          sourceTxId: txId,
+          reason: `Admin verified ${tier.toUpperCase()} (${months}M) payment allocation (${split.allocationPercent}%)`,
+          actorUid: tokenUser.localId,
+          actorEmail: adminEmail,
+          timestamp: nowIso
+        };
+        const lendingShare = roundMoney(grossAmount - split.bronzeSupportAmount);
+        writes.push(
+          makeUpdateWrite("contribution_records", txId, contribRecord, { exists: false }),
+          makeUpdateWrite("contribution_members", uid, updatedMember),
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite("bronze_support_ledger", ledgerId, ledgerEntry, { exists: false }),
+          makeUpdateWrite("system_controls", "funds", {
+            ...existingFunds || {},
+            personalFund: roundMoney((Number(existingFunds?.personalFund) || 0) + lendingShare),
+            subscriptionFund: roundMoney((Number(existingFunds?.subscriptionFund) || 0) + lendingShare),
+            updatedAt: now
+          }),
+          makeUpdateWrite("system_controls", "reserves", {
+            ...existingReserves || {},
+            primaryTarget: roundMoney((Number(existingReserves?.primaryTarget) || 0) + lendingShare),
+            updatedAt: nowIso
+          })
+        );
+        if (!updatedMember.optedOut) {
+          writes.push(
+            makeUpdateWrite(
+              "contribution_public_leaderboard",
+              updatedMember.publicAliasDocId,
+              toPublicLeaderboardDoc(updatedMember)
+            )
+          );
+        }
+      }
+      writes.push(
+        makeUpdateWrite("audit_logs", `aud_verify_${txId}_${Date.now()}`, {
+          timestamp: now,
+          actorEmail: adminEmail,
+          actorName: "Administrator",
+          action: "ADMIN_VERIFIED_SUBSCRIPTION_CONTRIBUTION",
+          details: `Verified subscription tx ${txId} (\u09F3${grossAmount}) -> Contribution \u09F3${contributableAmount}, Bronze Reserve +\u09F3${split.bronzeSupportAmount}.`,
+          severity: "info"
+        })
+      );
+      await commitWrites(writes, idToken);
+      res.json({
+        success: true,
+        txId,
+        memoId: cleanMemoId,
+        verifiedContribution: contributableAmount,
+        bronzeReserveAdded: split.bronzeSupportAmount
+      });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/refund",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const recordId = String(req.body?.recordId || "").trim();
+      const refundAmount = roundMoney(Number(req.body?.refundAmount) || 0);
+      const reason = String(req.body?.reason || "").trim();
+      const creditWalletBalance = Boolean(req.body?.creditWalletBalance);
+      if (!recordId || refundAmount <= 0 || reason.length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: "Valid recordId, positive refundAmount, and clear reason are required."
+        });
+      }
+      const [recordDoc, policy, reserve] = await Promise.all([
+        getDoc("contribution_records", recordId, idToken),
+        getPolicy(idToken),
+        getReserveSummary(idToken)
+      ]);
+      if (!recordDoc) {
+        return res.status(404).json({ success: false, error: "Contribution record not found." });
+      }
+      const currentNet = roundMoney(Number(recordDoc.netVerifiedAmount) || 0);
+      if (currentNet <= 0 || recordDoc.status === "refunded" || recordDoc.status === "reversed") {
+        return res.status(409).json({ success: false, error: "This contribution has already been fully refunded." });
+      }
+      if (refundAmount > currentNet) {
+        return res.status(400).json({
+          success: false,
+          error: `Refund amount (\u09F3${refundAmount}) exceeds remaining net verified contribution (\u09F3${currentNet}).`
+        });
+      }
+      const uid = String(recordDoc.userId);
+      const isFullRefund = roundMoney(currentNet - refundAmount) <= 0;
+      const newNet = isFullRefund ? 0 : roundMoney(currentNet - refundAmount);
+      const newRefundedTotal = roundMoney((Number(recordDoc.refundedAmount) || 0) + refundAmount);
+      const currentBronzeRemaining = roundMoney(Number(recordDoc.bronzeSupportAmount) || 0);
+      const ratio = currentNet > 0 ? Math.min(1, refundAmount / currentNet) : 1;
+      const bronzeReversal = currentBronzeRemaining > 0 ? isFullRefund ? currentBronzeRemaining : Math.min(currentBronzeRemaining, roundMoney(currentBronzeRemaining * ratio)) : 0;
+      const remainingBronze = roundMoney(Math.max(0, currentBronzeRemaining - bronzeReversal));
+      if (bronzeReversal > reserve.availableBalance) {
+        return res.status(409).json({
+          success: false,
+          error: `Insufficient available Bronze Support Reserve (\u09F3${reserve.availableBalance.toLocaleString()}) to reverse \u09F3${bronzeReversal.toLocaleString()}. Add reserve adjustment or settle grant deficit first.`
+        });
+      }
+      const now = /* @__PURE__ */ new Date();
+      const nowIso = now.toISOString();
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const [txDoc, userDoc, memberDoc] = await Promise.all([
+        recordDoc.sourceTxId ? getDoc("transactions", String(recordDoc.sourceTxId), idToken).catch(() => null) : Promise.resolve(null),
+        getDoc("users", uid, idToken).catch(() => null),
+        getDoc("contribution_members", uid, idToken).catch(() => null)
+      ]);
+      const updatedRecord = {
+        ...recordDoc,
+        refundedAmount: newRefundedTotal,
+        netVerifiedAmount: newNet,
+        bronzeSupportAmount: remainingBronze,
+        status: isFullRefund ? "refunded" : "partially_refunded",
+        refundReason: reason,
+        updatedAt: nowIso
+      };
+      const ledgerType = isFullRefund ? "full_refund" : "partial_refund";
+      const balanceBefore = reserve.availableBalance;
+      const nextReserve = {
+        ...reserve,
+        totalRefundsReversed: roundMoney(reserve.totalRefundsReversed + bronzeReversal),
+        availableBalance: 0,
+        updatedAt: nowIso,
+        updatedBy: adminEmail
+      };
+      nextReserve.availableBalance = computeReserveBalance(nextReserve);
+      const writes = [makeUpdateWrite("contribution_records", recordId, updatedRecord)];
+      if (bronzeReversal > 0) {
+        const ledgerId = `bsl_ref_${recordId}_${Date.now()}`;
+        writes.push(
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite(
+            "bronze_support_ledger",
+            ledgerId,
+            {
+              entryId: ledgerId,
+              type: ledgerType,
+              amount: bronzeReversal,
+              signedDelta: -bronzeReversal,
+              balanceBefore,
+              balanceAfter: nextReserve.availableBalance,
+              referenceId: recordId,
+              sourceTxId: recordDoc.sourceTxId || recordId,
+              reason: `${isFullRefund ? "Full" : "Partial"} subscription refund: ${reason}`,
+              actorUid: tokenUser.localId,
+              actorEmail: adminEmail,
+              timestamp: nowIso
+            },
+            { exists: false }
+          )
+        );
+      }
+      if (txDoc) {
+        writes.push(
+          makeUpdateWrite("transactions", txDoc.id, {
+            ...txDoc,
+            status: isFullRefund ? "refunded" : "partially_refunded",
+            refundedAmount: newRefundedTotal,
+            refundReason: reason,
+            refundedAt: nowIso,
+            refundedBy: adminEmail,
+            updatedAt: nowIso
+          })
+        );
+      }
+      if (userDoc) {
+        const nextUserUpdates = { ...userDoc, updatedAt: nowIso };
+        if (creditWalletBalance) {
+          nextUserUpdates.totalDeposit = roundMoney((Number(userDoc.totalDeposit) || 0) + refundAmount);
+        }
+        if (isFullRefund && String(userDoc.subscriptionTier || "").toLowerCase() === String(recordDoc.plan || "").toLowerCase()) {
+          nextUserUpdates.subscriptionTier = "bronze";
+          nextUserUpdates.borrowingLimit = 500;
+        }
+        writes.push(makeUpdateWrite("users", uid, nextUserUpdates));
+      }
+      const baseMember = await ensureContributionMember(uid, idToken, memberDoc);
+      const allRecordsForMember = await runStructuredQuery("contribution_records", idToken, [
+        { field: "userId", op: "EQUAL", value: uid }
+      ]);
+      const patchedRecords = allRecordsForMember.map((r) => r.id === recordId ? updatedRecord : r);
+      const nowPeriod = getPeriodKeys(now);
+      const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1e3;
+      let life = 0;
+      let mon = 0;
+      let yr = 0;
+      let brTot = 0;
+      let growth = 0;
+      let cnt = 0;
+      const mSet = /* @__PURE__ */ new Set();
+      let firstMonth = nowPeriod.monthKey;
+      for (const r of patchedRecords) {
+        const netVal = Math.max(0, roundMoney(Number(r.netVerifiedAmount) || 0));
+        if (r.status === "refunded" || r.status === "reversed" || netVal <= 0) continue;
+        cnt += 1;
+        life = roundMoney(life + netVal);
+        brTot = roundMoney(brTot + Math.max(0, roundMoney(Number(r.bronzeSupportAmount) || 0)));
+        const mk = String(r.monthKey || getPeriodKeys(r.verifiedAt).monthKey);
+        const yk = String(r.yearKey || getPeriodKeys(r.verifiedAt).yearKey);
+        mSet.add(mk);
+        if (mk < firstMonth) firstMonth = mk;
+        if (yk === nowPeriod.yearKey) yr = roundMoney(yr + netVal);
+        if (mk === nowPeriod.monthKey) mon = roundMoney(mon + netVal);
+        const vt = new Date(r.verifiedAt || "").getTime();
+        if (!isNaN(vt) && vt >= thirtyDaysAgoMs) growth = roundMoney(growth + netVal);
+      }
+      const nextMember = {
+        ...baseMember,
+        lifetimeVerifiedAmount: life,
+        monthlyVerifiedAmount: mon,
+        yearlyVerifiedAmount: yr,
+        bronzeSupportAllocatedTotal: brTot,
+        recentGrowthAmount: growth,
+        verifiedTxCount: cnt,
+        consecutiveMonths: mSet.size,
+        currentMonthKey: nowPeriod.monthKey,
+        currentYearKey: nowPeriod.yearKey,
+        activeSinceMonth: cnt > 0 ? firstMonth : nowPeriod.monthKey,
+        unlockedAchievements: evaluateAchievements(
+          { verifiedTxCount: cnt, consecutiveMonths: mSet.size, lifetimeVerifiedAmount: life },
+          policy
+        ),
+        updatedAt: nowIso
+      };
+      writes.push(makeUpdateWrite("contribution_members", uid, nextMember));
+      if (nextMember.optedOut || nextMember.lifetimeVerifiedAmount <= 0) {
+        writes.push(makeDeleteWrite("contribution_public_leaderboard", nextMember.publicAliasDocId));
+      } else {
+        writes.push(
+          makeUpdateWrite(
+            "contribution_public_leaderboard",
+            nextMember.publicAliasDocId,
+            toPublicLeaderboardDoc(nextMember)
+          )
+        );
+      }
+      writes.push(
+        makeUpdateWrite("audit_logs", `aud_refund_${recordId}_${Date.now()}`, {
+          timestamp: now,
+          actorEmail: adminEmail,
+          actorName: "Administrator",
+          action: isFullRefund ? "SUBSCRIPTION_FULL_REFUND" : "SUBSCRIPTION_PARTIAL_REFUND",
+          details: `Refunded \u09F3${refundAmount} on record ${recordId}. Bronze Reserve reversed: \u09F3${bronzeReversal}. Reason: ${reason}`,
+          severity: "warning"
+        })
+      );
+      await commitWrites(writes, idToken);
+      res.json({
+        success: true,
+        record: updatedRecord,
+        bronzeReversal,
+        availableReserveBalance: nextReserve.availableBalance
+      });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/bronze-reserve/expenditure",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const amount = roundMoney(Number(req.body?.amount) || 0);
+      const category = String(req.body?.category || "membership_subsidy");
+      const description = String(req.body?.description || "").trim();
+      const beneficiaryUid = req.body?.beneficiaryUid ? String(req.body.beneficiaryUid).trim() : void 0;
+      const validCats = ["membership_subsidy", "emergency_waiver", "fee_relief", "onboarding_support"];
+      if (!validCats.includes(category) || amount <= 0 || description.length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: "Valid category, positive amount, and expenditure description are required."
+        });
+      }
+      const reserve = await getReserveSummary(idToken);
+      if (amount > reserve.availableBalance) {
+        return res.status(409).json({
+          success: false,
+          error: `Requested expenditure (\u09F3${amount}) exceeds Bronze Support Reserve available balance (\u09F3${reserve.availableBalance}).`
+        });
+      }
+      let beneficiaryAlias = "General Bronze Pool";
+      if (beneficiaryUid) {
+        const bMember = await getDoc("contribution_members", beneficiaryUid, idToken).catch(() => null);
+        beneficiaryAlias = bMember?.publicAlias || deriveAnonymousIdentity(beneficiaryUid).publicAlias;
+      }
+      const now = /* @__PURE__ */ new Date();
+      const nowIso = now.toISOString();
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const grantId = `bsg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const ledgerEntryId = `bsl_exp_${grantId}`;
+      const balanceBefore = reserve.availableBalance;
+      const nextReserve = {
+        ...reserve,
+        totalExpenditures: roundMoney(reserve.totalExpenditures + amount),
+        availableBalance: 0,
+        updatedAt: nowIso,
+        updatedBy: adminEmail
+      };
+      nextReserve.availableBalance = computeReserveBalance(nextReserve);
+      const grant = {
+        grantId,
+        ...beneficiaryUid ? { beneficiaryUid } : {},
+        beneficiaryAlias,
+        category,
+        amount,
+        description,
+        approvedBy: adminEmail,
+        ledgerEntryId,
+        createdAt: nowIso
+      };
+      const ledgerEntry = {
+        entryId: ledgerEntryId,
+        type: "expenditure",
+        amount,
+        signedDelta: -amount,
+        balanceBefore,
+        balanceAfter: nextReserve.availableBalance,
+        referenceId: grantId,
+        reason: `[${category}] ${description}`,
+        actorUid: tokenUser.localId,
+        actorEmail: adminEmail,
+        timestamp: nowIso
+      };
+      await commitWrites(
+        [
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite("bronze_support_grants", grantId, grant, { exists: false }),
+          makeUpdateWrite("bronze_support_ledger", ledgerEntryId, ledgerEntry, { exists: false }),
+          makeUpdateWrite("audit_logs", `aud_exp_${grantId}`, {
+            timestamp: now,
+            actorEmail: adminEmail,
+            actorName: "Administrator",
+            action: "BRONZE_SUPPORT_EXPENDITURE",
+            details: `Disbursed \u09F3${amount} (${category}) from Bronze Support Reserve. Remaining balance: \u09F3${nextReserve.availableBalance}. Reason: ${description}`,
+            severity: "info"
+          })
+        ],
+        idToken
+      );
+      res.json({ success: true, grant, reserve: nextReserve });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/bronze-reserve/adjust",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const mode = String(req.body?.mode || "credit");
+      const amount = roundMoney(Number(req.body?.amount) || 0);
+      const reason = String(req.body?.reason || "").trim();
+      if (amount <= 0 || reason.length < 5) {
+        return res.status(400).json({
+          success: false,
+          error: "Positive amount and an audit reason (min 5 chars) are required."
+        });
+      }
+      const reserve = await getReserveSummary(idToken);
+      const now = /* @__PURE__ */ new Date();
+      const nowIso = now.toISOString();
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const balanceBefore = reserve.availableBalance;
+      const nextReserve = {
+        ...reserve,
+        updatedAt: nowIso,
+        updatedBy: adminEmail
+      };
+      let signedDelta = amount;
+      if (mode === "set_opening") {
+        const diff = roundMoney(amount - reserve.openingBalance);
+        nextReserve.openingBalance = amount;
+        signedDelta = diff;
+      } else if (mode === "debit") {
+        if (amount > reserve.availableBalance) {
+          return res.status(409).json({
+            success: false,
+            error: `Cannot debit \u09F3${amount}: available Bronze Support Reserve is only \u09F3${reserve.availableBalance}.`
+          });
+        }
+        nextReserve.totalAdjustments = roundMoney(reserve.totalAdjustments - amount);
+        signedDelta = -amount;
+      } else {
+        nextReserve.totalAdjustments = roundMoney(reserve.totalAdjustments + amount);
+        signedDelta = amount;
+      }
+      nextReserve.availableBalance = computeReserveBalance(nextReserve);
+      if (nextReserve.availableBalance < 0) {
+        return res.status(409).json({ success: false, error: "Resulting reserve balance cannot be negative." });
+      }
+      const entryId = `bsl_adj_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+      await commitWrites(
+        [
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite(
+            "bronze_support_ledger",
+            entryId,
+            {
+              entryId,
+              type: "adjustment",
+              amount,
+              signedDelta,
+              balanceBefore,
+              balanceAfter: nextReserve.availableBalance,
+              referenceId: entryId,
+              reason: `[${mode.toUpperCase()}] ${reason}`,
+              actorUid: tokenUser.localId,
+              actorEmail: adminEmail,
+              timestamp: nowIso
+            },
+            { exists: false }
+          ),
+          makeUpdateWrite("audit_logs", `aud_${entryId}`, {
+            timestamp: now,
+            actorEmail: adminEmail,
+            actorName: "Administrator",
+            action: "BRONZE_RESERVE_ADJUSTMENT",
+            details: `Adjusted Bronze Support Reserve (${mode}) by ${signedDelta >= 0 ? "+" : ""}\u09F3${signedDelta}. New balance: \u09F3${nextReserve.availableBalance}. Reason: ${reason}`,
+            severity: "warning"
+          })
+        ],
+        idToken
+      );
+      res.json({ success: true, reserve: nextReserve });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/policy",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const bronzePct = Number(req.body?.bronzeSupportAllocationPercent);
+      if (!Number.isFinite(bronzePct) || bronzePct < 0 || bronzePct > 100) {
+        return res.status(400).json({
+          success: false,
+          error: "Bronze Support allocation percentage must be between 0% and 100%."
+        });
+      }
+      const nextPolicy = normalizeContributionPolicy({
+        ...req.body,
+        bronzeSupportAllocationPercent: roundMoney(bronzePct),
+        lendingPoolAllocationPercent: roundMoney(100 - bronzePct),
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        updatedBy: tokenUser.email || "admin@tut.org"
+      });
+      const now = /* @__PURE__ */ new Date();
+      await commitWrites(
+        [
+          makeUpdateWrite("contribution_settings", "policy", nextPolicy),
+          makeUpdateWrite("audit_logs", `aud_policy_${Date.now()}`, {
+            timestamp: now,
+            actorEmail: tokenUser.email || "admin@tut.org",
+            actorName: "Administrator",
+            action: "CONTRIBUTION_POLICY_UPDATED",
+            details: `Updated allocation split: ${nextPolicy.bronzeSupportAllocationPercent}% Bronze Support Reserve / ${nextPolicy.lendingPoolAllocationPercent}% Lending Pool. Achievement thresholds updated.`,
+            severity: "info"
+          })
+        ],
+        idToken
+      );
+      res.json({ success: true, policy: nextPolicy });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/member-visibility",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const targetUid = String(req.body?.uid || "").trim();
+      const optedOut = Boolean(req.body?.optedOut);
+      if (!targetUid) {
+        return res.status(400).json({ success: false, error: "Target member uid required." });
+      }
+      const [memberDoc, policy] = await Promise.all([
+        getDoc("contribution_members", targetUid, idToken).catch(() => null),
+        getPolicy(idToken)
+      ]);
+      const baseMember = await ensureContributionMember(targetUid, idToken, memberDoc);
+      const updatedMember = await recomputeMemberTotalsFromRecords(targetUid, idToken, policy, {
+        ...baseMember,
+        optedOut
+      });
+      const writes = [
+        makeUpdateWrite("contribution_members", targetUid, updatedMember),
+        makeUpdateWrite("audit_logs", `aud_vis_${targetUid.slice(0, 8)}_${Date.now()}`, {
+          timestamp: /* @__PURE__ */ new Date(),
+          actorEmail: tokenUser.email || "admin@tut.org",
+          actorName: "Administrator",
+          action: "CONTRIBUTION_VISIBILITY_UPDATED",
+          details: `Admin updated leaderboard visibility for ${updatedMember.publicAlias} (optedOut=${optedOut}).`,
+          severity: "info"
+        })
+      ];
+      if (optedOut || updatedMember.lifetimeVerifiedAmount <= 0) {
+        writes.push(makeDeleteWrite("contribution_public_leaderboard", updatedMember.publicAliasDocId));
+      } else {
+        writes.push(
+          makeUpdateWrite(
+            "contribution_public_leaderboard",
+            updatedMember.publicAliasDocId,
+            toPublicLeaderboardDoc(updatedMember)
+          )
+        );
+      }
+      await commitWrites(writes, idToken);
+      res.json({ success: true, member: updatedMember });
+    })
+  );
+  const buildMigrationClassification = async (idToken, reconciledCashBudget) => {
+    const [policy, txs, subFunds, existingRecords, users] = await Promise.all([
+      getPolicy(idToken),
+      runStructuredQuery("transactions", idToken, [{ field: "type", op: "EQUAL", value: "subscription" }], 1e3),
+      listCollection("subscription_funds", idToken, 1e3),
+      listCollection("contribution_records", idToken, 1200),
+      listCollection("users", idToken, 800)
+    ]);
+    const userSet = new Set(users.map((u) => u.id));
+    const existingSourceIds = new Set(existingRecords.map((r) => String(r.sourceTxId || r.id)));
+    const existingRefSigs = new Set(
+      existingRecords.map(
+        (r) => `${r.userId}|${roundMoney(Number(r.grossAmount) || 0)}|${String(r.paymentRef || "").toUpperCase()}`
+      )
+    );
+    const seenInBatchSigs = /* @__PURE__ */ new Set();
+    const items = [];
+    for (const tx of txs) {
+      const uid = String(tx.userId || "").trim();
+      const amount = roundMoney(Number(tx.amount) || 0);
+      const status = String(tx.status || "").toLowerCase();
+      const ref = String(tx.transactionId || tx.memoId || tx.id).trim();
+      const origDate = String(tx.approvedAt || tx.decidedAt || tx.timestamp || tx.createdAt || (/* @__PURE__ */ new Date()).toISOString());
+      const plan = String(tx.subscriptionTier || "bronze").toLowerCase();
+      const sig = `${uid}|${amount}|${ref.toUpperCase()}`;
+      if (!uid || !userSet.has(uid) || !Number.isFinite(amount) || amount < 0) {
+        items.push({
+          sourceCollection: "transactions",
+          sourceDocId: tx.id,
+          userId: uid || "UNKNOWN",
+          plan,
+          amount,
+          paymentMethod: String(tx.method || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status || "unknown",
+          classification: "unresolved",
+          reason: !uid || !userSet.has(uid) ? "Referenced member does not exist in users ledger." : "Invalid amount.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      if (existingSourceIds.has(tx.id) || existingRefSigs.has(sig) || seenInBatchSigs.has(sig)) {
+        items.push({
+          sourceCollection: "transactions",
+          sourceDocId: tx.id,
+          userId: uid,
+          plan,
+          amount,
+          paymentMethod: String(tx.method || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status,
+          classification: "duplicated",
+          reason: existingSourceIds.has(tx.id) || existingRefSigs.has(sig) ? "Already imported into contribution_records." : "Duplicate reference inside legacy history.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      if (amount <= 0 || plan === "bronze") {
+        items.push({
+          sourceCollection: "transactions",
+          sourceDocId: tx.id,
+          userId: uid,
+          plan,
+          amount,
+          paymentMethod: String(tx.method || "Free Tier"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status,
+          classification: "skipped",
+          reason: "Free Bronze membership (\u09F30) \u2014 no financial contribution or reserve cash.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      if (status !== "confirmed" && status !== "approved" && status !== "settled") {
+        items.push({
+          sourceCollection: "transactions",
+          sourceDocId: tx.id,
+          userId: uid,
+          plan,
+          amount,
+          paymentMethod: String(tx.method || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status,
+          classification: "skipped",
+          reason: `Payment status is '${status}' \u2014 unverified/cancelled/refunded records are excluded.`,
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      seenInBatchSigs.add(sig);
+      const pricing = computeCanonicalPackagePrice(plan, Number(tx.subscriptionMonths) || 1, true);
+      const creditAmount = policy.lateBufferIncludedInContribution ? amount : Math.min(amount, pricing.netSubscriptionFee || amount);
+      const theoreticalSplit = calculateAllocationSplit(creditAmount, policy);
+      items.push({
+        sourceCollection: "transactions",
+        sourceDocId: tx.id,
+        userId: uid,
+        plan,
+        amount: creditAmount,
+        paymentMethod: String(tx.method || "Legacy"),
+        paymentRef: ref,
+        originalDate: origDate,
+        originalStatus: status,
+        classification: "importable",
+        reason: "Verified legacy paid subscription ready for historical contribution credit.",
+        historicalCreditEligible: true,
+        theoreticalBronzeAllocation: theoreticalSplit.bronzeSupportAmount,
+        reconciledBronzeAllocation: 0
+      });
+    }
+    for (const sf of subFunds) {
+      const uid = String(sf.userId || "").trim();
+      const amount = roundMoney(Number(sf.amount) || 0);
+      const status = String(sf.status || "").toLowerCase();
+      const ref = String(sf.transactionId || sf.memoId || sf.id).trim();
+      const origDate = String(sf.createdAt || sf.timestamp || (/* @__PURE__ */ new Date()).toISOString());
+      const plan = String(sf.tier || "bronze").toLowerCase();
+      const sig = `${uid}|${amount}|${ref.toUpperCase()}`;
+      if (existingRefSigs.has(sig) || seenInBatchSigs.has(sig) || existingSourceIds.has(`sf_${sf.id}`)) {
+        items.push({
+          sourceCollection: "subscription_funds",
+          sourceDocId: sf.id,
+          userId: uid || "UNKNOWN",
+          plan,
+          amount,
+          paymentMethod: String(sf.paymentMethod || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status,
+          classification: "duplicated",
+          reason: "Matches transaction already queued or imported from transactions collection.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      if (!uid || !userSet.has(uid) || amount <= 0 || status !== "confirmed") {
+        items.push({
+          sourceCollection: "subscription_funds",
+          sourceDocId: sf.id,
+          userId: uid || "UNKNOWN",
+          plan,
+          amount,
+          paymentMethod: String(sf.paymentMethod || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status || "unverified",
+          classification: amount <= 0 ? "skipped" : "unresolved",
+          reason: amount <= 0 ? "Zero-value entry skipped." : !uid || !userSet.has(uid) ? "Missing member reference." : "Legacy subscription_funds entry lacks confirmed ledger status; manual reconciliation required.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      if (!sf.transactionId && !sf.memoId) {
+        items.push({
+          sourceCollection: "subscription_funds",
+          sourceDocId: sf.id,
+          userId: uid,
+          plan,
+          amount,
+          paymentMethod: String(sf.paymentMethod || "Unknown"),
+          paymentRef: ref,
+          originalDate: origDate,
+          originalStatus: status,
+          classification: "unresolved",
+          reason: "Missing payment transaction reference/memoId for independent reconciliation.",
+          historicalCreditEligible: false,
+          theoreticalBronzeAllocation: 0,
+          reconciledBronzeAllocation: 0
+        });
+        continue;
+      }
+      seenInBatchSigs.add(sig);
+      const creditAmount = policy.lateBufferIncludedInContribution ? amount : Math.max(0, roundMoney(amount - (Number(sf.lateBuffer) || 0)));
+      const theoreticalSplit = calculateAllocationSplit(creditAmount, policy);
+      items.push({
+        sourceCollection: "subscription_funds",
+        sourceDocId: sf.id,
+        userId: uid,
+        plan,
+        amount: creditAmount,
+        paymentMethod: String(sf.paymentMethod || "Legacy"),
+        paymentRef: ref,
+        originalDate: origDate,
+        originalStatus: status,
+        classification: "importable",
+        reason: "Verified legacy subscription_funds record with valid reference.",
+        historicalCreditEligible: true,
+        theoreticalBronzeAllocation: theoreticalSplit.bronzeSupportAmount,
+        reconciledBronzeAllocation: 0
+      });
+    }
+    let remainingBudget = Math.max(0, roundMoney(reconciledCashBudget));
+    let historicalCreditTotal = 0;
+    let theoreticalReserveTotal = 0;
+    let reconciledReserveTotal = 0;
+    for (const item of items) {
+      if (item.classification === "importable") {
+        historicalCreditTotal = roundMoney(historicalCreditTotal + item.amount);
+        theoreticalReserveTotal = roundMoney(theoreticalReserveTotal + item.theoreticalBronzeAllocation);
+        if (remainingBudget > 0 && item.theoreticalBronzeAllocation > 0) {
+          const alloc = Math.min(remainingBudget, item.theoreticalBronzeAllocation);
+          item.reconciledBronzeAllocation = roundMoney(alloc);
+          remainingBudget = roundMoney(remainingBudget - alloc);
+          reconciledReserveTotal = roundMoney(reconciledReserveTotal + item.reconciledBronzeAllocation);
+        }
+      }
+    }
+    const report = {
+      runId: `mig_preview_${Date.now()}`,
+      status: "preview",
+      importedCount: items.filter((i) => i.classification === "importable").length,
+      skippedCount: items.filter((i) => i.classification === "skipped").length,
+      duplicatedCount: items.filter((i) => i.classification === "duplicated").length,
+      unresolvedCount: items.filter((i) => i.classification === "unresolved").length,
+      historicalCreditTotal,
+      theoreticalReserveTotal,
+      reconciledReserveTotal,
+      executedBy: "preview",
+      executedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      items
+    };
+    return { items, report, policy };
+  };
+  app2.post(
+    "/api/admin/contributions/migration/backup",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const [txs, subFunds, reserve, members] = await Promise.all([
+        runStructuredQuery("transactions", idToken, [{ field: "type", op: "EQUAL", value: "subscription" }], 1e3),
+        listCollection("subscription_funds", idToken, 1e3),
+        getReserveSummary(idToken),
+        listCollection("contribution_members", idToken, 500)
+      ]);
+      const backupId = `bkp_${Date.now()}`;
+      const snapshot = {
+        backupId,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+        createdBy: tokenUser.email || "admin@tut.org",
+        counts: {
+          transactions: txs.length,
+          subscription_funds: subFunds.length,
+          contribution_members: members.length
+        },
+        bronzeReserveBefore: reserve,
+        subscriptionTransactionIds: txs.map((t) => t.id),
+        subscriptionFundIds: subFunds.map((s) => s.id)
+      };
+      await commitWrites([makeUpdateWrite("contribution_backups", backupId, snapshot, { exists: false })], idToken);
+      res.json({ success: true, backup: snapshot });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/migration/preview",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const budget = Number(req.body?.reconciledReserveBudget) || 0;
+      const { report } = await buildMigrationClassification(caller.idToken, budget);
+      report.executedBy = caller.tokenUser.email || "admin@tut.org";
+      res.json({ success: true, report });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/migration/execute",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const budget = Math.max(0, roundMoney(Number(req.body?.reconciledReserveBudget) || 0));
+      if (budget > 0) {
+        const fundsDoc = await getDoc("system_controls", "funds", idToken).catch(() => null);
+        const personalFund = Number(fundsDoc?.personalFund) || 0;
+        if (personalFund > 0 && budget > personalFund) {
+          return res.status(409).json({
+            success: false,
+            error: `Reconciled reserve allocation (\u09F3${budget.toLocaleString()}) cannot exceed available Authority reserve fund (\u09F3${personalFund.toLocaleString()}).`
+          });
+        }
+      }
+      const [existingTxs, existingSubFunds, reserve, existingMembers, existingRecords] = await Promise.all([
+        runStructuredQuery("transactions", idToken, [{ field: "type", op: "EQUAL", value: "subscription" }], 1e3),
+        listCollection("subscription_funds", idToken, 1e3),
+        getReserveSummary(idToken),
+        listCollection("contribution_members", idToken, 500),
+        listCollection("contribution_records", idToken, 1200)
+      ]);
+      const { items, report, policy } = await buildMigrationClassification(idToken, budget);
+      const importable = items.filter((i) => i.classification === "importable");
+      const runId = `mig_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+      const backupId = `bkp_${runId}`;
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const writes = [
+        makeUpdateWrite(
+          "contribution_backups",
+          backupId,
+          {
+            backupId,
+            runId,
+            createdAt: nowIso,
+            createdBy: adminEmail,
+            bronzeReserveBefore: reserve,
+            legacyTxCount: existingTxs.length,
+            legacySubFundsCount: existingSubFunds.length
+          },
+          { exists: false }
+        )
+      ];
+      const memberDocMap = new Map(
+        existingMembers.map((m) => [m.id, m])
+      );
+      const recordsByUid = /* @__PURE__ */ new Map();
+      for (const r of existingRecords) {
+        const uid = String(r.userId);
+        if (!recordsByUid.has(uid)) recordsByUid.set(uid, []);
+        recordsByUid.get(uid).push(r);
+      }
+      const affectedUids = /* @__PURE__ */ new Set();
+      for (const item of importable) {
+        affectedUids.add(item.userId);
+        const recId = item.sourceCollection === "transactions" ? item.sourceDocId : `sf_${item.sourceDocId}`;
+        const pKeys = getPeriodKeys(item.originalDate);
+        const existingMem = memberDocMap.get(item.userId);
+        const memberAlias = existingMem?.publicAlias || deriveAnonymousIdentity(item.userId).publicAlias;
+        const record = {
+          recordId: recId,
+          idempotencyKey: recId,
+          sourceTxId: item.sourceCollection === "transactions" ? item.sourceDocId : `sf_${item.sourceDocId}`,
+          userId: item.userId,
+          publicAlias: memberAlias,
+          plan: item.plan,
+          durationMonths: 1,
+          grossAmount: item.amount,
+          refundedAmount: 0,
+          netVerifiedAmount: item.amount,
+          allocationPercent: item.reconciledBronzeAllocation > 0 ? roundMoney(item.reconciledBronzeAllocation / item.amount * 100) : 0,
+          bronzeSupportAmount: item.reconciledBronzeAllocation,
+          lendingReserveAmount: roundMoney(item.amount - item.reconciledBronzeAllocation),
+          paymentMethod: item.paymentMethod,
+          paymentRef: item.paymentRef,
+          status: "verified",
+          isHistorical: true,
+          reconciledForReserve: item.reconciledBronzeAllocation > 0,
+          migrationRunId: runId,
+          verifiedAt: new Date(item.originalDate).toISOString() || nowIso,
+          monthKey: pKeys.monthKey,
+          yearKey: pKeys.yearKey,
+          updatedAt: nowIso
+        };
+        writes.push(makeUpdateWrite("contribution_records", recId, record, { exists: false }));
+        if (!recordsByUid.has(item.userId)) recordsByUid.set(item.userId, []);
+        recordsByUid.get(item.userId).push(record);
+      }
+      const nowPeriod = getPeriodKeys(nowIso);
+      const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1e3;
+      for (const uid of affectedUids) {
+        const base = await ensureContributionMember(uid, idToken, memberDocMap.get(uid) || null);
+        const recs = recordsByUid.get(uid) || [];
+        let life = 0;
+        let mon = 0;
+        let yr = 0;
+        let brTot = 0;
+        let growth = 0;
+        let cnt = 0;
+        const mSet = /* @__PURE__ */ new Set();
+        let earliest = nowPeriod.monthKey;
+        for (const r of recs) {
+          const net = Math.max(0, roundMoney(Number(r.netVerifiedAmount) || 0));
+          if (r.status === "refunded" || r.status === "reversed" || net <= 0) continue;
+          cnt += 1;
+          life = roundMoney(life + net);
+          brTot = roundMoney(brTot + Math.max(0, roundMoney(Number(r.bronzeSupportAmount) || 0)));
+          const mk = String(r.monthKey || getPeriodKeys(r.verifiedAt).monthKey);
+          const yk = String(r.yearKey || getPeriodKeys(r.verifiedAt).yearKey);
+          mSet.add(mk);
+          if (mk < earliest) earliest = mk;
+          if (yk === nowPeriod.yearKey) yr = roundMoney(yr + net);
+          if (mk === nowPeriod.monthKey) mon = roundMoney(mon + net);
+          const vt = new Date(r.verifiedAt || "").getTime();
+          if (!isNaN(vt) && vt >= thirtyDaysAgoMs) growth = roundMoney(growth + net);
+        }
+        const updatedMember = {
+          ...base,
+          lifetimeVerifiedAmount: life,
+          monthlyVerifiedAmount: mon,
+          yearlyVerifiedAmount: yr,
+          bronzeSupportAllocatedTotal: brTot,
+          recentGrowthAmount: growth,
+          verifiedTxCount: cnt,
+          consecutiveMonths: mSet.size,
+          currentMonthKey: nowPeriod.monthKey,
+          currentYearKey: nowPeriod.yearKey,
+          activeSinceMonth: cnt > 0 ? earliest : nowPeriod.monthKey,
+          unlockedAchievements: evaluateAchievements(
+            { verifiedTxCount: cnt, consecutiveMonths: mSet.size, lifetimeVerifiedAmount: life },
+            policy
+          ),
+          updatedAt: nowIso
+        };
+        writes.push(makeUpdateWrite("contribution_members", uid, updatedMember));
+        if (!updatedMember.optedOut && updatedMember.lifetimeVerifiedAmount > 0) {
+          writes.push(
+            makeUpdateWrite(
+              "contribution_public_leaderboard",
+              updatedMember.publicAliasDocId,
+              toPublicLeaderboardDoc(updatedMember)
+            )
+          );
+        }
+      }
+      if (report.reconciledReserveTotal > 0) {
+        const balanceBefore = reserve.availableBalance;
+        const nextReserve = {
+          ...reserve,
+          historicalAllocations: roundMoney(reserve.historicalAllocations + report.reconciledReserveTotal),
+          availableBalance: 0,
+          updatedAt: nowIso,
+          updatedBy: adminEmail
+        };
+        nextReserve.availableBalance = computeReserveBalance(nextReserve);
+        const ledgerId = `bsl_hist_${runId}`;
+        writes.push(
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite(
+            "bronze_support_ledger",
+            ledgerId,
+            {
+              entryId: ledgerId,
+              type: "historical_allocation",
+              amount: report.reconciledReserveTotal,
+              signedDelta: report.reconciledReserveTotal,
+              balanceBefore,
+              balanceAfter: nextReserve.availableBalance,
+              referenceId: runId,
+              reason: `Reconciled historical allocation across ${importable.length} verified records`,
+              actorUid: tokenUser.localId,
+              actorEmail: adminEmail,
+              migrationRunId: runId,
+              timestamp: nowIso
+            },
+            { exists: false }
+          )
+        );
+      }
+      const finalReport = {
+        ...report,
+        runId,
+        status: "completed",
+        backupId,
+        executedBy: adminEmail,
+        executedAt: nowIso,
+        items: items.slice(0, 150)
+        // store bounded summary inside report doc
+      };
+      writes.push(makeUpdateWrite("contribution_migrations", runId, finalReport, { exists: false }));
+      writes.push(
+        makeUpdateWrite("audit_logs", `aud_mig_${runId}`, {
+          timestamp: /* @__PURE__ */ new Date(),
+          actorEmail: adminEmail,
+          actorName: "Administrator",
+          action: "HISTORICAL_CONTRIBUTION_MIGRATION",
+          details: `Migration ${runId}: imported=${finalReport.importedCount}, skipped=${finalReport.skippedCount}, duplicated=${finalReport.duplicatedCount}, unresolved=${finalReport.unresolvedCount}. Historical credit=\u09F3${finalReport.historicalCreditTotal}, Reconciled Reserve=\u09F3${finalReport.reconciledReserveTotal}.`,
+          severity: "info"
+        })
+      );
+      await commitWrites(writes, idToken);
+      res.json({ success: true, report: finalReport });
+    })
+  );
+  app2.post(
+    "/api/admin/contributions/migration/rollback",
+    safeAsync2(async (req, res) => {
+      const caller = await assertAdminCaller(req, res);
+      if (!caller) return;
+      const { idToken, tokenUser } = caller;
+      const runId = String(req.body?.runId || "").trim();
+      if (!runId) {
+        return res.status(400).json({ success: false, error: "runId is required." });
+      }
+      const [migDoc, policy, reserve] = await Promise.all([
+        getDoc("contribution_migrations", runId, idToken),
+        getPolicy(idToken),
+        getReserveSummary(idToken)
+      ]);
+      if (!migDoc) {
+        return res.status(404).json({ success: false, error: "Migration run not found." });
+      }
+      if (migDoc.status === "rolled_back") {
+        return res.status(409).json({ success: false, error: "Migration has already been rolled back." });
+      }
+      const migRecords = await runStructuredQuery("contribution_records", idToken, [
+        { field: "migrationRunId", op: "EQUAL", value: runId }
+      ]);
+      const reconciledReserveToReverse = roundMoney(Number(migDoc.reconciledReserveTotal) || 0);
+      if (reconciledReserveToReverse > reserve.availableBalance) {
+        return res.status(409).json({
+          success: false,
+          error: `Cannot rollback \u09F3${reconciledReserveToReverse}: current available Bronze Support Reserve is only \u09F3${reserve.availableBalance}.`
+        });
+      }
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const adminEmail = tokenUser.email || "admin@tut.org";
+      const writes = [];
+      const affectedUids = /* @__PURE__ */ new Set();
+      const deletedRecordIds = /* @__PURE__ */ new Set();
+      for (const r of migRecords) {
+        affectedUids.add(String(r.userId));
+        deletedRecordIds.add(r.id);
+        writes.push(makeDeleteWrite("contribution_records", r.id));
+      }
+      if (reconciledReserveToReverse > 0) {
+        const balanceBefore = reserve.availableBalance;
+        const nextReserve = {
+          ...reserve,
+          historicalAllocations: Math.max(0, roundMoney(reserve.historicalAllocations - reconciledReserveToReverse)),
+          availableBalance: 0,
+          updatedAt: nowIso,
+          updatedBy: adminEmail
+        };
+        nextReserve.availableBalance = computeReserveBalance(nextReserve);
+        const ledgerId = `bsl_rb_${runId}`;
+        writes.push(
+          makeUpdateWrite("bronze_support_reserve", "main", nextReserve),
+          makeUpdateWrite(
+            "bronze_support_ledger",
+            ledgerId,
+            {
+              entryId: ledgerId,
+              type: "adjustment",
+              amount: reconciledReserveToReverse,
+              signedDelta: -reconciledReserveToReverse,
+              balanceBefore,
+              balanceAfter: nextReserve.availableBalance,
+              referenceId: runId,
+              reason: `Rollback of migration run ${runId}`,
+              actorUid: tokenUser.localId,
+              actorEmail: adminEmail,
+              timestamp: nowIso
+            },
+            { exists: false }
+          )
+        );
+      }
+      for (const uid of affectedUids) {
+        const base = await ensureContributionMember(uid, idToken);
+        const allRecs = await runStructuredQuery("contribution_records", idToken, [
+          { field: "userId", op: "EQUAL", value: uid }
+        ]);
+        const remaining = allRecs.filter((r) => !deletedRecordIds.has(r.id));
+        const nowPeriod = getPeriodKeys(nowIso);
+        const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1e3;
+        let life = 0;
+        let mon = 0;
+        let yr = 0;
+        let brTot = 0;
+        let growth = 0;
+        let cnt = 0;
+        const mSet = /* @__PURE__ */ new Set();
+        let earliest = nowPeriod.monthKey;
+        for (const r of remaining) {
+          const net = Math.max(0, roundMoney(Number(r.netVerifiedAmount) || 0));
+          if (r.status === "refunded" || r.status === "reversed" || net <= 0) continue;
+          cnt += 1;
+          life = roundMoney(life + net);
+          brTot = roundMoney(brTot + Math.max(0, roundMoney(Number(r.bronzeSupportAmount) || 0)));
+          const mk = String(r.monthKey || getPeriodKeys(r.verifiedAt).monthKey);
+          const yk = String(r.yearKey || getPeriodKeys(r.verifiedAt).yearKey);
+          mSet.add(mk);
+          if (mk < earliest) earliest = mk;
+          if (yk === nowPeriod.yearKey) yr = roundMoney(yr + net);
+          if (mk === nowPeriod.monthKey) mon = roundMoney(mon + net);
+          const vt = new Date(r.verifiedAt || "").getTime();
+          if (!isNaN(vt) && vt >= thirtyDaysAgoMs) growth = roundMoney(growth + net);
+        }
+        const nextMember = {
+          ...base,
+          lifetimeVerifiedAmount: life,
+          monthlyVerifiedAmount: mon,
+          yearlyVerifiedAmount: yr,
+          bronzeSupportAllocatedTotal: brTot,
+          recentGrowthAmount: growth,
+          verifiedTxCount: cnt,
+          consecutiveMonths: mSet.size,
+          currentMonthKey: nowPeriod.monthKey,
+          currentYearKey: nowPeriod.yearKey,
+          activeSinceMonth: cnt > 0 ? earliest : nowPeriod.monthKey,
+          unlockedAchievements: evaluateAchievements(
+            { verifiedTxCount: cnt, consecutiveMonths: mSet.size, lifetimeVerifiedAmount: life },
+            policy
+          ),
+          updatedAt: nowIso
+        };
+        writes.push(makeUpdateWrite("contribution_members", uid, nextMember));
+        if (nextMember.optedOut || nextMember.lifetimeVerifiedAmount <= 0) {
+          writes.push(makeDeleteWrite("contribution_public_leaderboard", nextMember.publicAliasDocId));
+        } else {
+          writes.push(
+            makeUpdateWrite(
+              "contribution_public_leaderboard",
+              nextMember.publicAliasDocId,
+              toPublicLeaderboardDoc(nextMember)
+            )
+          );
+        }
+      }
+      writes.push(
+        makeUpdateWrite("contribution_migrations", runId, {
+          ...migDoc,
+          status: "rolled_back",
+          rolledBackBy: adminEmail,
+          rolledBackAt: nowIso
+        })
+      );
+      writes.push(
+        makeUpdateWrite("audit_logs", `aud_rb_${runId}`, {
+          timestamp: /* @__PURE__ */ new Date(),
+          actorEmail: adminEmail,
+          actorName: "Administrator",
+          action: "HISTORICAL_MIGRATION_ROLLED_BACK",
+          details: `Rolled back migration ${runId}: removed ${migRecords.length} imported contribution records.`,
+          severity: "warning"
+        })
+      );
+      await commitWrites(writes, idToken);
+      res.json({ success: true, runId, removedRecords: migRecords.length });
+    })
+  );
+}
+
 // server/createApiApp.ts
+import { sendNotification as sendWebPushNotification } from "web-push";
 dotenv.config();
 var loadFirebasePublicConfig = () => {
   const candidates = [
@@ -399,7 +2891,7 @@ var loadFirebasePublicConfig = () => {
   };
 };
 var HAS_PERSISTENT_SIGNING_SECRET = Boolean(process.env.TUT_GATEWAY_SIGNING_SECRET?.trim());
-var GATEWAY_SIGNING_SECRET = process.env.TUT_GATEWAY_SIGNING_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
+var GATEWAY_SIGNING_SECRET = process.env.TUT_GATEWAY_SIGNING_SECRET?.trim() || crypto2.randomBytes(32).toString("hex");
 var safeAsync = (fn) => {
   return (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch(next);
@@ -740,11 +3232,11 @@ function mountApiRoutes(app2, options = {}) {
   };
   const signReceiptPayload = (payload) => {
     const msg = canonicalReceiptMessage(payload);
-    return crypto.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(msg).digest("hex");
+    return crypto2.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(msg).digest("hex");
   };
   const signCompactData = (data) => {
     const bodyB64 = Buffer.from(JSON.stringify(data), "utf8").toString("base64url");
-    const sig = crypto.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(bodyB64).digest("base64url");
+    const sig = crypto2.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(bodyB64).digest("base64url");
     return `${bodyB64}.${sig}`;
   };
   const verifyCompactData = (token) => {
@@ -753,10 +3245,10 @@ function mountApiRoutes(app2, options = {}) {
     if (parts.length !== 2) return null;
     const [bodyB64, providedSig] = parts;
     if (!bodyB64 || !providedSig) return null;
-    const expectedSig = crypto.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(bodyB64).digest("base64url");
+    const expectedSig = crypto2.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(bodyB64).digest("base64url");
     const a = Buffer.from(providedSig, "utf8");
     const b = Buffer.from(expectedSig, "utf8");
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) return null;
     try {
       return JSON.parse(Buffer.from(bodyB64, "base64url").toString("utf8"));
     } catch {
@@ -785,7 +3277,7 @@ function mountApiRoutes(app2, options = {}) {
     }
     return tokenUser;
   };
-  const decodeFirestoreValue = (val) => {
+  const decodeFirestoreValue2 = (val) => {
     if (!val || typeof val !== "object") return void 0;
     if ("stringValue" in val) return val.stringValue;
     if ("integerValue" in val) return Number(val.integerValue);
@@ -795,13 +3287,13 @@ function mountApiRoutes(app2, options = {}) {
     if ("nullValue" in val) return null;
     if ("arrayValue" in val) {
       const values = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
-      return values.map(decodeFirestoreValue);
+      return values.map(decodeFirestoreValue2);
     }
     if ("mapValue" in val) {
       const fields = val.mapValue?.fields || {};
       const out = {};
       for (const [k, v] of Object.entries(fields)) {
-        out[k] = decodeFirestoreValue(v);
+        out[k] = decodeFirestoreValue2(v);
       }
       return out;
     }
@@ -835,7 +3327,7 @@ function mountApiRoutes(app2, options = {}) {
     if (!fields || typeof fields !== "object") return null;
     const result = {};
     for (const [k, v] of Object.entries(fields)) {
-      result[k] = decodeFirestoreValue(v);
+      result[k] = decodeFirestoreValue2(v);
     }
     return result;
   };
@@ -871,6 +3363,7 @@ function mountApiRoutes(app2, options = {}) {
     }
     return PRIMARY_VERCEL_ORIGIN;
   };
+  const CARD_PAYMENT_SYSTEM_ENABLED = false;
   app2.options("/api/gateway/public-config", (_req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -885,6 +3378,8 @@ function mountApiRoutes(app2, options = {}) {
     res.json({
       provider: "T.U.T. Private Lending Authority",
       gatewayVersion: "2.0-card-only",
+      status: CARD_PAYMENT_SYSTEM_ENABLED ? "active" : "paused",
+      cardPaymentsEnabled: CARD_PAYMENT_SYSTEM_ENABLED,
       currency: "BDT",
       hostingMode: isServerless ? "vercel-serverless" : "node-server",
       persistentSigningSecretConfigured: HAS_PERSISTENT_SIGNING_SECRET,
@@ -899,14 +3394,14 @@ function mountApiRoutes(app2, options = {}) {
         messagingSenderId: FIREBASE_PUBLIC_CONFIG.messagingSenderId || ""
       },
       gateway: {
-        checkoutUrl: `${baseUrl}/pay`,
+        checkoutUrl: CARD_PAYMENT_SYSTEM_ENABLED ? `${baseUrl}/pay` : null,
         createSessionUrl: `${baseUrl}/api/gateway/create-session`,
         parseSessionUrl: `${baseUrl}/api/gateway/parse-session`,
         confirmPaymentUrl: `${baseUrl}/api/gateway/confirm-payment`,
         verifyPaymentUrl: `${baseUrl}/api/gateway/verify-payment`,
         verifyReceiptUrl: `${baseUrl}/api/gateway/verify-payment`,
         publicConfigUrl: `${baseUrl}/api/gateway/public-config`,
-        supportedInstruments: ["tut_card"]
+        supportedInstruments: CARD_PAYMENT_SYSTEM_ENABLED ? ["tut_card"] : []
       }
     });
   });
@@ -921,6 +3416,14 @@ function mountApiRoutes(app2, options = {}) {
     "/api/gateway/create-session",
     safeAsync(async (req, res) => {
       res.setHeader("Access-Control-Allow-Origin", "*");
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`sess:${clientIp}`, 60)) {
         return res.status(429).json({ success: false, error: "Too many checkout session requests." });
@@ -977,6 +3480,14 @@ function mountApiRoutes(app2, options = {}) {
   app2.get("/api/gateway/parse-session", (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
+    if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+      return res.status(503).json({
+        success: false,
+        valid: false,
+        paused: true,
+        error: "T.U.T. Card payment systems are temporarily stopped."
+      });
+    }
     const rawSession = String(req.query.session || "").trim();
     const parsed = verifyCompactData(rawSession);
     if (!parsed || parsed.v !== 2) {
@@ -990,6 +3501,14 @@ function mountApiRoutes(app2, options = {}) {
   app2.post(
     "/api/gateway/confirm-payment",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`confirm:${clientIp}`, 40)) {
         return res.status(429).json({ success: false, error: "Too many gateway confirmation requests." });
@@ -1105,6 +3624,14 @@ function mountApiRoutes(app2, options = {}) {
   );
   const handleVerifyGatewayPayment = safeAsync(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+      return res.status(503).json({
+        success: false,
+        valid: false,
+        paused: true,
+        error: "T.U.T. Card payment systems are temporarily stopped."
+      });
+    }
     const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
     if (!checkGatewayRateLimit(`verify:${clientIp}`, 90)) {
       return res.status(429).json({ valid: false, error: "Rate limit exceeded." });
@@ -1131,7 +3658,7 @@ function mountApiRoutes(app2, options = {}) {
     const expectedSig = signReceiptPayload(targetReceipt);
     const sigBuf = Buffer.from(targetSignature.toLowerCase(), "hex");
     const expectedBuf = Buffer.from(expectedSig.toLowerCase(), "hex");
-    const isMatch = sigBuf.length === expectedBuf.length && crypto.timingSafeEqual(sigBuf, expectedBuf);
+    const isMatch = sigBuf.length === expectedBuf.length && crypto2.timingSafeEqual(sigBuf, expectedBuf);
     if (!isMatch) {
       return res.status(401).json({ valid: false, error: "Invalid payment signature." });
     }
@@ -1209,6 +3736,14 @@ function mountApiRoutes(app2, options = {}) {
   app2.post(
     "/api/gateway/card-recovery/send-otp",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`otp-send:${clientIp}`, 10)) {
         return res.status(429).json({
@@ -1225,9 +3760,9 @@ function mountApiRoutes(app2, options = {}) {
       if (!tokenUser?.localId || !tokenUser?.email) {
         return res.status(403).json({ success: false, error: "Verified account email required for Email OTP recovery." });
       }
-      const otp = String(crypto.randomInt(1e5, 1e6));
+      const otp = String(crypto2.randomInt(1e5, 1e6));
       const expiresAt = Date.now() + 10 * 60 * 1e3;
-      const otpHash = crypto.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(`otp:${tokenUser.localId}:${expiresAt}:${otp}`).digest("hex");
+      const otpHash = crypto2.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(`otp:${tokenUser.localId}:${expiresAt}:${otp}`).digest("hex");
       const subject = "T.U.T. Card Key Recovery Verification Code";
       const text = `Your T.U.T. Card Payment Key recovery code is: ${otp}
 
@@ -1297,6 +3832,14 @@ This code expires in 10 minutes. If you did not request a key recovery, freeze y
   app2.post(
     "/api/gateway/card-recovery/verify-otp",
     safeAsync(async (req, res) => {
+      if (!CARD_PAYMENT_SYSTEM_ENABLED) {
+        return res.status(503).json({
+          success: false,
+          valid: false,
+          paused: true,
+          error: "T.U.T. Card payment systems are temporarily stopped."
+        });
+      }
       const clientIp = String(req.ip || req.headers["x-forwarded-for"] || "unknown");
       if (!checkGatewayRateLimit(`otp-verify:${clientIp}`, 20)) {
         return res.status(429).json({ success: false, error: "Too many verification attempts." });
@@ -1322,10 +3865,10 @@ This code expires in 10 minutes. If you did not request a key recovery, freeze y
       if (!challenge.expiresAt || Date.now() > Number(challenge.expiresAt)) {
         return res.status(410).json({ success: false, error: "Verification code expired. Request a new code." });
       }
-      const candidateHash = crypto.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(`otp:${tokenUser.localId}:${challenge.expiresAt}:${cleanOtp}`).digest("hex");
+      const candidateHash = crypto2.createHmac("sha256", GATEWAY_SIGNING_SECRET).update(`otp:${tokenUser.localId}:${challenge.expiresAt}:${cleanOtp}`).digest("hex");
       const a = Buffer.from(candidateHash, "hex");
       const b = Buffer.from(challenge.otpHash, "hex");
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      if (a.length !== b.length || !crypto2.timingSafeEqual(a, b)) {
         return res.status(401).json({ success: false, error: "Incorrect 6-digit verification code." });
       }
       const proofToken = signCompactData({
@@ -1814,6 +4357,284 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
           reportMarkdown: fallbackReport
         });
       }
+    })
+  );
+  mountContributionRoutes({
+    app: app2,
+    safeAsync,
+    verifyFirebaseIdToken,
+    firebaseConfig: FIREBASE_PUBLIC_CONFIG,
+    signingSecret: GATEWAY_SIGNING_SECRET
+  });
+  const PUSH_ADMIN_PRIMARY_UID = "qLF3AOrlPaX4Jv43zy2uOOKeq952";
+  const PUSH_ADMIN_EMAILS = /* @__PURE__ */ new Set([
+    "tahsinullahtusher999@gmail.com",
+    "tahsinullahtusher@gmail.com",
+    "admin@tut.org"
+  ]);
+  const PUSH_ADMIN_NAMES = /* @__PURE__ */ new Set([
+    "Tusnut Jahan",
+    "Adnan Chowdhury",
+    "Sajib Rahman",
+    "Farhana Yasmin",
+    "Tahsin Ullah Tusher"
+  ]);
+  const getWebPushConfig = () => {
+    const publicKey = (process.env.WEB_PUSH_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || "").trim();
+    const privateKey = (process.env.WEB_PUSH_VAPID_PRIVATE_KEY || process.env.VAPID_PRIVATE_KEY || "").trim();
+    const rawSubject = (process.env.WEB_PUSH_SUBJECT || process.env.VAPID_SUBJECT || "mailto:tahsinullahtusher999@gmail.com").trim();
+    const subject = rawSubject.startsWith("mailto:") || rawSubject.startsWith("https://") ? rawSubject : `mailto:${rawSubject}`;
+    return {
+      configured: Boolean(publicKey && privateKey),
+      publicKey,
+      privateKey,
+      subject
+    };
+  };
+  const deriveRelayKey = (privateKey) => crypto2.createHash("sha256").update(`tut-push-relay-v1:${privateKey}`).digest();
+  const encryptPushRelay = (payload, privateKey) => {
+    const iv = crypto2.randomBytes(12);
+    const key = deriveRelayKey(privateKey);
+    const cipher = crypto2.createCipheriv("aes-256-gcm", key, iv);
+    const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
+  };
+  const decryptPushRelay = (token, privateKey) => {
+    if (typeof token !== "string") return null;
+    const parts = token.trim().split(".");
+    if (parts.length !== 4 || parts[0] !== "v1") return null;
+    try {
+      const iv = Buffer.from(parts[1], "base64url");
+      const tag = Buffer.from(parts[2], "base64url");
+      const ciphertext = Buffer.from(parts[3], "base64url");
+      const key = deriveRelayKey(privateKey);
+      const decipher = crypto2.createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+      return JSON.parse(decrypted);
+    } catch {
+      return null;
+    }
+  };
+  const normalizePushSub = (raw) => {
+    if (!raw || typeof raw !== "object") return null;
+    const endpoint = typeof raw.endpoint === "string" ? raw.endpoint.trim() : "";
+    const p256dh = typeof raw.keys?.p256dh === "string" ? raw.keys.p256dh.trim() : "";
+    const auth = typeof raw.keys?.auth === "string" ? raw.keys.auth.trim() : "";
+    if (!endpoint.startsWith("https://") || endpoint.length < 12 || endpoint.length > 2048) return null;
+    if (p256dh.length < 16 || auth.length < 8) return null;
+    return {
+      endpoint,
+      keys: { p256dh, auth }
+    };
+  };
+  const extractPushSubscriptions = (docData) => {
+    if (!docData) return [];
+    const seen = /* @__PURE__ */ new Set();
+    const results = [];
+    const pushIfValid = (item) => {
+      const sub = normalizePushSub(item);
+      if (sub && !seen.has(sub.endpoint)) {
+        seen.add(sub.endpoint);
+        results.push(sub);
+      }
+    };
+    if (Array.isArray(docData.devices)) {
+      docData.devices.forEach(pushIfValid);
+    }
+    pushIfValid(docData);
+    return results;
+  };
+  const verifyCallerIsPushAdmin = async (tokenUser, idToken) => {
+    if (tokenUser.localId === PUSH_ADMIN_PRIMARY_UID) return true;
+    const normalizedEmail = (tokenUser.email || "").toLowerCase().trim();
+    if (tokenUser.emailVerified && normalizedEmail && PUSH_ADMIN_EMAILS.has(normalizedEmail)) {
+      return true;
+    }
+    try {
+      const profileDoc = await readFirestoreDocWithUserToken("users", tokenUser.localId, idToken);
+      const role = typeof profileDoc?.role === "string" ? profileDoc.role.toLowerCase().trim() : "";
+      const name = typeof profileDoc?.name === "string" ? profileDoc.name.trim() : "";
+      if (role === "admin" || role === "superadmin" || role === "authority") return true;
+      if (name && PUSH_ADMIN_NAMES.has(name)) return true;
+    } catch {
+    }
+    return false;
+  };
+  app2.get("/api/push/public-key", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const cfg = getWebPushConfig();
+    res.json({
+      configured: cfg.configured,
+      publicKey: cfg.configured ? cfg.publicKey : null
+    });
+  });
+  app2.post(
+    "/api/push/encrypt-relay",
+    safeAsync(async (req, res) => {
+      const authHeader = String(req.headers.authorization || "");
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        return res.status(401).json({ error: "Missing Bearer authorization token." });
+      }
+      const tokenUser = await verifyFirebaseIdToken(idToken);
+      if (!tokenUser?.localId) {
+        return res.status(401).json({ error: "Invalid Firebase authentication token." });
+      }
+      const isCallerAdmin = await verifyCallerIsPushAdmin(tokenUser, idToken);
+      if (!isCallerAdmin) {
+        return res.status(403).json({ error: "Only authority administrators may update push relays." });
+      }
+      const cfg = getWebPushConfig();
+      if (!cfg.configured) {
+        return res.status(503).json({ error: "WEB_PUSH_VAPID_PUBLIC_KEY / WEB_PUSH_VAPID_PRIVATE_KEY not configured." });
+      }
+      const rawList = Array.isArray(req.body?.subscriptions) ? req.body.subscriptions : req.body?.subscription ? [req.body.subscription] : [];
+      const seen = /* @__PURE__ */ new Set();
+      const validSubs = [];
+      for (const item of rawList) {
+        const sub = normalizePushSub(item);
+        if (sub && !seen.has(sub.endpoint)) {
+          seen.add(sub.endpoint);
+          validSubs.push(sub);
+        }
+        if (validSubs.length >= 5) break;
+      }
+      if (validSubs.length === 0) {
+        return res.status(400).json({ error: "No valid HTTPS Web Push subscription provided." });
+      }
+      const encryptedSubscription = encryptPushRelay(
+        {
+          updatedBy: tokenUser.localId,
+          subscriptions: validSubs,
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        },
+        cfg.privateKey
+      );
+      res.json({
+        success: true,
+        encryptedSubscription
+      });
+    })
+  );
+  app2.post(
+    "/api/push/send",
+    safeAsync(async (req, res) => {
+      const rateKey = `push:${req.ip || "unknown"}`;
+      if (!checkGatewayRateLimit(rateKey, 60)) {
+        return res.status(429).json({ error: "Push rate limit exceeded. Please try again shortly." });
+      }
+      const authHeader = String(req.headers.authorization || "");
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) {
+        return res.status(401).json({ error: "Missing Bearer authorization token." });
+      }
+      const tokenUser = await verifyFirebaseIdToken(idToken);
+      if (!tokenUser?.localId) {
+        return res.status(401).json({ error: "Invalid Firebase authentication token." });
+      }
+      const cfg = getWebPushConfig();
+      if (!cfg.configured) {
+        return res.json({
+          success: false,
+          configured: false,
+          sentCount: 0,
+          message: "Web Push VAPID environment variables are not configured."
+        });
+      }
+      const targetUid = typeof req.body?.targetUid === "string" ? req.body.targetUid.trim() : "";
+      const title = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 300) : "";
+      const body = typeof req.body?.body === "string" ? req.body.body.trim().slice(0, 4e3) : "";
+      const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "/notifications";
+      const safeUrl = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/notifications";
+      const tag = typeof req.body?.tag === "string" && req.body.tag.trim() ? req.body.tag.trim().slice(0, 80) : `tut-${title.slice(0, 24)}-${Date.now()}`;
+      if (!targetUid || !title || !body) {
+        return res.status(400).json({ error: "targetUid, title, and body are required." });
+      }
+      const isSelf = tokenUser.localId === targetUid;
+      const isTargetAdmin = targetUid === PUSH_ADMIN_PRIMARY_UID;
+      const callerIsAdmin = isSelf ? false : await verifyCallerIsPushAdmin(tokenUser, idToken);
+      if (!isSelf && !isTargetAdmin && !callerIsAdmin) {
+        return res.status(403).json({ error: "Not authorized to send push notifications to this recipient." });
+      }
+      let targetSubscriptions = [];
+      if (isTargetAdmin && !callerIsAdmin && !isSelf) {
+        const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
+        if (typeof relayDoc?.encryptedSubscription === "string") {
+          const decrypted = decryptPushRelay(
+            relayDoc.encryptedSubscription,
+            cfg.privateKey
+          );
+          if (Array.isArray(decrypted?.subscriptions)) {
+            targetSubscriptions = decrypted.subscriptions.map(normalizePushSub).filter((s) => Boolean(s));
+          }
+        }
+      } else {
+        const subDoc = await readFirestoreDocWithUserToken("pushSubscriptions", targetUid, idToken).catch(() => null);
+        targetSubscriptions = extractPushSubscriptions(subDoc);
+        if (targetSubscriptions.length === 0 && isTargetAdmin) {
+          const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
+          if (typeof relayDoc?.encryptedSubscription === "string") {
+            const decrypted = decryptPushRelay(
+              relayDoc.encryptedSubscription,
+              cfg.privateKey
+            );
+            if (Array.isArray(decrypted?.subscriptions)) {
+              targetSubscriptions = decrypted.subscriptions.map(normalizePushSub).filter((s) => Boolean(s));
+            }
+          }
+        }
+      }
+      if (targetSubscriptions.length === 0) {
+        return res.json({
+          success: true,
+          configured: true,
+          sentCount: 0,
+          totalTargets: 0
+        });
+      }
+      const payload = JSON.stringify({
+        title,
+        body,
+        url: safeUrl,
+        tag
+      });
+      const deliveries = await Promise.allSettled(
+        targetSubscriptions.map(
+          (subscription) => sendWebPushNotification(subscription, payload, {
+            TTL: 86400,
+            urgency: "high",
+            vapidDetails: {
+              subject: cfg.subject,
+              publicKey: cfg.publicKey,
+              privateKey: cfg.privateKey
+            }
+          })
+        )
+      );
+      let sentCount = 0;
+      let expiredCount = 0;
+      for (const result of deliveries) {
+        if (result.status === "fulfilled") {
+          sentCount += 1;
+        } else {
+          const statusCode = Number(result.reason?.statusCode || 0);
+          if (statusCode === 404 || statusCode === 410) {
+            expiredCount += 1;
+          } else {
+            console.warn("[WebPush Send Error]:", statusCode || result.reason?.message || result.reason);
+          }
+        }
+      }
+      res.json({
+        success: sentCount > 0,
+        configured: true,
+        sentCount,
+        totalTargets: targetSubscriptions.length,
+        expiredCount
+      });
     })
   );
   app2.all("/api/*", (_req, res) => {

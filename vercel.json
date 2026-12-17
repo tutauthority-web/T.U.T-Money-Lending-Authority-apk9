@@ -20,6 +20,19 @@
       ]
     },
     {
+      "source": "/push/sw.js",
+      "headers": [
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/push/"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
       "source": "/manifest.json",
       "headers": [
         {
@@ -35,7 +48,7 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|icon-192\\.png|icon-512\\.png).*)",
+      "source": "/((?!api/|assets/|push/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|icon-192\\.png|icon-512\\.png).*)",
       "destination": "/index.html"
     }
   ]

@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { setupPushNotifications, showForegroundSystemNotification } from "./services/pushNotifications";
+import {
+  buildPushTag,
+  sendClosedAppWebPush,
+  setupClosedAppWebPush,
+  setupPushNotifications,
+  showForegroundSystemNotification
+} from "./services/pushNotifications";
 import { useState, useEffect, useMemo, useCallback, Component, useRef } from 'react';
 import { MemberDashboard } from './components/MemberDashboard';
 import { SecureTransactionPortal } from './components/SecureTransactionPortal';
@@ -2581,6 +2587,14 @@ export default function App() {
     if (uid === auth.currentUser.uid) {
       const key = `${cleanTitle}::${cleanBody}`;
       recentSelfPushKeysRef.current.set(key, Date.now());
+    } else {
+      sendClosedAppWebPush({
+        targetUid: uid,
+        title: cleanTitle,
+        body: cleanBody,
+        url: '/notifications',
+        tag: buildPushTag(cleanTitle, cleanBody)
+      });
     }
 
     addDoc(collection(db, 'pushQueue'), {
@@ -2593,6 +2607,11 @@ export default function App() {
       console.warn('[PushQueue Bridge] Skipped:', err?.code || err?.message || err);
     });
   }, [resolvePushRecipientUid]);
+
+  useEffect(() => {
+    if (!isAuthReady || !user?.uid || notificationPermission !== 'granted' || isNativineNativeApp()) return;
+    setupClosedAppWebPush(auth.currentUser).catch(() => {});
+  }, [isAuthReady, user?.uid, notificationPermission]);
 
   // Foreground pushQueue delivery listener: pops system notification when a queued alert arrives for this signed-in user
   useEffect(() => {
@@ -2611,15 +2630,28 @@ export default function App() {
         if (handledPushQueueIdsRef.current.has(docSnap.id)) return;
         handledPushQueueIdsRef.current.add(docSnap.id);
 
-        const data = docSnap.data() as { uid?: string; title?: string; body?: string };
+        const data = docSnap.data() as {
+          uid?: string;
+          title?: string;
+          body?: string;
+          createdAt?: { toMillis?: () => number } | string | number;
+        };
         const cleanTitle = (data.title || '').trim();
         const cleanBody = (data.body || '').trim();
+        const createdAtMs =
+          typeof (data.createdAt as any)?.toMillis === 'function'
+            ? (data.createdAt as any).toMillis()
+            : typeof data.createdAt === 'number'
+            ? data.createdAt
+            : typeof data.createdAt === 'string'
+            ? Date.parse(data.createdAt) || now
+            : now;
         const key = `${cleanTitle}::${cleanBody}`;
         const selfDispatchedAt = recentSelfPushKeysRef.current.get(key);
         const wasSelfDispatchedJustNow = typeof selfDispatchedAt === 'number' && (now - selfDispatchedAt) < 10000;
 
         if (!wasSelfDispatchedJustNow && cleanTitle && cleanBody && !isNativineNativeApp()) {
-          showForegroundSystemNotification(cleanTitle, cleanBody).catch(() => {});
+          showForegroundSystemNotification(cleanTitle, cleanBody, buildPushTag(cleanTitle, cleanBody, createdAtMs)).catch(() => {});
         }
 
         updateDoc(docSnap.ref, {
@@ -3049,7 +3081,7 @@ export default function App() {
     }
 
     if (notificationPermission === 'granted' && typeof Notification !== 'undefined' && !isNativineNativeApp()) {
-      showForegroundSystemNotification(title, body).catch(() => {});
+      showForegroundSystemNotification(title, body, buildPushTag(title, body)).catch(() => {});
       if ('vibrate' in navigator) {
         try { navigator.vibrate([200, 100, 200]); } catch {}
       }
@@ -3189,7 +3221,18 @@ export default function App() {
     if (notificationPermission !== 'granted' && !gmailNotificationsEnabled) {
       requestNotificationPermission();
     } else {
-      sendNotification('System Test Successful!', 'Your device is now connected to the T.U.T. Alert System. You will receive real-time updates.', user?.email || undefined);
+      const testTitle = 'System Test Successful!';
+      const testBody = 'Your device is now connected to the T.U.T. Alert System. You will receive real-time updates.';
+      sendNotification(testTitle, testBody, user?.email || undefined);
+      if (user?.uid && notificationPermission === 'granted' && !isNativineNativeApp()) {
+        sendClosedAppWebPush({
+          targetUid: user.uid,
+          title: testTitle,
+          body: testBody,
+          url: '/notifications',
+          tag: buildPushTag(testTitle, testBody)
+        });
+      }
       addToast('Test Successful', 'A notification has been sent to your device history and system.', 'success');
     }
   };
