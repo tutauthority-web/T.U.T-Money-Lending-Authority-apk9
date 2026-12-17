@@ -1,21 +1,21 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Bell, 
+import {
+  Bell,
   BellOff,
-  CheckCheck, 
-  Trash2, 
-  Settings, 
+  CheckCheck,
+  Trash2,
+  Settings,
   ArrowLeft,
-  ArrowRight, 
-  CreditCard, 
-  PiggyBank, 
-  AlertTriangle, 
-  CheckCircle2, 
-  ShieldCheck, 
-  X, 
-  Search, 
-  Award, 
-  Send, 
+  ArrowRight,
+  CreditCard,
+  PiggyBank,
+  AlertTriangle,
+  CheckCircle2,
+  ShieldCheck,
+  X,
+  Search,
+  Award,
+  Send,
   ChevronLeft,
   Mail,
   MailCheck,
@@ -25,12 +25,12 @@ import {
   RotateCcw,
   Wallet
 } from 'lucide-react';
-import { isToday, isThisWeek } from 'date-fns';
-import { motion, AnimatePresence } from 'framer-motion';
+import { isToday, isYesterday } from 'date-fns';
+import { motion, AnimatePresence, PanInfo } from 'framer-motion';
 import { UserProfile } from '../App';
-import { 
-  UserNotificationItem, 
-  NotificationCategoryPreferences, 
+import {
+  UserNotificationItem,
+  NotificationCategoryPreferences,
   safeFormatDistanceToNow,
   generateUserNotifications,
   notifyNotificationsChanged
@@ -63,6 +63,41 @@ interface UserNotificationsModalProps {
   inlinePage?: boolean;
 }
 
+type BankingCategoryTone = 'money' | 'plan' | 'security' | 'verification';
+
+function classifyNotificationTone(item: UserNotificationItem): BankingCategoryTone {
+  if (item.type === 'security') return 'security';
+  if (
+    item.type === 'subscription' ||
+    item.actionType === 'pay_due' ||
+    /\b(due|overdue|plan|renewal|tier)\b/i.test(item.title)
+  ) {
+    return 'plan';
+  }
+  if (
+    item.type === 'system' ||
+    /\b(verification|verify|awaiting|approved|registration|review)\b/i.test(item.title)
+  ) {
+    return 'verification';
+  }
+  return 'money';
+}
+
+function getActionLabel(actionType?: UserNotificationItem['actionType']): string {
+  switch (actionType) {
+    case 'pay_due':
+      return 'Settle Balance';
+    case 'view_vault':
+      return 'Open Vault';
+    case 'view_wallets':
+      return 'View Wallets';
+    case 'view_subscription':
+      return 'View Plan';
+    default:
+      return 'Open';
+  }
+}
+
 export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   isOpen,
   onClose,
@@ -92,7 +127,6 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
 
-  // Email Notification Toggle State
   const [emailEnabled, setEmailEnabled] = useState<boolean>(() => {
     return profile?.emailNotificationsEnabled !== false;
   });
@@ -103,7 +137,6 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     }
   }, [profile?.emailNotificationsEnabled]);
 
-  // Close on Escape key
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -115,7 +148,6 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Category Preferences with persistent memory
   const [categoryPrefs, setCategoryPrefs] = useState<NotificationCategoryPreferences>(() => {
     try {
       const saved = localStorage.getItem('tut_user_notif_prefs');
@@ -155,7 +187,6 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     }
   });
 
-  // Save read/dismissed states
   useEffect(() => {
     try {
       localStorage.setItem('tut_user_read_notifs', JSON.stringify(readIds));
@@ -182,12 +213,10 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     }
   }, [isOpen]);
 
-  // Dynamically generate notifications
   const generatedNotifications = useMemo(() => {
     return generateUserNotifications(profile, transactions, readIds, dismissedIds, categoryPrefs);
   }, [profile, transactions, readIds, dismissedIds, categoryPrefs]);
 
-  // Filtered Notifications
   const filteredNotifications = useMemo(() => {
     return generatedNotifications.filter(item => {
       if (activeFilter === 'unread' && item.read) return false;
@@ -208,18 +237,18 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     });
   }, [generatedNotifications, activeFilter, searchQuery]);
 
-  // Group notifications chronologically
+  // Group chronologically into Today / Yesterday / Earlier
   const groupedNotifications = useMemo(() => {
     const todayItems: UserNotificationItem[] = [];
-    const weekItems: UserNotificationItem[] = [];
+    const yesterdayItems: UserNotificationItem[] = [];
     const earlierItems: UserNotificationItem[] = [];
 
     filteredNotifications.forEach((item) => {
       const date = new Date(item.timestamp);
       if (isToday(date)) {
         todayItems.push(item);
-      } else if (isThisWeek(date)) {
-        weekItems.push(item);
+      } else if (isYesterday(date)) {
+        yesterdayItems.push(item);
       } else {
         earlierItems.push(item);
       }
@@ -227,7 +256,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
 
     const groups: { label: string; items: UserNotificationItem[] }[] = [];
     if (todayItems.length > 0) groups.push({ label: 'Today', items: todayItems });
-    if (weekItems.length > 0) groups.push({ label: 'This Week', items: weekItems });
+    if (yesterdayItems.length > 0) groups.push({ label: 'Yesterday', items: yesterdayItems });
     if (earlierItems.length > 0) groups.push({ label: 'Earlier', items: earlierItems });
     return groups;
   }, [filteredNotifications]);
@@ -240,7 +269,6 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     return generatedNotifications.find(n => !n.read && (n.priority === 'urgent' || n.priority === 'high'));
   }, [generatedNotifications]);
 
-  // Actions
   const handleMarkAsRead = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!readIds.includes(id)) {
@@ -267,6 +295,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
 
   const handleDismiss = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (dismissedIds.includes(id)) return;
     const updated = [...dismissedIds, id];
     setDismissedIds(updated);
     try {
@@ -377,112 +406,113 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     }
   };
 
-  const getTypeIcon = (item: UserNotificationItem) => {
-    if (item.priority === 'urgent') {
-      return <AlertTriangle className="w-4 h-4 text-rose-400" />;
-    }
-    switch (item.type) {
-      case 'loan':
-        return <CreditCard className="w-4 h-4 text-blue-400" />;
-      case 'repayment':
-        return <CheckCircle2 className="w-4 h-4 text-emerald-400" />;
-      case 'deposit':
-        return <PiggyBank className="w-4 h-4 text-teal-400" />;
-      case 'transfer':
-        return <Send className="w-4 h-4 text-sky-400" />;
-      case 'subscription':
-        return <Award className="w-4 h-4 text-amber-400" />;
-      case 'security':
-        return item.actionType === 'view_wallets'
-          ? <Wallet className="w-4 h-4 text-purple-400" />
-          : <ShieldCheck className="w-4 h-4 text-purple-400" />;
-      default:
-        return <Bell className="w-4 h-4 text-slate-400" />;
-    }
-  };
+  const getCategoryIconBox = (item: UserNotificationItem) => {
+    const tone = classifyNotificationTone(item);
 
-  const getTypeStyle = (item: UserNotificationItem) => {
-    if (item.priority === 'urgent') {
-      return 'bg-rose-500/10 border-rose-500/25';
+    if (tone === 'security') {
+      return {
+        boxClass: 'bg-rose-500/15 border-rose-500/35 text-rose-400',
+        pillClass: 'bg-rose-500/12 text-rose-300 border-rose-500/25',
+        icon: item.priority === 'urgent'
+          ? <AlertTriangle className="w-5 h-5 text-rose-400" />
+          : item.actionType === 'view_wallets'
+          ? <Wallet className="w-5 h-5 text-rose-400" />
+          : <ShieldCheck className="w-5 h-5 text-rose-400" />
+      };
     }
-    switch (item.type) {
-      case 'loan':
-        return 'bg-blue-500/10 border-blue-500/20';
-      case 'repayment':
-        return 'bg-emerald-500/10 border-emerald-500/20';
-      case 'deposit':
-        return 'bg-teal-500/10 border-teal-500/20';
-      case 'transfer':
-        return 'bg-sky-500/10 border-sky-500/20';
-      case 'subscription':
-        return 'bg-amber-500/10 border-amber-500/20';
-      case 'security':
-        return 'bg-purple-500/10 border-purple-500/20';
-      default:
-        return 'bg-slate-800/60 border-white/10';
+
+    if (tone === 'plan') {
+      return {
+        boxClass: 'bg-blue-500/15 border-blue-500/35 text-blue-400',
+        pillClass: 'bg-blue-500/12 text-blue-300 border-blue-500/25',
+        icon: item.type === 'subscription'
+          ? <Award className="w-5 h-5 text-blue-400" />
+          : <CreditCard className="w-5 h-5 text-blue-400" />
+      };
     }
+
+    if (tone === 'verification') {
+      return {
+        boxClass: 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37]',
+        pillClass: 'bg-[#D4AF37]/15 text-[#D4AF37] border-[#D4AF37]/30',
+        icon: <CheckCircle2 className="w-5 h-5 text-[#D4AF37]" />
+      };
+    }
+
+    // Money (emerald green)
+    return {
+      boxClass: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400',
+      pillClass: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
+      icon: item.type === 'deposit'
+        ? <PiggyBank className="w-5 h-5 text-emerald-400" />
+        : item.type === 'transfer'
+        ? <Send className="w-5 h-5 text-emerald-400" />
+        : item.type === 'loan'
+        ? <CreditCard className="w-5 h-5 text-emerald-400" />
+        : <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+    };
   };
 
   if (!isOpen) return null;
 
   const pageShell = (
-      <motion.div 
-        initial={inlinePage ? { opacity: 0, x: 18 } : { opacity: 0, x: 24, y: 12 }}
-        animate={inlinePage ? { opacity: 1, x: 0 } : { opacity: 1, x: 0, y: 0 }}
-        exit={inlinePage ? { opacity: 0, x: -16 } : { opacity: 0, x: 24, y: 12 }}
-        transition={inlinePage ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] } : { type: 'spring', duration: 0.32, bounce: 0.08 }}
+    <motion.div
+      initial={inlinePage ? { opacity: 0, y: 12 } : { opacity: 0, x: 24, y: 12 }}
+      animate={inlinePage ? { opacity: 1, y: 0 } : { opacity: 1, x: 0, y: 0 }}
+      exit={inlinePage ? { opacity: 0, y: -12 } : { opacity: 0, x: 24, y: 12 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      className={
+        inlinePage
+          ? 'w-full max-w-4xl mx-auto space-y-4 text-left pb-24 md:pb-12 select-none'
+          : 'relative z-10 w-full sm:w-[460px] bg-[#0a1128] border border-[#D4AF37]/20 sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[90vh] sm:max-h-full overflow-hidden'
+      }
+    >
+      {/* Clean Banking Header */}
+      <div
         className={
           inlinePage
-            ? 'w-full max-w-5xl xl:max-w-6xl mx-auto space-y-4 text-left pb-24 md:pb-12 select-none'
-            : 'relative z-10 w-full sm:w-[440px] bg-slate-950/95 backdrop-blur-2xl border border-white/10 sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[88vh] sm:max-h-full overflow-hidden'
+            ? 'rounded-2xl bg-[#0a1128] border border-[#D4AF37]/20 p-4 sm:p-5 shadow-xl'
+            : 'px-4 sm:px-5 py-4 bg-[#0a1128] border-b border-white/[0.08] shrink-0'
         }
       >
-        {/* Top Header */}
-        <div
-          className={
-            inlinePage
-              ? 'flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]'
-              : 'px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between shrink-0'
-          }
-        >
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
             {inlinePage ? (
               <button
                 type="button"
                 onClick={isSettingsOpen ? () => setIsSettingsOpen(false) : onClose}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0 tap-interactive"
+                className="w-10 h-10 rounded-xl bg-[#111C3D] hover:bg-[#16244E] border border-white/10 flex items-center justify-center text-slate-200 hover:text-white transition-colors cursor-pointer shrink-0"
                 title={isSettingsOpen ? 'Back to Notifications' : 'Back'}
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isSettingsOpen ? 'Feed' : 'Back'}</span>
+                <ArrowLeft className="w-4 h-4" />
               </button>
             ) : isSettingsOpen ? (
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(false)}
-                className="p-1.5 -ml-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-[#111C3D] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer shrink-0"
                 title="Back to Notifications"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-            ) : null}
-
-            <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-              <Bell className="w-4 h-4" />
-            </div>
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/35 flex items-center justify-center text-[#D4AF37] shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+            )}
 
             <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
-                <h1 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight">
                   {isSettingsOpen ? 'Notification Settings' : 'Notifications'}
                 </h1>
                 {!isSettingsOpen && unreadCount > 0 && (
-                  <span className="text-[11px] font-medium text-blue-400 font-mono tabular-nums shrink-0">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#D4AF37] text-[#050914] tabular-nums">
                     {unreadCount} unread
                   </span>
                 )}
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+              <p className="text-xs text-slate-400 mt-0.5">
                 {isSettingsOpen
                   ? 'Email alerts, push permissions & category filters'
                   : 'Account activity, limits & due reminders'}
@@ -490,38 +520,37 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {!isSettingsOpen && unreadCount > 0 && (
               <button
                 type="button"
                 onClick={handleMarkAllRead}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs font-medium text-slate-300 hover:text-blue-400 hover:bg-slate-800 transition-colors cursor-pointer"
-                title="Mark all as read"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 border border-[#D4AF37]/40 text-xs font-semibold text-[#D4AF37] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <CheckCheck className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Mark all read</span>
+                <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>Mark all read</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-colors cursor-pointer text-xs font-medium ${
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 isSettingsOpen
-                  ? 'bg-blue-500/15 border-blue-500/35 text-blue-300'
-                  : 'bg-slate-900 border-white/10 text-slate-300 hover:text-white hover:bg-slate-800'
+                  ? 'bg-[#D4AF37] border-[#D4AF37] text-[#050914]'
+                  : 'bg-[#111C3D] border-white/10 text-slate-300 hover:text-white hover:border-[#D4AF37]/40'
               }`}
-              title={isSettingsOpen ? 'Back to feed' : 'Notification preferences'}
+              title={isSettingsOpen ? 'Back to Notifications' : 'Notification Preferences'}
+              aria-label="Notification Preferences"
             >
-              <Settings className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isSettingsOpen ? 'Feed' : 'Preferences'}</span>
+              <Settings className="w-4 h-4" />
             </button>
 
             {!inlinePage && (
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-[#111C3D] border border-white/10 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer shrink-0"
                 title="Close"
               >
                 <X className="w-4 h-4" />
@@ -529,9 +558,9 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             )}
           </div>
         </div>
+      </div>
 
-        <AnimatePresence mode="wait" initial={false}>
-        {/* Settings Panel */}
+      <AnimatePresence mode="wait" initial={false}>
         {isSettingsOpen ? (
           <motion.div
             key="notif-settings-panel"
@@ -541,15 +570,15 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className={
               inlinePage
-                ? 'rounded-2xl bg-[#0B1222] border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden'
-                : 'flex-1 overflow-y-auto divide-y divide-white/[0.06] custom-scrollbar'
+                ? 'rounded-2xl bg-[#0a1128] border border-white/[0.08] divide-y divide-white/[0.07] overflow-hidden shadow-xl'
+                : 'flex-1 overflow-y-auto bg-[#0a1128] divide-y divide-white/[0.07] custom-scrollbar'
             }
           >
             {/* Email Service */}
             <div className="p-4 sm:p-5 space-y-3.5">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0 mt-0.5">
+                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center text-[#D4AF37] shrink-0 mt-0.5">
                     <Mail className="w-4 h-4" />
                   </div>
                   <div>
@@ -575,7 +604,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   disabled={isUpdatingEmail}
                   onClick={() => handleToggleEmailDispatch(!emailEnabled)}
                   className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer ${
-                    emailEnabled ? 'bg-blue-600 justify-end' : 'bg-slate-800 justify-start'
+                    emailEnabled ? 'bg-[#D4AF37] justify-end' : 'bg-slate-800 justify-start'
                   } ${isUpdatingEmail ? 'opacity-50 cursor-wait' : ''}`}
                 >
                   <motion.div layout className="w-5 h-5 rounded-full bg-white shadow-sm" />
@@ -594,12 +623,12 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   type="button"
                   disabled={isSendingTest || !profile?.email}
                   onClick={handleSendTestDispatch}
-                  className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-slate-200 font-semibold text-[11px] rounded-lg transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 bg-[#111C3D] hover:bg-[#172652] border border-white/10 text-slate-200 font-semibold text-[11px] rounded-lg transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {isSendingTest ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <MailCheck className="w-3.5 h-3.5 text-blue-400" />
+                    <MailCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
                   )}
                   <span>{isSendingTest ? 'Sending...' : 'Send Test'}</span>
                 </button>
@@ -610,16 +639,16 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
               </p>
             </div>
 
-            {/* Device Push Alerts (Nativine Native Push + Browser Fallback) */}
+            {/* Device Push Alerts */}
             <div className="p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                  <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
                     notificationPermission === 'granted'
-                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
                       : notificationPermission === 'denied'
-                        ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-                        : 'bg-amber-500/10 border-amber-500/20 text-amber-400'
+                        ? 'bg-rose-500/10 border-rose-500/25 text-rose-400'
+                        : 'bg-[#D4AF37]/15 border-[#D4AF37]/30 text-[#D4AF37]'
                   }`}>
                     {notificationPermission === 'denied' ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                   </div>
@@ -658,7 +687,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                           ? pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios'
                             ? 'Permission was declined. Turn notifications back on in Android App Settings -> Apps -> T.U.T. -> Notifications.'
                             : 'Browser notifications were declined. Enable alerts in your browser site settings if needed.'
-                          : 'Receive instant native alerts on your device when loan statuses or payment receipts update.'}
+                          : 'Receive instant alerts on your device when loan statuses or payment receipts update.'}
                     </p>
                     {notificationPermission === 'granted' && (pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && (
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-slate-400">
@@ -673,15 +702,15 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0 ml-12 sm:ml-0">
                   {notificationPermission === 'granted' ? (
                     <>
-                      <span className="w-7 h-7 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0" title="Enabled">
-                        <Check className="w-3.5 h-3.5" />
+                      <span className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0" title="Enabled">
+                        <Check className="w-4 h-4" />
                       </span>
                       {(pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && onDisablePushNotifications && (
                         <button
                           type="button"
                           disabled={isSubscribingPush}
                           onClick={onDisablePushNotifications}
-                          className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-[11px] font-medium text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#111C3D] border border-white/10 text-[11px] font-medium text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                         >
                           Disable
                         </button>
@@ -693,7 +722,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                         type="button"
                         disabled={isSubscribingPush}
                         onClick={onRecheckPushStatus}
-                        className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 text-slate-200 text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        className="px-3 py-1.5 rounded-lg bg-[#111C3D] border border-white/10 text-slate-200 text-xs font-medium transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${isSubscribingPush ? 'animate-spin' : ''}`} />
                         <span>Recheck Status</span>
@@ -704,7 +733,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                       type="button"
                       disabled={isSubscribingPush}
                       onClick={onRequestPermission}
-                      className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
+                      className="px-3.5 py-2 bg-[#D4AF37] hover:bg-[#e1be49] text-[#050914] rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
                     >
                       {isSubscribingPush && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                       <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
@@ -740,7 +769,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 <button
                   type="button"
                   onClick={handleResetPreferences}
-                  className="text-[11px] font-medium text-blue-400 hover:text-blue-300 transition-colors cursor-pointer"
+                  className="text-[11px] font-semibold text-[#D4AF37] hover:underline transition-colors cursor-pointer"
                 >
                   Reset Defaults
                 </button>
@@ -750,25 +779,25 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 {[
                   {
                     key: 'loans' as const,
-                    icon: <CreditCard className="w-4 h-4 text-blue-400" />,
+                    icon: <CreditCard className="w-4 h-4 text-emerald-400" />,
                     title: 'Loans & Approvals',
                     desc: 'Disbursals, requests, and status updates',
                   },
                   {
                     key: 'repayments' as const,
-                    icon: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
+                    icon: <CheckCircle2 className="w-4 h-4 text-blue-400" />,
                     title: 'Repayments & Due Dates',
                     desc: 'Upcoming reminders and settlement confirmations',
                   },
                   {
                     key: 'deposits' as const,
-                    icon: <PiggyBank className="w-4 h-4 text-teal-400" />,
+                    icon: <PiggyBank className="w-4 h-4 text-emerald-400" />,
                     title: 'Deposits & Refunds',
                     desc: 'Reserve vault deposits and refund payouts',
                   },
                   {
                     key: 'charter' as const,
-                    icon: <Award className="w-4 h-4 text-amber-400" />,
+                    icon: <Award className="w-4 h-4 text-blue-400" />,
                     title: 'Plan & Credit Limits',
                     desc: 'Tier renewals and high utilization advisories',
                   },
@@ -789,7 +818,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                         aria-checked={enabled}
                         onClick={() => setCategoryPrefs(prev => ({ ...prev, [cat.key]: !enabled }))}
                         className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer ${
-                          enabled ? 'bg-blue-600 justify-end' : 'bg-slate-800 justify-start'
+                          enabled ? 'bg-[#D4AF37] justify-end' : 'bg-slate-800 justify-start'
                         }`}
                       >
                         <motion.div layout className="w-4 h-4 rounded-full bg-white shadow-sm" />
@@ -798,9 +827,9 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   );
                 })}
 
-                <div className="flex items-center justify-between py-2.5 gap-3 opacity-80">
+                <div className="flex items-center justify-between py-2.5 gap-3 opacity-85">
                   <div className="flex items-center gap-3 min-w-0">
-                    <ShieldCheck className="w-4 h-4 text-purple-400 shrink-0" />
+                    <ShieldCheck className="w-4 h-4 text-rose-400 shrink-0" />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-slate-200">
                         Security & Verification <span className="text-[10.5px] text-slate-500 font-normal">· Required</span>
@@ -821,7 +850,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 <button
                   type="button"
                   onClick={handleRestoreDismissed}
-                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1.5 cursor-pointer"
+                  className="text-xs font-semibold text-[#D4AF37] hover:underline flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restore all</span>
@@ -838,62 +867,39 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className={
               inlinePage
-                ? 'rounded-2xl bg-[#0B1222] border border-white/[0.08] overflow-hidden'
-                : 'flex-1 flex flex-col overflow-hidden'
+                ? 'rounded-2xl bg-[#0a1128] border border-white/[0.08] overflow-hidden shadow-xl'
+                : 'flex-1 flex flex-col bg-[#0a1128] overflow-hidden'
             }
           >
-            {/* Search & Segmented Filter Bar */}
-            <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5 shrink-0 bg-slate-900/30">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Filter alerts by keyword..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-8 py-1.5 rounded-xl bg-slate-900/90 border border-white/[0.08] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500/60 transition-colors"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
-                    title="Clear search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1 p-1 bg-slate-900/90 rounded-xl border border-white/[0.06] overflow-x-auto hide-scrollbar">
-                  {[
-                    { id: 'all', label: 'All' },
-                    { id: 'unread', label: unreadCount > 0 ? `Unread (${unreadCount})` : 'Unread' },
-                    { id: 'financial', label: 'Money' },
-                    { id: 'charter', label: 'Plan' },
-                    { id: 'security', label: 'Security' }
-                  ].map(tab => (
+            {/* Search & Horizontally Scrollable Gold Tabs */}
+            <div className="p-4 border-b border-white/[0.08] space-y-3 shrink-0 bg-[#080F24]">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter alerts by keyword..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0F1936] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#D4AF37]/60 transition-colors"
+                  />
+                  {searchQuery && (
                     <button
-                      key={tab.id}
                       type="button"
-                      onClick={() => setActiveFilter(tab.id as any)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        activeFilter === tab.id
-                          ? 'bg-slate-800 text-white shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 cursor-pointer"
+                      title="Clear search"
                     >
-                      {tab.label}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  ))}
+                  )}
                 </div>
 
                 {generatedNotifications.length > 0 && (
                   <button
                     type="button"
                     onClick={handleClearAll}
-                    className="text-[11px] font-medium text-slate-400 hover:text-rose-400 transition-colors flex items-center gap-1 shrink-0 cursor-pointer px-1.5 py-1"
+                    className="px-2.5 py-2 rounded-xl bg-[#0F1936] border border-white/10 text-xs font-medium text-slate-400 hover:text-rose-400 hover:border-rose-500/30 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
                     title="Clear all notifications"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -901,13 +907,40 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {/* Horizontally Scrollable Category Tabs — never truncated */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'unread', label: unreadCount > 0 ? `Unread (${unreadCount})` : 'Unread' },
+                  { id: 'financial', label: 'Money' },
+                  { id: 'charter', label: 'Plan' },
+                  { id: 'security', label: 'Security' }
+                ].map(tab => {
+                  const selected = activeFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveFilter(tab.id as any)}
+                      className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#D4AF37] text-[#050914] font-bold shadow-md shadow-[#D4AF37]/20'
+                          : 'bg-[#101A3B] text-slate-300 border border-white/10 hover:text-white hover:border-[#D4AF37]/35'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Explicit User Opt-In Strip (Shown only when undecided and not dismissed) */}
+            {/* Push Opt-in Banner (if permission default & not dismissed) */}
             {notificationPermission === 'default' && !pushBannerDismissed && onRequestPermission && (
-              <div className="px-4 py-3 bg-blue-500/[0.06] border-b border-blue-500/20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-400 shrink-0">
+              <div className="px-4 py-3 bg-[#D4AF37]/[0.08] border-b border-[#D4AF37]/25 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/35 flex items-center justify-center text-[#D4AF37] shrink-0">
                     <Bell className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
@@ -921,12 +954,12 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 ml-10 sm:ml-0">
+                <div className="flex items-center gap-2 shrink-0 ml-12 sm:ml-0">
                   {onDismissPushPrompt && (
                     <button
                       type="button"
                       onClick={onDismissPushPrompt}
-                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-400 hover:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-400 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Not now
                     </button>
@@ -935,7 +968,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                     type="button"
                     disabled={isSubscribingPush}
                     onClick={onRequestPermission}
-                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
+                    className="px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#e1be49] text-[#050914] text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap"
                   >
                     {isSubscribingPush && <RefreshCw className="w-3 h-3 animate-spin" />}
                     <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
@@ -944,12 +977,12 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
               </div>
             )}
 
-            {/* Smart Priority Advisory Strip (only when there is an unread high/urgent item on All view) */}
+            {/* Urgent Advisory Strip */}
             {activeFilter === 'all' && !searchQuery && urgentItem && (
-              <div className="px-4 py-2.5 bg-amber-500/[0.07] border-b border-amber-500/20 flex items-center justify-between gap-3 shrink-0">
+              <div className="px-4 py-2.5 bg-amber-500/[0.08] border-b border-amber-500/25 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <p className="text-[11.5px] font-medium text-amber-200 truncate">
+                  <AlertTriangle className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <p className="text-xs font-medium text-amber-100 truncate">
                     {urgentItem.title}
                   </p>
                 </div>
@@ -957,7 +990,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => handleNotificationAction(urgentItem)}
-                    className="text-[11px] font-semibold text-amber-300 hover:text-white flex items-center gap-1 shrink-0 cursor-pointer"
+                    className="text-xs font-bold text-[#D4AF37] hover:underline flex items-center gap-1 shrink-0 cursor-pointer"
                   >
                     <span>{urgentItem.actionType === 'pay_due' ? 'Pay Now' : 'Review'}</span>
                     <ArrowRight className="w-3 h-3" />
@@ -967,16 +1000,16 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
             )}
 
             {/* Chronologically Grouped Notification Feed */}
-            <div className={inlinePage ? 'min-h-[280px]' : 'flex-1 overflow-y-auto custom-scrollbar min-h-[240px]'}>
+            <div className={inlinePage ? 'min-h-[300px] p-3 sm:p-4 space-y-5' : 'flex-1 overflow-y-auto custom-scrollbar min-h-[240px] p-3 sm:p-4 space-y-5'}>
               {filteredNotifications.length === 0 ? (
-                <div className="py-16 px-6 text-center space-y-2.5">
-                  <div className="w-11 h-11 rounded-2xl bg-slate-900 border border-white/[0.07] flex items-center justify-center text-slate-500 mx-auto">
+                <div className="py-16 px-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-[#101A3B] border border-[#D4AF37]/20 flex items-center justify-center text-[#D4AF37] mx-auto">
                     <BellOff className="w-5 h-5" />
                   </div>
-                  <h4 className="text-xs font-semibold text-slate-300">
+                  <h4 className="text-sm font-semibold text-white">
                     {searchQuery ? 'No matching alerts' : activeFilter === 'unread' ? 'No unread alerts' : 'You’re all caught up'}
                   </h4>
-                  <p className="text-[11.5px] text-slate-500 max-w-[260px] mx-auto leading-relaxed">
+                  <p className="text-xs text-slate-400 max-w-[280px] mx-auto leading-relaxed">
                     {searchQuery
                       ? 'Try clearing your search filter or switching tabs.'
                       : 'Updates about loans, deposits, and plan limits appear here automatically.'}
@@ -985,86 +1018,118 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleRestoreDismissed}
-                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-400 hover:text-blue-300 pt-1 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D4AF37] hover:underline pt-1 cursor-pointer"
                     >
-                      <RotateCcw className="w-3 h-3" />
+                      <RotateCcw className="w-3.5 h-3.5" />
                       <span>Restore {dismissedIds.length} dismissed alert{dismissedIds.length === 1 ? '' : 's'}</span>
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="pb-2">
-                  <AnimatePresence initial={false}>
-                    {groupedNotifications.map((group) => (
-                      <div key={group.label}>
-                        <div className="sticky top-0 z-10 px-4 py-1.5 bg-slate-950/90 backdrop-blur-md border-b border-white/[0.05] text-[11px] font-semibold text-slate-400">
+                <AnimatePresence initial={false}>
+                  {groupedNotifications.map((group) => (
+                    <div key={group.label} className="space-y-2.5">
+                      <div className="px-1 flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#D4AF37]/90">
                           {group.label}
-                        </div>
-                        <div className="divide-y divide-white/[0.06]">
-                          {group.items.map((notif) => {
-                            const isUnread = !notif.read;
-                            const timeFormatted = safeFormatDistanceToNow(notif.timestamp);
+                        </span>
+                        <span className="text-[10.5px] text-slate-500">
+                          Swipe left to delete
+                        </span>
+                      </div>
 
-                            return (
+                      <div className="space-y-2.5">
+                        {group.items.map((notif) => {
+                          const isUnread = !notif.read;
+                          const timeFormatted = safeFormatDistanceToNow(notif.timestamp);
+                          const { boxClass, pillClass, icon } = getCategoryIconBox(notif);
+
+                          const handleSwipeEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+                            if (info.offset.x < -75 || info.velocity.x < -450) {
+                              handleDismiss(notif.id);
+                            }
+                          };
+
+                          return (
+                            <div
+                              key={notif.id}
+                              className="relative rounded-2xl overflow-hidden bg-rose-600/90"
+                            >
+                              {/* Swipe Left Delete Backdrop */}
+                              <div className="absolute inset-0 flex items-center justify-end px-5 text-white pointer-events-none">
+                                <div className="flex items-center gap-1.5 text-xs font-bold">
+                                  <Trash2 className="w-4 h-4" />
+                                  <span>Delete</span>
+                                </div>
+                              </div>
+
                               <motion.div
-                                key={notif.id}
                                 layout
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0, height: 0 }}
-                                onClick={() => handleMarkAsRead(notif.id)}
-                                className={`px-4 py-3.5 transition-colors cursor-pointer group ${
+                                drag="x"
+                                dragConstraints={{ left: -120, right: 0 }}
+                                dragElastic={{ left: 0.2, right: 0.04 }}
+                                dragSnapToOrigin
+                                onDragEnd={handleSwipeEnd}
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, x: -180, height: 0 }}
+                                transition={{ duration: 0.18 }}
+                                onClick={() => {
+                                  if (notif.actionType) {
+                                    handleNotificationAction(notif);
+                                  } else {
+                                    handleMarkAsRead(notif.id);
+                                  }
+                                }}
+                                className={`relative z-10 p-3.5 sm:p-4 rounded-2xl border transition-colors cursor-pointer ${
                                   isUnread
-                                    ? 'bg-blue-500/[0.045] hover:bg-blue-500/[0.075]'
-                                    : 'hover:bg-white/[0.025]'
+                                    ? 'bg-[#101C3F] border-white/10 border-l-[3px] border-l-[#D4AF37] hover:bg-[#14234E]'
+                                    : 'bg-[#081024] border-white/[0.06] opacity-75 hover:opacity-95'
                                 }`}
                               >
                                 <div className="flex items-start gap-3">
-                                  {/* Category Icon */}
-                                  <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${getTypeStyle(notif)}`}>
-                                    {getTypeIcon(notif)}
+                                  {/* 48x48 Category Icon */}
+                                  <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${boxClass}`}>
+                                    {icon}
                                   </div>
 
-                                  {/* Main Content */}
+                                  {/* Card Content */}
                                   <div className="flex-1 min-w-0">
+                                    {/* Row 1: Title Left + Time & Unread Gold Dot Right */}
                                     <div className="flex items-start justify-between gap-2">
-                                      <h4 className={`text-[13px] leading-snug ${isUnread ? 'font-semibold text-white' : 'font-medium text-slate-300'}`}>
+                                      <h4 className={`text-sm leading-snug line-clamp-1 ${isUnread ? 'font-bold text-white' : 'font-semibold text-slate-300'}`}>
                                         {notif.title}
                                       </h4>
-                                      <div className="flex items-center gap-1.5 shrink-0 pt-1">
+                                      <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                        <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                                          {timeFormatted}
+                                        </span>
                                         {isUnread && (
-                                          <span className="w-2 h-2 rounded-full bg-blue-400" title="Unread" />
+                                          <span
+                                            className="w-2.5 h-2.5 rounded-full bg-[#D4AF37] shrink-0 shadow-[0_0_8px_rgba(212,175,55,0.65)]"
+                                            title="Unread"
+                                          />
                                         )}
-                                        <button
-                                          type="button"
-                                          onClick={(e) => handleDismiss(notif.id, e)}
-                                          title="Dismiss"
-                                          className="opacity-60 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition-opacity cursor-pointer"
-                                        >
-                                          <X className="w-3.5 h-3.5" />
-                                        </button>
                                       </div>
                                     </div>
 
-                                    <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                                    {/* Row 2: Body clamped to 2 lines */}
+                                    <p className={`text-xs mt-1 leading-relaxed line-clamp-2 ${isUnread ? 'text-slate-300' : 'text-slate-400'}`}>
                                       {notif.body}
                                     </p>
 
-                                    {/* Clean Typographic Meta + Action Link */}
-                                    <div className="flex items-center justify-between gap-2 mt-2 text-[11px]">
-                                      <div className="flex items-center gap-1.5 text-slate-500 min-w-0 truncate">
+                                    {/* Row 3: Category Pill Left + Action Button Right (No duplicate time) */}
+                                    <div className="flex items-center justify-between gap-2 mt-2.5">
+                                      <div className="flex items-center gap-1.5 min-w-0">
                                         {notif.categoryLabel && (
-                                          <>
-                                            <span className="text-slate-400 font-medium">{notif.categoryLabel}</span>
-                                            <span aria-hidden="true">·</span>
-                                          </>
+                                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${pillClass}`}>
+                                            {notif.categoryLabel}
+                                          </span>
                                         )}
-                                        <span className="truncate">{timeFormatted}</span>
                                         {notif.priority === 'urgent' && (
-                                          <>
-                                            <span aria-hidden="true">·</span>
-                                            <span className="text-rose-400 font-semibold">Action needed</span>
-                                          </>
+                                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-[10.5px] font-semibold text-rose-300">
+                                            Action needed
+                                          </span>
                                         )}
                                       </div>
 
@@ -1075,17 +1140,9 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                                             e.stopPropagation();
                                             handleNotificationAction(notif);
                                           }}
-                                          className="text-[11px] font-semibold text-blue-400 hover:text-blue-300 flex items-center gap-1 shrink-0 cursor-pointer"
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 border border-[#D4AF37]/35 text-[11px] font-bold text-[#D4AF37] shrink-0 cursor-pointer transition-colors"
                                         >
-                                          <span>
-                                            {notif.actionType === 'pay_due'
-                                              ? 'Settle Balance'
-                                              : notif.actionType === 'view_vault'
-                                              ? 'Open Vault'
-                                              : notif.actionType === 'view_wallets'
-                                              ? 'View Wallets'
-                                              : 'View Plan'}
-                                          </span>
+                                          <span>{getActionLabel(notif.actionType)}</span>
                                           <ArrowRight className="w-3 h-3" />
                                         </button>
                                       )}
@@ -1093,47 +1150,47 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                                   </div>
                                 </div>
                               </motion.div>
-                            );
-                          })}
-                        </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    ))}
-                  </AnimatePresence>
-                </div>
+                    </div>
+                  ))}
+                </AnimatePresence>
               )}
             </div>
           </motion.div>
         )}
-        </AnimatePresence>
+      </AnimatePresence>
 
-        {/* Quiet Footer */}
-        <div
-          className={
-            inlinePage
-              ? 'px-4 py-3 rounded-2xl bg-[#0B1222] border border-white/[0.08] flex items-center justify-between text-[11px] text-slate-500'
-              : 'px-4 py-2.5 bg-slate-950 border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-500 shrink-0'
-          }
-        >
-          <span>T.U.T. Member Alerts</span>
-          {!isSettingsOpen ? (
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className="text-slate-400 hover:text-white font-medium transition-colors cursor-pointer"
-            >
-              Preferences
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(false)}
-              className="text-blue-400 hover:text-blue-300 font-medium transition-colors cursor-pointer"
-            >
-              Done
-            </button>
-          )}
-        </div>
-      </motion.div>
+      {/* Quiet Footer */}
+      <div
+        className={
+          inlinePage
+            ? 'px-4 py-3 rounded-2xl bg-[#0a1128] border border-white/[0.08] flex items-center justify-between text-[11px] text-slate-400'
+            : 'px-4 py-2.5 bg-[#0a1128] border-t border-white/[0.08] flex items-center justify-between text-[11px] text-slate-400 shrink-0'
+        }
+      >
+        <span>T.U.T. Member Alerts</span>
+        {!isSettingsOpen ? (
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(true)}
+            className="text-[#D4AF37] hover:underline font-semibold transition-colors cursor-pointer"
+          >
+            Preferences
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen(false)}
+            className="text-[#D4AF37] hover:underline font-semibold transition-colors cursor-pointer"
+          >
+            Done
+          </button>
+        )}
+      </div>
+    </motion.div>
   );
 
   if (inlinePage) {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { setupPushNotifications } from "./services/pushNotifications";
+import { setupPushNotifications, showForegroundSystemNotification } from "./services/pushNotifications";
 import { useState, useEffect, useMemo, useCallback, Component, useRef } from 'react';
 import { MemberDashboard } from './components/MemberDashboard';
 import { SecureTransactionPortal } from './components/SecureTransactionPortal';
@@ -91,7 +91,8 @@ import {
   Timestamp,
   deleteDoc,
   increment,
-  getDocs
+  getDocs,
+  limit
 } from 'firebase/firestore';
 import { 
   ref,
@@ -2187,16 +2188,40 @@ export default function App() {
 
   useEffect(() => {
     setIsIframe(window.self !== window.top);
-    
-    // Register Service Worker for mobile notifications
+
+    // Use the unified Firebase Messaging Service Worker at root scope so push tokens never conflict
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js')
+      navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' })
         .then(reg => {
-          console.log('Service Worker registered:', reg);
           setSwRegistration(reg);
         })
         .catch(err => console.error('Service Worker registration failed:', err));
     }
+  }, []);
+
+  // Listen for Service Worker notification click messages & direct URL navigation to /notifications
+  useEffect(() => {
+    const handleOpenNotifs = () => {
+      setShowNotificationCenter(true);
+    };
+    window.addEventListener('tut-open-notifications', handleOpenNotifs);
+
+    if ('serviceWorker' in navigator) {
+      const handleSwMessage = (event: MessageEvent) => {
+        if (event.data && event.data.type === 'OPEN_NOTIFICATIONS') {
+          setShowNotificationCenter(true);
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      return () => {
+        window.removeEventListener('tut-open-notifications', handleOpenNotifs);
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      };
+    }
+
+    return () => {
+      window.removeEventListener('tut-open-notifications', handleOpenNotifs);
+    };
   }, []);
 
   const pushUserCtx = useMemo(() => ({
@@ -2311,6 +2336,7 @@ export default function App() {
           );
         }
         if (res.platform === 'web') {
+          setupPushNotifications().catch(() => {});
           sendNotification('Notifications Enabled!', 'You will now receive real-time updates from T.U.T.', user?.email || undefined);
         }
         addToast('Notifications Enabled', res.message, 'success');
@@ -2536,6 +2562,9 @@ export default function App() {
     return user?.uid;
   }, [allUsers, user]);
 
+  const recentSelfPushKeysRef = useRef<Map<string, number>>(new Map());
+  const handledPushQueueIdsRef = useRef<Set<string>>(new Set());
+
   const enqueuePushNotification = useCallback((
     title: string,
     body: string,
@@ -2549,6 +2578,11 @@ export default function App() {
     const uid = resolvePushRecipientUid(targetEmail, explicitUid);
     if (!uid) return;
 
+    if (uid === auth.currentUser.uid) {
+      const key = `${cleanTitle}::${cleanBody}`;
+      recentSelfPushKeysRef.current.set(key, Date.now());
+    }
+
     addDoc(collection(db, 'pushQueue'), {
       uid,
       title: cleanTitle,
@@ -2559,6 +2593,46 @@ export default function App() {
       console.warn('[PushQueue Bridge] Skipped:', err?.code || err?.message || err);
     });
   }, [resolvePushRecipientUid]);
+
+  // Foreground pushQueue delivery listener: pops system notification when a queued alert arrives for this signed-in user
+  useEffect(() => {
+    if (!isAuthReady || !user?.uid) return;
+
+    const pushQ = query(
+      collection(db, 'pushQueue'),
+      where('uid', '==', user.uid),
+      where('status', '==', 'queued'),
+      limit(25)
+    );
+
+    const unsub = onSnapshot(pushQ, (snap) => {
+      const now = Date.now();
+      snap.docs.forEach((docSnap) => {
+        if (handledPushQueueIdsRef.current.has(docSnap.id)) return;
+        handledPushQueueIdsRef.current.add(docSnap.id);
+
+        const data = docSnap.data() as { uid?: string; title?: string; body?: string };
+        const cleanTitle = (data.title || '').trim();
+        const cleanBody = (data.body || '').trim();
+        const key = `${cleanTitle}::${cleanBody}`;
+        const selfDispatchedAt = recentSelfPushKeysRef.current.get(key);
+        const wasSelfDispatchedJustNow = typeof selfDispatchedAt === 'number' && (now - selfDispatchedAt) < 10000;
+
+        if (!wasSelfDispatchedJustNow && cleanTitle && cleanBody && !isNativineNativeApp()) {
+          showForegroundSystemNotification(cleanTitle, cleanBody).catch(() => {});
+        }
+
+        updateDoc(docSnap.ref, {
+          status: 'delivered',
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+      });
+    }, (err) => {
+      console.warn('[PushQueue Listener]:', err?.code || err?.message || err);
+    });
+
+    return () => unsub();
+  }, [isAuthReady, user?.uid]);
 
   const recordInAppNotification = useCallback((
     title: string,
@@ -2975,26 +3049,9 @@ export default function App() {
     }
 
     if (notificationPermission === 'granted' && typeof Notification !== 'undefined' && !isNativineNativeApp()) {
-      const options: NotificationOptions = {
-        body,
-        icon: 'https://cdn-icons-png.flaticon.com/512/1995/1995515.png',
-        badge: 'https://cdn-icons-png.flaticon.com/512/1995/1995515.png',
-        tag: 'tut-notification'
-      };
-
+      showForegroundSystemNotification(title, body).catch(() => {});
       if ('vibrate' in navigator) {
-        navigator.vibrate([200, 100, 200]);
-      }
-
-      if (swRegistration) {
-        swRegistration.showNotification(title, options).catch(() => {
-          try { new Notification(title, options); } catch {}
-        });
-      } else {
-        try {
-          const n = new Notification(title, options);
-          n.onclick = () => { window.focus(); n.close(); };
-        } catch {}
+        try { navigator.vibrate([200, 100, 200]); } catch {}
       }
     }
 
@@ -3172,14 +3229,19 @@ export default function App() {
   const pendingMemberTxCount = useMemo(() => transactions.filter((t) => t.status === 'pending').length, [transactions]);
   const [activeTransactionView, setActiveTransactionView] = useState<'loan' | 'deposit' | 'pay_due' | 'refund' | 'transfer' | 'subscription' | null>(null);
 
-  // Handle URL Parameters for External Linking
+  // Handle URL Parameters & /notifications deep-link from push notification clicks
   useEffect(() => {
     if (!isAuthReady || !user || !profile || profile.status !== 'approved') return;
 
+    const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
     const params = new URLSearchParams(window.location.search);
     const action = params.get('action');
+    const viewParam = (params.get('view') || params.get('tab') || '').toLowerCase();
 
-    if (action === 'loan') {
+    if (cleanPath === '/notifications' || viewParam === 'notifications' || params.get('notifications') === '1') {
+      setShowNotificationCenter(true);
+      window.history.replaceState({}, '', '/');
+    } else if (action === 'loan') {
       setActiveTransactionView('loan');
       // Clean up URL
       window.history.replaceState({}, '', window.location.pathname);
@@ -10594,7 +10656,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* T.U.T Digital Workforce Support Desk */}
-      {user && !isAdminLoggedIn && !activeTransactionView && (
+      {user && !isAdminLoggedIn && !activeTransactionView && !showNotificationCenter && (
         <WorkforceSupportWidget 
           currentUser={{
             uid: user.uid,

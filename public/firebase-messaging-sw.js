@@ -12,27 +12,59 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+function buildNotificationPayload(raw) {
+  const title = raw?.notification?.title || raw?.data?.title || "T.U.T. PLA";
+  const body = raw?.notification?.body || raw?.data?.body || "You have a new notification";
+  const tag = raw?.data?.tag || raw?.fcmMessageId || `tut-${title.slice(0, 24)}`;
+  return {
+    title,
+    options: {
+      body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      tag,
+      renotify: false,
+      data: { url: "/notifications" }
+    }
+  };
+}
+
 messaging.onBackgroundMessage((payload) => {
-  const title = payload.notification?.title || payload.data?.title || "T.U.T. PLA";
-  const body = payload.notification?.body || payload.data?.body || "You have a new notification";
-  self.registration.showNotification(title, { body: body, icon: "/icon-192.png", data: { url: "/notifications" } });
+  const { title, options } = buildNotificationPayload(payload);
+  return self.registration.showNotification(title, options);
 });
 
-// যদি Firebase-টা ফেইল করে, তাও এইটা দেখাবে - এটাই আসল ফিক্স
+// Fallback for non-FCM or direct Web Push payloads; shares tag to avoid duplicate notifications
 self.addEventListener('push', (event) => {
-  let title = "T.U.T. PLA";
-  let body = "You have a new notification";
+  if (!event.data) return;
+  let parsed = null;
   try {
-    const data = event.data.json();
-    title = data.notification?.title || data.data?.title || title;
-    body = data.notification?.body || data.data?.body || body;
-  } catch (e) {}
-  event.waitUntil(
-    self.registration.showNotification(title, { body: body, icon: "/icon-192.png", data: { url: "/notifications" } })
-  );
+    parsed = event.data.json();
+  } catch (e) {
+    return;
+  }
+  // If standard FCM notification payload is present, Firebase compat messaging handles display
+  if (parsed && (parsed.notification || parsed.fcmMessageId)) {
+    return;
+  }
+  const { title, options } = buildNotificationPayload(parsed);
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(clients.openWindow('/notifications'));
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/notifications';
+
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (let i = 0; i < clientList.length; i++) {
+        const client = clientList[i];
+        if ('focus' in client) {
+          client.postMessage({ type: 'OPEN_NOTIFICATIONS', url: targetUrl });
+          return client.focus();
+        }
+      }
+      return clients.openWindow(targetUrl);
+    })
+  );
 });
