@@ -13,20 +13,26 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  const data = payload.data || {};
-  const notification = payload.notification || {};
-  const title = data.title || notification.title || "T.U.T. PLA";
-  const body = data.body || notification.body || "You have a new notification";
-  const url = data.url || "/notifications";
-  self.registration.showNotification(title, {
-    body: body,
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
-    data: { url: url }
-  });
+  const title = payload.notification?.title || payload.data?.title || "T.U.T. PLA";
+  const body = payload.notification?.body || payload.data?.body || "You have a new notification";
+  self.registration.showNotification(title, { body: body, icon: "/icon-192.png", data: { url: "/notifications" } });
+});
+
+// যদি Firebase-টা ফেইল করে, তাও এইটা দেখাবে - এটাই আসল ফিক্স
+self.addEventListener('push', (event) => {
+  let title = "T.U.T. PLA";
+  let body = "You have a new notification";
+  try {
+    const data = event.data.json();
+    title = data.notification?.title || data.data?.title || title;
+    body = data.notification?.body || data.data?.body || body;
+  } catch (e) {}
+  event.waitUntil(
+    self.registration.showNotification(title, { body: body, icon: "/icon-192.png", data: { url: "/notifications" } })
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(clients.openWindow(event.notification.data.url || '/notifications'));
+  event.waitUntil(clients.openWindow('/notifications'));
 });
