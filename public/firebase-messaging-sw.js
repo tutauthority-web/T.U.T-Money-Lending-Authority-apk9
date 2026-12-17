@@ -1,4 +1,4 @@
-const SW_VERSION = '1.0.0';
+const SW_VERSION = '1.1.0';
 const SHELL_CACHE = `tut-shell-v${SW_VERSION}`;
 const ASSETS_CACHE = `tut-assets-v${SW_VERSION}`;
 const CORE_SHELL_URLS = [
