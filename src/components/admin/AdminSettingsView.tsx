@@ -27,6 +27,7 @@ import { AdminSection } from './types';
 import { syncOfficialFinancialStatus } from '../../utils/financialSyncEngine';
 import { db } from '../../firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { APP_VERSION, isValidSemVer, type AppUpdatePolicy } from '../../config/appVersion';
 
 interface AdminSettingsViewProps {
   onNavigate: (section: AdminSection) => void;
@@ -43,7 +44,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 }) => {
   // Modal states for settings workflows
   const [activeModal, setActiveModal] = useState<
-    'profile' | 'security' | 'notifications' | 'app' | 'help' | 'about' | null
+    'profile' | 'security' | 'notifications' | 'app' | 'updates' | 'help' | 'about' | null
   >(null);
 
   // Profile Settings State
@@ -114,13 +115,24 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  // PWA Update Policy State (appConfig/update)
+  const [policyLatest, setPolicyLatest] = useState(APP_VERSION);
+  const [policyRecommended, setPolicyRecommended] = useState(APP_VERSION);
+  const [policyMinimum, setPolicyMinimum] = useState(APP_VERSION);
+  const [policyChangelogText, setPolicyChangelogText] = useState(
+    'নিরাপত্তা ও সিস্টেম পারফরম্যান্স উন্নত করা হয়েছে।\nবাগ ফিক্স এবং স্থায়িত্ব বৃদ্ধি।'
+  );
+  const [policyMaintenanceMsg, setPolicyMaintenanceMsg] = useState('');
+  const [isSavingPolicy, setIsSavingPolicy] = useState(false);
+
   // Load persistent settings from Firestore if available
   useEffect(() => {
     const loadCloudSettings = async () => {
       try {
-        const [adminSnap, autoSnap] = await Promise.all([
+        const [adminSnap, autoSnap, updateSnap] = await Promise.all([
           getDoc(doc(db, 'system_controls', 'admin_settings')),
-          getDoc(doc(db, 'system_controls', 'email_automation'))
+          getDoc(doc(db, 'system_controls', 'email_automation')),
+          getDoc(doc(db, 'appConfig', 'update'))
         ]);
         if (adminSnap.exists()) {
           const d = adminSnap.data();
@@ -136,12 +148,62 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             setGmailAlerts(ad.masterEnabled);
           }
         }
+        if (updateSnap.exists()) {
+          const up = updateSnap.data() as Partial<AppUpdatePolicy>;
+          if (up.latestVersion) setPolicyLatest(up.latestVersion);
+          if (up.recommendedVersion) setPolicyRecommended(up.recommendedVersion);
+          if (up.minimumSupportedVersion) setPolicyMinimum(up.minimumSupportedVersion);
+          if (Array.isArray(up.changelog) && up.changelog.length > 0) {
+            setPolicyChangelogText(up.changelog.join('\n'));
+          }
+          if (typeof up.maintenanceMessage === 'string') {
+            setPolicyMaintenanceMsg(up.maintenanceMessage);
+          }
+        }
       } catch (err) {
         // Fallback to localStorage
       }
     };
     loadCloudSettings();
   }, []);
+
+  const handleSaveUpdatePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const latest = policyLatest.trim();
+    const recommended = policyRecommended.trim();
+    const minimum = policyMinimum.trim();
+
+    if (!isValidSemVer(latest) || !isValidSemVer(recommended) || !isValidSemVer(minimum)) {
+      showToast('All version fields must use SemVer format (e.g. 1.0.0).', 'error');
+      return;
+    }
+
+    const changelog = policyChangelogText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 20);
+
+    setIsSavingPolicy(true);
+    try {
+      const payload: AppUpdatePolicy = {
+        latestVersion: latest,
+        recommendedVersion: recommended,
+        minimumSupportedVersion: minimum,
+        changelog,
+        maintenanceMessage: policyMaintenanceMsg.trim(),
+        updatedAt: new Date().toISOString(),
+        updatedBy: adminEmail || 'admin@tut.org'
+      };
+      await setDoc(doc(db, 'appConfig', 'update'), payload);
+      showToast('PWA update policy published to appConfig/update!', 'success');
+      setActiveModal(null);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save update policy.', 'error');
+    } finally {
+      setIsSavingPolicy(false);
+    }
+  };
 
   // Save Profile Handler
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -341,6 +403,14 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       action: () => setActiveModal('app')
     },
     {
+      id: 'updates',
+      title: 'App Update Policy (PWA)',
+      description: `Control Silent, Recommended & Mandatory release versions (Running v${APP_VERSION})`,
+      icon: RefreshCw,
+      color: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
+      action: () => setActiveModal('updates')
+    },
+    {
       id: 'help',
       title: 'Help & Support',
       description: 'Standard operating procedures, emergency liquidity & system diagnostics',
@@ -351,7 +421,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     {
       id: 'about',
       title: 'About T.U.T',
-      description: 'T.U.T Money Lending Platform v4.5 Enterprise • Real-Time Ledger Specs',
+      description: `T.U.T. Private Lending Authority v${APP_VERSION} • Real-Time Ledger Specs`,
       icon: Info,
       color: 'text-slate-400 bg-slate-500/15 border-slate-500/30',
       action: () => setActiveModal('about')
@@ -420,6 +490,11 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         </div>
 
         <ChevronRight className="w-3.5 h-3.5 text-rose-500/60 group-hover:text-rose-400 transition-all shrink-0" />
+      </div>
+
+      {/* App Version Footer */}
+      <div className="pt-2 pb-1 text-center text-[11px] font-mono text-slate-500">
+        Version {APP_VERSION}
       </div>
 
       {/* ========================================================================= */}
@@ -887,6 +962,117 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       )}
 
       {/* ========================================================================= */}
+      {/* MODAL 4B: PWA UPDATE POLICY WORKFLOW (appConfig/update) */}
+      {/* ========================================================================= */}
+      {activeModal === 'updates' && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0B132B] border border-[#182C58] rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl animate-scaleUp max-h-[90vh] overflow-y-auto custom-scrollbar">
+            <div className="flex items-center justify-between pb-3 border-b border-[#182C58]">
+              <div className="flex items-center gap-2 text-white font-bold text-base">
+                <RefreshCw className="w-5 h-5 text-amber-400" />
+                <span>PWA Update Policy (appConfig/update)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-all"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUpdatePolicy} className="space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] flex items-center justify-between">
+                <span className="text-slate-400">Running App Version</span>
+                <span className="font-mono font-bold text-emerald-400">v{APP_VERSION}</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-400 font-semibold mb-1">Latest Version</label>
+                  <input
+                    type="text"
+                    value={policyLatest}
+                    onChange={(e) => setPolicyLatest(e.target.value)}
+                    placeholder="1.0.0"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-semibold mb-1">Recommended Version</label>
+                  <input
+                    type="text"
+                    value={policyRecommended}
+                    onChange={(e) => setPolicyRecommended(e.target.value)}
+                    placeholder="1.0.0"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-semibold mb-1">Min Supported</label>
+                  <input
+                    type="text"
+                    value={policyMinimum}
+                    onChange={(e) => setPolicyMinimum(e.target.value)}
+                    placeholder="1.0.0"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Bengali Changelog (One line per bullet)</label>
+                <textarea
+                  rows={3}
+                  value={policyChangelogText}
+                  onChange={(e) => setPolicyChangelogText(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1">Maintenance Message (Mandatory Notice)</label>
+                <input
+                  type="text"
+                  value={policyMaintenanceMsg}
+                  onChange={(e) => setPolicyMaintenanceMsg(e.target.value)}
+                  placeholder="নিরাপত্তার জন্য নতুন সংস্করণে আপডেট করা জরুরি।"
+                  className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] text-[11px] text-slate-400 space-y-1">
+                <div>• <strong className="text-slate-200">Silent:</strong> running &gt;= recommendedVersion (downloads silently, applies on next launch)</div>
+                <div>• <strong className="text-amber-300">Recommended:</strong> running &lt; recommendedVersion (popup with &quot;পরে&quot;)</div>
+                <div>• <strong className="text-rose-300">Mandatory:</strong> running &lt; minimumSupportedVersion (blocking popup without &quot;পরে&quot;)</div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#182C58]">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPolicy}
+                  className="px-5 py-2 rounded-xl font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-all shadow-md shadow-amber-500/20 flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSavingPolicy ? 'Publishing...' : 'Publish Update Policy'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
       {/* MODAL 5: HELP & SUPPORT WORKFLOW */}
       {/* ========================================================================= */}
       {activeModal === 'help' && (
@@ -1024,7 +1210,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             <div className="space-y-3.5 text-xs text-slate-300 leading-relaxed">
               <div className="p-4 rounded-xl bg-[#090F24] border border-[#182C58] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-sm">T.U.T Enterprise v4.5.2</span>
+                  <span className="font-bold text-white text-sm">T.U.T. Private Lending Authority v{APP_VERSION}</span>
                   <span className="px-2 py-0.5 rounded-md bg-teal-500/20 text-teal-300 border border-teal-500/30 text-[10px] font-bold">
                     PRODUCTION LIVE
                   </span>

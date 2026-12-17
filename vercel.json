@@ -15,20 +15,16 @@
         },
         {
           "key": "Cache-Control",
-          "value": "public, max-age=0, must-revalidate"
+          "value": "no-cache, no-store, must-revalidate"
         }
       ]
     },
     {
-      "source": "/push/sw.js",
+      "source": "/index.html",
       "headers": [
         {
-          "key": "Service-Worker-Allowed",
-          "value": "/push/"
-        },
-        {
           "key": "Cache-Control",
-          "value": "public, max-age=0, must-revalidate"
+          "value": "no-cache, no-store, must-revalidate"
         }
       ]
     },
@@ -38,6 +34,10 @@
         {
           "key": "Content-Type",
           "value": "application/manifest+json; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
         }
       ]
     }
@@ -48,7 +48,7 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|push/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|badge-.*\\.png|tut-notification-badge-.*\\.png).*)",
+      "source": "/((?!api/|assets/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|badge-.*\\.png|tut-notification-badge-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

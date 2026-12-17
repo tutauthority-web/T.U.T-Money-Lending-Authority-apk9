@@ -480,6 +480,26 @@ service cloud.firestore {
              (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt));
     }
 
+    function isValidAppUpdatePolicy(data) {
+      return data.keys().hasAll(['latestVersion', 'recommendedVersion', 'minimumSupportedVersion', 'changelog']) &&
+             data.keys().hasOnly([
+               'latestVersion',
+               'recommendedVersion',
+               'minimumSupportedVersion',
+               'changelog',
+               'maintenanceMessage',
+               'updatedAt',
+               'updatedBy'
+             ]) &&
+             data.latestVersion is string && data.latestVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
+             data.recommendedVersion is string && data.recommendedVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
+             data.minimumSupportedVersion is string && data.minimumSupportedVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
+             data.changelog is list && data.changelog.size() <= 20 &&
+             (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 1000)) &&
+             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
     match /users/{userId} {
       allow get: if isAuthenticated() && (
         isOwner(userId) || 
@@ -906,6 +926,13 @@ service cloud.firestore {
       allow get: if isAuthenticated() && (relayId == 'admin' || isAdmin());
       allow list: if isAdmin();
       allow create, update: if isAdmin() && relayId == 'admin' && isValidPushRelay(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /appConfig/{docId} {
+      allow get: if isAuthenticated() && docId == 'update';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && docId == 'update' && isValidAppUpdatePolicy(request.resource.data);
       allow delete: if isAdmin();
     }
 

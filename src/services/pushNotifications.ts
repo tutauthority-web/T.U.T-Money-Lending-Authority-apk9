@@ -25,10 +25,76 @@ let foregroundListenerAttached = false;
 let inFlightSetup: Promise<string | null> | null = null;
 let inFlightWebPushSetup: Promise<boolean> | null = null;
 let cachedRegistration: ServiceWorkerRegistration | null = null;
-let cachedPushRegistration: ServiceWorkerRegistration | null = null;
+let sharedRegisterPromise: Promise<ServiceWorkerRegistration | null> | null = null;
+let legacyCleanedUp = false;
+const retiredPushEndpoints = new Set<string>();
 
 function resolveFirebaseApp() {
   return getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+}
+
+/**
+ * Unregisters any retired/competing Service Workers (e.g. legacy /push/sw.js)
+ * so only ONE root Service Worker (/firebase-messaging-sw.js at scope "/") remains active.
+ */
+async function cleanupCompetingServiceWorkers(): Promise<void> {
+  if (legacyCleanedUp || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  legacyCleanedUp = true;
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(
+      regs.map(async (reg) => {
+        const scriptUrl =
+          reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || "";
+        const isPrimaryRootSw =
+          scriptUrl.includes("/firebase-messaging-sw.js") &&
+          reg.scope.replace(/\/$/, "") === window.location.origin;
+
+        if (!isPrimaryRootSw) {
+          try {
+            const oldSub = await reg.pushManager?.getSubscription();
+            if (oldSub?.endpoint) {
+              retiredPushEndpoints.add(oldSub.endpoint);
+              await oldSub.unsubscribe().catch(() => {});
+            }
+          } catch {
+            // ignore pushManager read failure on legacy worker
+          }
+          await reg.unregister().catch(() => {});
+        }
+      })
+    );
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
+/**
+ * Registers and returns the SINGLE unified root Service Worker (/firebase-messaging-sw.js).
+ */
+export async function getRootServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
+  if (cachedRegistration) return cachedRegistration;
+  if (sharedRegisterPromise) return sharedRegisterPromise;
+
+  sharedRegisterPromise = (async () => {
+    try {
+      await cleanupCompetingServiceWorkers();
+      const reg = await navigator.serviceWorker.register("/firebase-messaging-sw.js", {
+        scope: "/",
+        updateViaCache: "none",
+      });
+      cachedRegistration = reg;
+      return reg;
+    } catch (err) {
+      console.warn("[ServiceWorker] Root registration failed:", err);
+      return null;
+    } finally {
+      sharedRegisterPromise = null;
+    }
+  })();
+
+  return sharedRegisterPromise;
 }
 
 export function buildPushTag(title: string, body: string, timestampMs = Date.now()): string {
@@ -62,8 +128,9 @@ async function waitForActiveServiceWorker(
   waitForReady = true
 ): Promise<ServiceWorkerRegistration> {
   if (registration.active) return registration;
+  // Wait briefly only if an initial worker is installing; never trigger skipWaiting on an incoming update.
   const sw = registration.installing || registration.waiting;
-  if (sw) {
+  if (sw && !registration.active) {
     await new Promise<void>((resolve) => {
       const timeout = window.setTimeout(() => resolve(), 4000);
       const onStateChange = () => {
@@ -76,9 +143,14 @@ async function waitForActiveServiceWorker(
       sw.addEventListener("statechange", onStateChange);
     });
   }
-  if (!waitForReady) return registration;
+  if (!waitForReady || registration.active) return registration;
   try {
-    return await navigator.serviceWorker.ready;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration>((resolve) =>
+        window.setTimeout(() => resolve(registration), 3500)
+      ),
+    ]);
   } catch {
     return registration;
   }
@@ -149,7 +221,12 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
       if (Array.isArray(rawDevices)) {
         existingDevices = rawDevices.filter(
           (item): item is StoredDeviceSub =>
-            Boolean(item && typeof item === "object" && typeof (item as any).endpoint === "string")
+            Boolean(
+              item &&
+                typeof item === "object" &&
+                typeof (item as any).endpoint === "string" &&
+                !retiredPushEndpoints.has((item as any).endpoint)
+            )
         );
       }
     }
@@ -163,7 +240,7 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
     updatedAt: nowIso
   };
   const mergedDevices = [
-    ...existingDevices.filter((d) => d.endpoint !== endpoint),
+    ...existingDevices.filter((d) => d.endpoint !== endpoint && !retiredPushEndpoints.has(d.endpoint)),
     currentEntry
   ].slice(-5);
 
@@ -229,26 +306,26 @@ export async function setupClosedAppWebPush(explicitUser?: FirebaseUser | null):
         return false;
       }
 
-      const rawPushReg =
-        cachedPushRegistration ||
-        (await navigator.serviceWorker.register("/push/sw.js", { scope: "/push/", updateViaCache: "none" }));
-      rawPushReg.update().catch(() => {});
-      const pushReg = await waitForActiveServiceWorker(rawPushReg, false);
-      cachedPushRegistration = pushReg;
+      const rawRootReg = await getRootServiceWorkerRegistration();
+      if (!rawRootReg) return false;
+
+      const rootReg = await waitForActiveServiceWorker(rawRootReg, false);
+      cachedRegistration = rootReg;
 
       const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
-      let subscription = await pushReg.pushManager.getSubscription();
+      let subscription = await rootReg.pushManager.getSubscription();
 
       if (subscription?.options?.applicationServerKey) {
         const currentKey = new Uint8Array(subscription.options.applicationServerKey);
         if (!uint8ArraysEqual(currentKey, appServerKey)) {
+          retiredPushEndpoints.add(subscription.endpoint);
           await subscription.unsubscribe().catch(() => {});
           subscription = null;
         }
       }
 
       if (!subscription) {
-        subscription = await pushReg.pushManager.subscribe({
+        subscription = await rootReg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: appServerKey
         });
@@ -341,9 +418,7 @@ export async function showForegroundSystemNotification(title: string, body: stri
 
   try {
     const reg =
-      cachedPushRegistration ||
       cachedRegistration ||
-      (await navigator.serviceWorker?.getRegistration("/push/")) ||
       (await navigator.serviceWorker?.getRegistration("/"));
     if (reg && typeof reg.showNotification === "function") {
       await reg.showNotification(title, swOptions);
@@ -381,15 +456,12 @@ export async function setupPushNotifications(): Promise<string | null> {
 
   inFlightSetup = (async () => {
     try {
-      const supported = await isSupported().catch(() => true);
-      if (!supported) {
-        console.log("[PushNotifications] FCM not supported in this browser context.");
-        return null;
-      }
-
       const app = resolveFirebaseApp();
-      const rawRegistration = await navigator.serviceWorker.register("/firebase-messaging-sw.js", { scope: "/", updateViaCache: "none" });
-      rawRegistration.update().catch(() => {});
+      const authInstance = getAuth(app);
+
+      const rawRegistration = await getRootServiceWorkerRegistration();
+      if (!rawRegistration) return null;
+
       const registration = await waitForActiveServiceWorker(rawRegistration);
       cachedRegistration = registration;
 
@@ -401,14 +473,6 @@ export async function setupPushNotifications(): Promise<string | null> {
         console.log("[PushNotifications] Notification permission status:", permission);
         return null;
       }
-
-      const messaging = getMessaging(app);
-      const token = await getToken(messaging, {
-        vapidKey: VAPID_KEY,
-        serviceWorkerRegistration: registration,
-      });
-
-      const authInstance = getAuth(app);
 
       if (!authListenerAttached) {
         authListenerAttached = true;
@@ -422,27 +486,43 @@ export async function setupPushNotifications(): Promise<string | null> {
         });
       }
 
-      if (token) {
-        latestFcmToken = token;
-        if (authInstance.currentUser) {
-          await saveTokenToFirestore(token, authInstance.currentUser.uid);
+      // Check whether closed-app server W3C Web Push is configured on this deployment.
+      // Because a single root Service Worker registration holds ONE PushManager subscription
+      // (and one applicationServerKey), we prefer server W3C Web Push when configured so
+      // getToken(BLCfp_...) never overwrites WEB_PUSH_VAPID_PUBLIC_KEY.
+      const webPushReady = await setupClosedAppWebPush(authInstance.currentUser);
+
+      const supported = await isSupported().catch(() => false);
+      if (supported) {
+        try {
+          const messaging = getMessaging(app);
+          if (!webPushReady) {
+            const token = await getToken(messaging, {
+              vapidKey: VAPID_KEY,
+              serviceWorkerRegistration: registration,
+            });
+            if (token) {
+              latestFcmToken = token;
+              if (authInstance.currentUser) {
+                await saveTokenToFirestore(token, authInstance.currentUser.uid);
+              }
+            }
+          }
+
+          if (!foregroundListenerAttached) {
+            foregroundListenerAttached = true;
+            onMessage(messaging, (payload) => {
+              const title = payload.notification?.title || payload.data?.title || "T.U.T. PLA";
+              const body = payload.notification?.body || payload.data?.body || "You have a new notification";
+              showForegroundSystemNotification(title, body);
+            });
+          }
+        } catch (fcmErr) {
+          console.warn("[PushNotifications] FCM listener init skipped:", fcmErr);
         }
-      } else {
-        console.warn("[PushNotifications] getToken returned empty token.");
       }
 
-      setupClosedAppWebPush(authInstance.currentUser).catch(() => {});
-
-      if (!foregroundListenerAttached) {
-        foregroundListenerAttached = true;
-        onMessage(messaging, (payload) => {
-          const title = payload.notification?.title || payload.data?.title || "T.U.T. PLA";
-          const body = payload.notification?.body || payload.data?.body || "You have a new notification";
-          showForegroundSystemNotification(title, body);
-        });
-      }
-
-      return token || null;
+      return latestFcmToken;
     } catch (err) {
       console.error("[PushNotifications] Push setup failed:", err);
       const app = resolveFirebaseApp();

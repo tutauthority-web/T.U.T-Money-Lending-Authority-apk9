@@ -45,6 +45,8 @@ import { syncOfficialFinancialStatus } from './utils/financialSyncEngine';
 import { buildMemberDueRadar } from './utils/loanAllocationEngine';
 import { AutoEmailEngineState } from './components/admin/types';
 import { TutPaymentCheckout, TutCheckoutRequest } from './components/TutPaymentCheckout';
+import { usePwaUpdate } from './utils/pwaUpdateManager';
+import { PwaUpdateModal } from './components/PwaUpdateModal';
 
 const CARD_PAYMENT_SYSTEM_ENABLED = false;
 import {
@@ -163,7 +165,9 @@ import {
   Scale,
   Home,
   Download,
-  Trophy
+  Trophy,
+  WifiOff,
+  RefreshCw
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { 
@@ -3600,11 +3604,19 @@ export default function App() {
       addToast('Connection Offline', 'You are currently offline. Local cache will persist until connection returns.', 'warning');
     };
 
+    const handleVisibilityNetworkSync = () => {
+      if (document.visibilityState === 'visible' && typeof navigator !== 'undefined') {
+        setIsOffline(!navigator.onLine);
+      }
+    };
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityNetworkSync);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityNetworkSync);
     };
   }, []);
 
@@ -4785,6 +4797,19 @@ export default function App() {
   }, [isAuthReady, user, isAdminLoggedIn, profile?.role, isSponsorshipsSeeded, sponsorships, deletedIdsThisSession]);
 
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  const pwaUpdate = usePwaUpdate({
+    isAuthenticated: Boolean(user),
+    isBusyTransaction: Boolean(
+      activeTransactionView ||
+        isLoggingIn ||
+        showProfileModal ||
+        showEditUserModal ||
+        showAdminLogin ||
+        showSponsorModal
+    ),
+    isOffline,
+  });
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -9218,6 +9243,49 @@ export default function App() {
             setGlobalError={setGlobalError}
             externalAction={externalAction}
           />
+        ) : isOffline ? (
+          <div className="min-h-[70vh] flex items-center justify-center px-4">
+            <div className="w-full max-w-md rounded-2xl bg-[#0A132C] border border-white/10 p-7 text-center space-y-5 shadow-2xl">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-400">
+                <WifiOff className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-xl font-bold text-white tracking-tight">
+                  ইন্টারনেট সংযোগ নেই
+                </h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  নিরাপত্তার স্বার্থে অফলাইনে ব্যালেন্স, লোন ও লেনদেনের তথ্য দেখানো হচ্ছে না। ইন্টারনেট সংযোগ ফিরে এলে আপনার সর্বশেষ তথ্য স্বয়ংক্রিয়ভাবে লোড হবে।
+                </p>
+              </div>
+              <div className="flex flex-col gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (typeof navigator !== 'undefined' && navigator.onLine) {
+                      try {
+                        const res = await fetch('/api/health', { cache: 'no-store' });
+                        if (res.ok) {
+                          setIsOffline(false);
+                          pwaUpdate.checkForUpdatesNow();
+                          return;
+                        }
+                      } catch {
+                        // still unreachable
+                      }
+                    }
+                    setIsOffline(typeof navigator !== 'undefined' ? !navigator.onLine : true);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-amber-400 hover:from-[#e0bc45] hover:to-amber-300 text-[#050914] font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>পুনরায় চেষ্টা করুন</span>
+                </button>
+              </div>
+              <div className="pt-2 border-t border-white/5 text-[11px] font-mono text-slate-500">
+                Version {pwaUpdate.runningVersion}
+              </div>
+            </div>
+          </div>
         ) : !profile ? (
           <div className="max-w-xl mx-auto">
             {externalAction === 'loan' && (
@@ -9831,7 +9899,7 @@ export default function App() {
 
       {/* Secure Transaction Portal Overlay */}
       <AnimatePresence>
-        {activeTransactionView && (
+        {!isOffline && activeTransactionView && (
           <SecureTransactionPortal
             type={activeTransactionView}
             profile={profile}
@@ -9855,7 +9923,7 @@ export default function App() {
 
       {/* Admin Panel Overlay */}
       <AnimatePresence>
-        {isAdminLoggedIn && (
+        {!isOffline && isAdminLoggedIn && (
           <div className="fixed inset-0 z-50 bg-slate-950 text-slate-100 font-sans flex flex-col overflow-hidden">
             <AdminPortalV4 
               db={db}
@@ -10728,7 +10796,7 @@ export default function App() {
       </AnimatePresence>
 
       {/* T.U.T Digital Workforce Support Desk */}
-      {user && !isAdminLoggedIn && !activeTransactionView && !showNotificationCenter && (
+      {user && !isOffline && !isAdminLoggedIn && !activeTransactionView && !showNotificationCenter && (
         <WorkforceSupportWidget 
           currentUser={{
             uid: user.uid,
@@ -10753,6 +10821,20 @@ export default function App() {
           transactions={transactions}
         />
       )}
+
+      {/* Banking PWA Update Modal (Recommended & Mandatory levels; Silent stays invisible) */}
+      <PwaUpdateModal
+        isOpen={pwaUpdate.isModalOpen}
+        level={pwaUpdate.level}
+        runningVersion={pwaUpdate.runningVersion}
+        targetVersion={pwaUpdate.targetVersion}
+        changelog={pwaUpdate.changelog}
+        maintenanceMessage={pwaUpdate.maintenanceMessage}
+        progressStage={pwaUpdate.progressStage}
+        progressPercent={pwaUpdate.progressPercent}
+        onUpdateNow={pwaUpdate.applyUpdateNow}
+        onDismissLater={pwaUpdate.dismissRecommended}
+      />
     </div>
   );
 }
