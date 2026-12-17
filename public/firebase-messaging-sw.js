@@ -12,6 +12,14 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 function isLoanApprovedNotification(title, body) {
   const text = `${title || ''} ${body || ''}`.toLowerCase();
   return text.includes('loan') && (
@@ -44,7 +52,7 @@ function buildNotificationPayload(raw) {
     options: {
       body,
       icon: "/icon-192.png",
-      badge: "/badge-192.png",
+      badge: "/tut-notification-badge-v2.png",
       tag,
       renotify: false,
       actions: getNotificationActions(title, body),

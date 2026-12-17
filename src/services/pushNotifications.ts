@@ -231,7 +231,8 @@ export async function setupClosedAppWebPush(explicitUser?: FirebaseUser | null):
 
       const rawPushReg =
         cachedPushRegistration ||
-        (await navigator.serviceWorker.register("/push/sw.js", { scope: "/push/" }));
+        (await navigator.serviceWorker.register("/push/sw.js", { scope: "/push/", updateViaCache: "none" }));
+      rawPushReg.update().catch(() => {});
       const pushReg = await waitForActiveServiceWorker(rawPushReg, false);
       cachedPushRegistration = pushReg;
 
@@ -331,7 +332,7 @@ export async function showForegroundSystemNotification(title: string, body: stri
   } = {
     body,
     icon: "/icon-192.png",
-    badge: "/badge-192.png",
+    badge: "/tut-notification-badge-v2.png",
     tag: resolvedTag,
     renotify: false,
     actions: getNotificationActions(title, body),
@@ -387,7 +388,8 @@ export async function setupPushNotifications(): Promise<string | null> {
       }
 
       const app = resolveFirebaseApp();
-      const rawRegistration = await navigator.serviceWorker.register("/firebase-messaging-sw.js", { scope: "/" });
+      const rawRegistration = await navigator.serviceWorker.register("/firebase-messaging-sw.js", { scope: "/", updateViaCache: "none" });
+      rawRegistration.update().catch(() => {});
       const registration = await waitForActiveServiceWorker(rawRegistration);
       cachedRegistration = registration;
 

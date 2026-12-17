@@ -1,4 +1,4 @@
-// Dedicated W3C Web Push Service Worker (scope: /push/) for true closed-app push notifications
+// Dedicated W3C Web Push Service Worker (scope: /push/) for true closed-app push notifications (v2-badge)
 function isLoanApprovedNotification(title, body) {
   const text = `${title || ''} ${body || ''}`.toLowerCase();
   return text.includes('loan') && (
@@ -57,7 +57,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body,
       icon: '/icon-192.png',
-      badge: '/badge-192.png',
+      badge: '/tut-notification-badge-v2.png',
       tag,
       renotify: false,
       actions: getNotificationActions(title, body),
