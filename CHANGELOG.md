@@ -2,6 +2,11 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.2.0] (Build 5) — 2026-12-18 · MINOR
+- Replaced the Impact section with a complete Shariah-compliant 0% interest Amanah Goal Savings system (Savings Hub, Deposit Choice, Create Plan wizard, Plan Detail timeline, Loyalty Rewards & Certificates).
+- Added dual-confirmation Emergency Unlock flow with 24-hour cooling-off period, WhatsApp escalation, and Admin OTP generation/verification endpoints (`/api/savings/emergency-*`).
+- Added Admin Amanah Savings Desk for reviewing pending external installments, emergency unlock requests, active member goal plans, and loyalty reward grants.
+
 ## [1.1.1] (Build 4) — 2026-12-18 · PATCH
 - Installed permanent single-source-of-truth versioning (`/version.json`) synced across UI, Admin, Service Worker caches, and update checker.
 - Hardened push and email notification idempotency, eliminated ghost `"T.U.T. PLA"` fallback alerts, and fixed notification deep-link click routing.

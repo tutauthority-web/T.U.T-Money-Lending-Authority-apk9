@@ -45,7 +45,7 @@ interface UserNotificationsModalProps {
   onClose: () => void;
   profile: UserProfile | null;
   transactions?: any[];
-  onNavigateTab?: (tab: 'dashboard' | 'memos' | 'subscription' | 'partners' | 'profile' | 'wallets') => void;
+  onNavigateTab?: (tab: 'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets') => void;
   onRequestAction?: (type: 'loan' | 'deposit' | 'refund' | 'pay_due' | 'transfer' | 'subscription') => void;
   notificationPermission?: NotificationPermission;
   onRequestPermission?: () => void;
@@ -94,6 +94,8 @@ function getActionLabel(actionType?: UserNotificationItem['actionType']): string
       return 'View Wallets';
     case 'view_subscription':
       return 'View Plan';
+    case 'view_savings':
+      return 'Open Savings';
     default:
       return 'Open';
   }
@@ -404,6 +406,9 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
     } else if (item.actionType === 'view_wallets' && onNavigateTab) {
       onClose();
       onNavigateTab('wallets');
+    } else if (item.actionType === 'view_savings' && onNavigateTab) {
+      onClose();
+      onNavigateTab('savings');
     }
   };
 

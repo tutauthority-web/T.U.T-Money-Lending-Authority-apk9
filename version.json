@@ -1,7 +1,7 @@
 {
-  "version": "1.1.1",
-  "build": 4,
-  "bumpType": "PATCH",
+  "version": "1.2.0",
+  "build": 5,
+  "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Fixed duplicate push and email alerts, empty fallback notices, and notification deep-link routing."
+  "whatsNew": "Replaced Impact with Shariah-compliant 0% interest Amanah Goal Savings, Deposit Choice modal, loyalty rewards, and Admin emergency unlock desk."
 }

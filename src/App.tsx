@@ -43,6 +43,21 @@ import { UserNotificationsModal } from './components/UserNotificationsModal';
 import { calculateUserUnreadCount, markNotificationAsRead, notifyNotificationsChanged } from './utils/userNotificationsEngine';
 import { syncOfficialFinancialStatus } from './utils/financialSyncEngine';
 import { buildMemberDueRadar } from './utils/loanAllocationEngine';
+import { executeAtomicAdminApproval } from './utils/bankingLedgerEngine';
+import { calculateComprehensiveCreditScore } from './utils/creditScoreEngine';
+import { DepositChoiceModal } from './components/savings/DepositChoiceModal';
+import { moveCompletedPlanToFlexible } from './services/savingsService';
+import {
+  evaluateSavingsPlanState,
+  evaluateSavingsReminderDispatch,
+  toDayNumberUtc
+} from './utils/savingsEngine';
+import type {
+  SavingsEmergencyRequest,
+  SavingsInstallment,
+  SavingsPlan,
+  SavingsRewardGrant
+} from './types/savings';
 import { AdminSection, AutoEmailEngineState } from './components/admin/types';
 import {
   ADMIN_PRIMARY_UID,
@@ -173,6 +188,7 @@ import {
   Home,
   Download,
   Trophy,
+  PiggyBank,
   WifiOff,
   RefreshCw
 } from 'lucide-react';
@@ -786,6 +802,16 @@ export interface UserProfile {
   autoRenewSubscription?: boolean;
   lastSubscriptionPaidAt?: any;
 
+  // Savings Goal Loyalty Fields
+  hasUsedFirstSavingsPlanBenefit?: boolean;
+  savingsProfileBadge?: string | null;
+  savingsLimitBonusAmount?: number;
+  savingsLimitBonusExpiresAt?: string | null;
+  savingsLimitBonusStatus?: string | null;
+  savingsDiscountPercent?: number;
+  savingsDiscountExpiresAt?: string | null;
+  savingsDiscountStatus?: string | null;
+
   // Verification/Audit Tracking
   moreInfoRequested?: boolean;
   decidedBy?: string;
@@ -805,9 +831,22 @@ export interface Transaction {
   userPhoto?: string;
   proofUrl?: string;
   assignedModerator?: string;
-  type: 'loan' | 'deposit' | 'refund' | 'pay_due' | 'subscription' | 'merchant_payment' | 'card_payment' | 'wallet_payment';
+  type:
+    | 'loan'
+    | 'deposit'
+    | 'refund'
+    | 'pay_due'
+    | 'subscription'
+    | 'merchant_payment'
+    | 'card_payment'
+    | 'wallet_payment'
+    | 'savings_deposit'
+    | 'savings_transfer'
+    | 'savings_cancel_refund'
+    | 'savings_emergency_release'
+    | 'savings_goal_release';
   amount: number;
-  method: 'Cash' | 'Bkash' | 'Nagad' | 'Recharge' | 'Account Balance' | 'T.U.T. Card' | 'T.U.T. Wallet';
+  method: 'Cash' | 'Bkash' | 'Nagad' | 'Recharge' | 'Account Balance' | 'T.U.T. Card' | 'T.U.T. Wallet' | 'Savings Goal';
   accountNumber?: string;
   transactionId?: string;
   mobileOperator?: string;
@@ -841,6 +880,10 @@ export interface Transaction {
   orderId?: string;
   paymentInstrument?: 'tut_card';
   cardLast4?: string;
+  savingsPlanId?: string;
+  savingsInstallmentId?: string;
+  savingsKind?: string;
+  idempotencyKey?: string;
 }
 
 export interface SponsorshipCampaign {
@@ -1717,6 +1760,15 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
+  const [savingsPlans, setSavingsPlans] = useState<SavingsPlan[]>([]);
+  const [savingsInstallments, setSavingsInstallments] = useState<SavingsInstallment[]>([]);
+  const [savingsEmergencyRequests, setSavingsEmergencyRequests] = useState<SavingsEmergencyRequest[]>([]);
+  const [savingsRewardGrants, setSavingsRewardGrants] = useState<SavingsRewardGrant[]>([]);
+  const [showDepositChoiceModal, setShowDepositChoiceModal] = useState(false);
+  const [requestedSavingsPlanId, setRequestedSavingsPlanId] = useState<string | null>(null);
+  const [requestedSavingsModalView, setRequestedSavingsModalView] = useState<'detail' | 'emergency' | 'create' | null>(null);
+  const autoMovedSavingsIdsRef = useRef<Set<string>>(new Set());
+  const sentSavingsReminderKeysRef = useRef<Set<string>>(new Set());
   const [sponsorships, setSponsorships] = useState<SponsorshipCampaign[]>([]);
   const [isSponsorshipsSeeded, setIsSponsorshipsSeeded] = useState(false);
   const [isClearingAllAds, setIsClearingAllAds] = useState(false);
@@ -2289,6 +2341,19 @@ export default function App() {
       setActiveTransactionView(null);
       setActiveMemberTab('memos');
       window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+      return;
+    }
+
+    if (action === 'view_savings' || cleanPath === '/savings' || viewParam === 'savings' || viewParam === 'emergency') {
+      const planIdParam = parsed.searchParams.get('planId') || null;
+      const modalView = viewParam === 'emergency' ? 'emergency' : planIdParam ? 'detail' : null;
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setRequestedSavingsPlanId(planIdParam);
+      setRequestedSavingsModalView(modalView);
+      setActiveMemberTab('savings');
+      window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'savings' }));
       return;
     }
 
@@ -3509,7 +3574,7 @@ export default function App() {
   const [subTrxId, setSubTrxId] = useState('');
   const [subWallet, setSubWallet] = useState<'Bkash' | 'Nagad' | 'Recharge' | 'Cash'>('Bkash');
   const [showSubPaymentMode, setShowSubPaymentMode] = useState(false);
-  const [activeMemberTab, setActiveMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>('dashboard');
+  const [activeMemberTab, setActiveMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const pendingMemberTxCount = useMemo(() => transactions.filter((t) => t.status === 'pending').length, [transactions]);
   const [activeTransactionView, setActiveTransactionView] = useState<'loan' | 'deposit' | 'pay_due' | 'refund' | 'transfer' | 'subscription' | null>(null);
 
@@ -3528,18 +3593,22 @@ export default function App() {
       cleanPath === '/notifications' ||
       cleanPath === '/memo' ||
       cleanPath === '/vault' ||
+      cleanPath === '/savings' ||
       Boolean(adminSectionParam) ||
       Boolean(readIdParam) ||
       viewParam === 'notifications' ||
       viewParam === 'memo' ||
       viewParam === 'vault' ||
+      viewParam === 'savings' ||
+      viewParam === 'emergency' ||
       params.get('notifications') === '1' ||
       action === 'pay_due' ||
       action === 'loan' ||
       action === 'deposit' ||
       action === 'refund' ||
       action === 'view_memo' ||
-      action === 'open_vault'
+      action === 'open_vault' ||
+      action === 'view_savings'
     ) {
       const fullUrl = `${window.location.pathname}${window.location.search}`;
       navigateFromNotificationUrl(fullUrl, action, readIdParam);
@@ -4170,6 +4239,103 @@ export default function App() {
     return unsub;
   }, [profile, user]);
 
+  // Member Real-Time Amanah Goal Savings Listeners
+  useEffect(() => {
+    if (!profile || profile.status !== 'approved' || !user || !auth.currentUser) return;
+
+    const unsubPlans = onSnapshot(
+      query(collection(db, 'savings_plans'), where('userId', '==', user.uid), limit(100)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan));
+        list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        setSavingsPlans(list);
+      },
+      (err) => {
+        console.warn('Savings plans listener warning:', err?.message || err);
+      }
+    );
+
+    const unsubInst = onSnapshot(
+      query(collection(db, 'savings_installments'), where('userId', '==', user.uid), limit(200)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment));
+        setSavingsInstallments(list);
+      },
+      (err) => {
+        console.warn('Savings installments listener warning:', err?.message || err);
+      }
+    );
+
+    const unsubEmg = onSnapshot(
+      query(collection(db, 'savings_emergency_requests'), where('userId', '==', user.uid), limit(100)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest));
+        setSavingsEmergencyRequests(list);
+      },
+      (err) => {
+        console.warn('Savings emergency listener warning:', err?.message || err);
+      }
+    );
+
+    return () => {
+      unsubPlans();
+      unsubInst();
+      unsubEmg();
+    };
+  }, [profile?.uid, profile?.status, user]);
+
+  // 7-Day Auto-Move of Completed Goals & Quiet-Hours-Aware Due/Grace Reminders
+  useEffect(() => {
+    if (!profile || profile.status !== 'approved' || !user || savingsPlans.length === 0) return;
+
+    const now = new Date();
+    savingsPlans.forEach((plan) => {
+      if (
+        plan.status === 'completed' &&
+        !plan.fundsMovedToFlexible &&
+        plan.autoMoveAtIso &&
+        new Date(plan.autoMoveAtIso).getTime() <= now.getTime() &&
+        !autoMovedSavingsIdsRef.current.has(plan.id)
+      ) {
+        autoMovedSavingsIdsRef.current.add(plan.id);
+        moveCompletedPlanToFlexible(db, plan, profile, true)
+          .then((res) => {
+            if (res.movedAmount > 0) {
+              notificationService.dispatchEvent('savings_funds_auto_moved', {
+                user: { uid: profile.uid, name: profile.name, email: profile.email },
+                loanId: plan.id,
+                tx: { amount: res.movedAmount, loanReason: plan.title }
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (plan.status === 'active') {
+        const evalState = evaluateSavingsPlanState(plan, savingsInstallments, now);
+        if (evalState.nextInstallmentStatus === 'due_today' || evalState.nextInstallmentStatus === 'grace') {
+          const check = evaluateSavingsReminderDispatch({
+            now,
+            urgent: false,
+            installmentAlreadyPaid: evalState.isTargetReached,
+            sentReminderKeysToday: sentSavingsReminderKeysRef.current,
+            planId: plan.id
+          });
+          if (check.shouldSendNow) {
+            const dayKey = `${plan.id}:${toDayNumberUtc(now)}`;
+            sentSavingsReminderKeysRef.current.add(dayKey);
+            const ev = evalState.nextInstallmentStatus === 'grace' ? 'savings_grace_day' : 'savings_installment_due';
+            notificationService.dispatchEvent(ev, {
+              user: { uid: profile.uid, name: profile.name, email: profile.email },
+              loanId: plan.id,
+              tx: { amount: plan.weeklyAmount, loanReason: plan.title }
+            }).catch(() => {});
+          }
+        }
+      }
+    });
+  }, [profile, user, savingsPlans, savingsInstallments, notificationService]);
+
   // Admin Data Listeners
   useEffect(() => {
     if (!isAdminLoggedIn || !user) return;
@@ -4309,11 +4475,47 @@ export default function App() {
       handleFirestoreError(err, OperationType.LIST, 'email_logs');
     });
 
+    const unsubSavPlans = onSnapshot(
+      query(collection(db, 'savings_plans'), limit(300)),
+      (snap) => {
+        setSavingsPlans(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan)));
+      },
+      (err) => console.warn('Admin savings_plans listener warning:', err?.message || err)
+    );
+
+    const unsubSavInst = onSnapshot(
+      query(collection(db, 'savings_installments'), limit(300)),
+      (snap) => {
+        setSavingsInstallments(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment)));
+      },
+      (err) => console.warn('Admin savings_installments listener warning:', err?.message || err)
+    );
+
+    const unsubSavEmg = onSnapshot(
+      query(collection(db, 'savings_emergency_requests'), limit(300)),
+      (snap) => {
+        setSavingsEmergencyRequests(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest)));
+      },
+      (err) => console.warn('Admin savings_emergency listener warning:', err?.message || err)
+    );
+
+    const unsubSavRew = onSnapshot(
+      query(collection(db, 'savings_rewards'), limit(300)),
+      (snap) => {
+        setSavingsRewardGrants(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsRewardGrant)));
+      },
+      (err) => console.warn('Admin savings_rewards listener warning:', err?.message || err)
+    );
+
     return () => {
       unsubUsers();
       unsubTx();
       unsubAuditLogs();
       unsubEmailLogs();
+      unsubSavPlans();
+      unsubSavInst();
+      unsubSavEmg();
+      unsubSavRew();
     };
   }, [isAdminLoggedIn, user]);
 
@@ -5541,26 +5743,45 @@ export default function App() {
 
   const rejectTransaction = async (tx: Transaction, notes?: string) => {
     try {
+      const nowStr = new Date().toISOString();
       await updateDoc(doc(db, 'transactions', tx.id), {
         status: 'rejected',
         adminNotes: notes || '',
         decidedBy: auth.currentUser?.email || 'admin',
-        decidedAt: new Date().toISOString()
+        decidedAt: nowStr
       });
+      if (tx.type === 'savings_deposit' && tx.savingsInstallmentId) {
+        await updateDoc(doc(db, 'savings_installments', tx.savingsInstallmentId), {
+          status: 'rejected',
+          adminNotes: notes || 'Verification mismatch.',
+          decidedBy: auth.currentUser?.email || 'admin',
+          decidedAt: nowStr,
+          updatedAt: nowStr
+        }).catch(() => {});
+      }
       await logAuditEvent('Transaction Rejected', `Rejected ${tx.type} of ৳${tx.amount.toLocaleString()} for ${tx.userName} (${tx.userId})`, 'warning');
       
       // Notify user
       const userSnap = await getDoc(doc(db, 'users', tx.userId));
       if (userSnap.exists()) {
         const userData = userSnap.data() as UserProfile;
-        await sendWorkflowNotification('transaction_rejected', userData.email, userData.name, {
-          uid: tx.userId,
-          txDocId: tx.id,
-          memoId: (tx as any)?.memoId,
-          amount: tx.amount,
-          type: tx.type,
-          notes: notes || ''
-        });
+        if (tx.type === 'savings_deposit') {
+          await notificationService.dispatchEvent('savings_deposit_rejected', {
+            user: { uid: tx.userId, name: userData.name, email: userData.email },
+            loanId: tx.savingsPlanId,
+            tx: { id: tx.id, amount: tx.amount, method: tx.method, memoId: (tx as any)?.memoId, loanReason: tx.reference || 'Amanah Goal' },
+            customNotes: notes || ''
+          });
+        } else {
+          await sendWorkflowNotification('transaction_rejected', userData.email, userData.name, {
+            uid: tx.userId,
+            txDocId: tx.id,
+            memoId: (tx as any)?.memoId,
+            amount: tx.amount,
+            type: tx.type,
+            notes: notes || ''
+          });
+        }
       }
       addToast('Transaction Rejected', 'The request has been marked as rejected and the user notified.', 'info');
     } catch (error) {
@@ -5688,6 +5909,38 @@ export default function App() {
           tier: tx.subscriptionTier,
           subscriptionMonths: tx.subscriptionMonths,
           notes: notes || ''
+        });
+        return;
+      }
+
+      if (tx.type === 'savings_deposit') {
+        const creditScoreRep = calculateComprehensiveCreditScore(userData, allTransactions, 0);
+        const approved = await executeAtomicAdminApproval(db, {
+          request: {
+            id: tx.id,
+            source: 'transaction',
+            requestType: 'savings_deposit',
+            memoId: (tx as any).memoId,
+            memberUid: tx.userId,
+            memberName: tx.userName,
+            requestedAmount: tx.amount
+          } as any,
+          adminEmail: auth.currentUser?.email || 'admin',
+          reason: notes || 'Verified Deposit',
+          hasOverdueLoan: Boolean(creditScoreRep.isOverdue)
+        });
+        await notificationService.dispatchEvent('savings_deposit_verified', {
+          user: { uid: tx.userId, name: userData.name, email: userData.email, memberId: userData.memberId },
+          loanId: tx.savingsPlanId,
+          tx: {
+            id: tx.id,
+            type: 'savings_deposit',
+            amount: tx.amount,
+            method: tx.method,
+            memoId: approved.cleanMemoId,
+            loanReason: tx.reference || 'Amanah Goal'
+          },
+          customNotes: notes || ''
         });
         return;
       }
@@ -9335,7 +9588,7 @@ export default function App() {
                   { id: 'dashboard', label: 'Home', icon: Home },
                   { id: 'memos', label: 'Vault', icon: FileText, badge: pendingMemberTxCount },
                   { id: 'subscription', label: 'Premium', icon: Award },
-                  { id: 'contributions', label: 'Impact', icon: Trophy },
+                  { id: 'savings', label: 'Savings', icon: PiggyBank },
                   { id: 'partners', label: 'Deals', icon: Briefcase },
                   { id: 'profile', label: 'Profile', icon: User },
                 ].map((item) => {
@@ -10042,7 +10295,11 @@ export default function App() {
             onRequestAction={(type) => {
               setShowNotificationCenter(false);
               refreshMemberUnreadCount();
-              setActiveTransactionView(type);
+              if (type === 'deposit') {
+                setShowDepositChoiceModal(true);
+              } else {
+                setActiveTransactionView(type);
+              }
             }}
             notificationPermission={notificationPermission}
             onRequestPermission={() => requestNotificationPermission()}
@@ -10099,7 +10356,24 @@ export default function App() {
             setShowSubPaymentMode={setShowSubPaymentMode}
             handleBuySubscription={handleBuySubscription}
             onRequestAction={(type) => {
-              setActiveTransactionView(type);
+              if (type === 'deposit') {
+                setShowDepositChoiceModal(true);
+              } else {
+                setActiveTransactionView(type);
+              }
+            }}
+            onOpenFlexibleDepositDirect={() => setActiveTransactionView('deposit')}
+            savingsPlans={savingsPlans}
+            savingsInstallments={savingsInstallments}
+            savingsEmergencyRequests={savingsEmergencyRequests}
+            dispatchSavingsEvent={async (eventType, payload) => {
+              await notificationService.dispatchEvent(eventType, payload);
+            }}
+            requestedSavingsPlanId={requestedSavingsPlanId}
+            requestedSavingsModalView={requestedSavingsModalView}
+            onClearSavingsDeepLink={() => {
+              setRequestedSavingsPlanId(null);
+              setRequestedSavingsModalView(null);
             }}
             setShowProfileModal={setShowProfileModal}
             setShowAdminLogin={setShowAdminLogin}
@@ -10126,6 +10400,28 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Deposit Choice Modal (Flexible Deposit vs Amanah Goal Savings) */}
+      {profile && (
+        <DepositChoiceModal
+          isOpen={showDepositChoiceModal}
+          onClose={() => setShowDepositChoiceModal(false)}
+          flexibleBalance={profile.totalDeposit || 0}
+          plans={savingsPlans}
+          installments={savingsInstallments}
+          onSelectFlexibleDeposit={() => setActiveTransactionView('deposit')}
+          onSelectAmanahGoal={() => {
+            setRequestedSavingsPlanId(null);
+            setRequestedSavingsModalView('create');
+            setActiveMemberTab('savings');
+          }}
+          onOpenPlanDetail={(planId) => {
+            setRequestedSavingsPlanId(planId);
+            setRequestedSavingsModalView('detail');
+            setActiveMemberTab('savings');
+          }}
+        />
+      )}
 
       {/* Secure Transaction Portal Overlay */}
       <AnimatePresence>
@@ -10164,6 +10460,10 @@ export default function App() {
               auditLogs={auditLogs}
               emailLogs={emailLogs}
               sponsorships={sponsorships}
+              savingsPlans={savingsPlans}
+              savingsInstallments={savingsInstallments}
+              savingsEmergencyRequests={savingsEmergencyRequests}
+              savingsRewardGrants={savingsRewardGrants}
               reserveFund={authorityPersonalFund}
               onUpdateReserveFund={async (newAmount: number) => {
                 await handleUpdateAuthorityFund(newAmount.toString());

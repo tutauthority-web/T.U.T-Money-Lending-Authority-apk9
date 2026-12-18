@@ -1,6 +1,12 @@
 import { Firestore } from 'firebase/firestore';
 import { UserProfile, Transaction, SponsorshipCampaign } from '../../App';
 import { NotificationService } from '../../services/NotificationService';
+import type {
+  SavingsEmergencyRequest,
+  SavingsInstallment,
+  SavingsPlan,
+  SavingsRewardGrant
+} from '../../types/savings';
 
 export type AdminSection = 
   | 'dashboard'
@@ -12,6 +18,7 @@ export type AdminSection =
   | 'transactions'
   | 'reserve'
   | 'deposits'
+  | 'savings'
   | 'contributions'
   | 'ads'
   | 'notifications'
@@ -49,7 +56,7 @@ export interface AdDeliverySettings {
 export interface UnifiedRequestItem {
   id: string;
   source: 'transaction' | 'user';
-  requestType: 'loan' | 'registration' | 'deposit' | 'pay_due' | 'refund' | 'subscription' | 'wallet_verification' | 'profile_verification';
+  requestType: 'loan' | 'registration' | 'deposit' | 'pay_due' | 'refund' | 'subscription' | 'savings_deposit' | 'wallet_verification' | 'profile_verification';
   requestTypeLabel: string;
   status: 'pending' | 'confirmed' | 'approved' | 'rejected' | 'hold' | 'info_requested';
   requestedAmount: number;
@@ -140,6 +147,10 @@ export interface AdminPortalV4Props {
   reserveFund: number;
   onUpdateReserveFund?: (newAmount: number) => Promise<void>;
   sponsorships?: SponsorshipCampaign[];
+  savingsPlans?: SavingsPlan[];
+  savingsInstallments?: SavingsInstallment[];
+  savingsEmergencyRequests?: SavingsEmergencyRequest[];
+  savingsRewardGrants?: SavingsRewardGrant[];
   notificationService: NotificationService;
   sendEmail: (
     to: string,

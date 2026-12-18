@@ -11,7 +11,7 @@ export interface NotificationTargetRoute {
   url: string;
   tag: string;
   requireInteraction: boolean;
-  adminSection?: 'requests' | 'request_detail' | 'active_debts' | 'notifications' | 'reports';
+  adminSection?: 'requests' | 'request_detail' | 'active_debts' | 'notifications' | 'reports' | 'savings';
   requestId?: string;
 }
 
@@ -114,7 +114,13 @@ export function buildNotificationEventId(
     'system'
   ).trim();
 
-  if (cleanType === 'debt_warning' || cleanType === 'manual_due_reminder' || cleanType === 'auto_due_reminder') {
+  if (
+    cleanType === 'debt_warning' ||
+    cleanType === 'manual_due_reminder' ||
+    cleanType === 'auto_due_reminder' ||
+    cleanType === 'savings_installment_due' ||
+    cleanType === 'savings_grace_day'
+  ) {
     const dayKey = getTodayDateKey(new Date(nowMs));
     const loanKey = (payload?.loanId || payload?.tx?.id || payload?.tx?.memoId || 'acct').trim();
     const amt = Number(payload?.tx?.amount ?? 0);
@@ -431,6 +437,15 @@ export function resolveNotificationTarget(
   const readSuffix = meta?.notifId ? `&readId=${encodeURIComponent(meta.notifId)}` : '';
 
   if (recipientRole === 'admin') {
+    if (cleanType.startsWith('savings_')) {
+      return {
+        url: `/?admin_section=savings${readSuffix}`,
+        tag: `tut-admin-savings-${entityId || cleanType}`,
+        requireInteraction: cleanType.includes('emergency') || cleanType.includes('deposit'),
+        adminSection: 'savings',
+      };
+    }
+
     if (
       cleanType.includes('request') ||
       cleanType === 'new_member_registration'
@@ -473,6 +488,15 @@ export function resolveNotificationTarget(
   }
 
   // Member routes
+  if (cleanType.startsWith('savings_')) {
+    const planParam = meta?.loanId ? `&planId=${encodeURIComponent(meta.loanId)}` : '';
+    const viewParam = cleanType.includes('emergency') ? '&view=emergency' : '';
+    return {
+      url: `/?tab=savings${planParam}${viewParam}${readSuffix}`,
+      tag: `tut-mbr-savings-${meta?.loanId || entityId || cleanType}`,
+      requireInteraction: cleanType === 'savings_emergency_approved_code' || cleanType === 'savings_grace_day',
+    };
+  }
   if (cleanType === 'loan_approved' || cleanType === 'loan_disbursed') {
     const query = meta?.notifId ? `?readId=${encodeURIComponent(meta.notifId)}` : '';
     return {

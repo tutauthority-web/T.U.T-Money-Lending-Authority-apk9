@@ -23,6 +23,7 @@ interface AdminSidebarProps {
   activeSection: AdminSection;
   onSelectSection: (section: AdminSection) => void;
   pendingRequestsCount: number;
+  savingsQueueCount?: number;
   activeDebtsCount?: number;
   unreadNotificationsCount: number;
   failedEmailsCount?: number;
@@ -38,6 +39,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   activeSection,
   onSelectSection,
   pendingRequestsCount,
+  savingsQueueCount = 0,
   activeDebtsCount = 0,
   unreadNotificationsCount,
   failedEmailsCount = 0,
@@ -51,6 +53,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   const navItems = [
     { id: 'dashboard' as AdminSection, label: 'Dashboard', icon: LayoutDashboard },
     { id: 'requests' as AdminSection, label: 'Requests Queue', icon: FileText, badge: pendingRequestsCount },
+    { id: 'savings' as AdminSection, label: 'Amanah Savings', icon: PiggyBank, badge: savingsQueueCount },
     { id: 'active_debts' as AdminSection, label: 'Active Debts', icon: UserCheck, badge: activeDebtsCount },
     { id: 'members' as AdminSection, label: 'Members', icon: Users },
     { id: 'transactions' as AdminSection, label: 'Transactions', icon: CreditCard },

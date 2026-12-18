@@ -8,6 +8,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { generateHumanEmployeeResponse } from "../src/utils/workforceKnowledge";
 import embeddedFirebaseConfig from "../firebase-applet-config.json";
 import { mountContributionRoutes } from "./contributionRoutes";
+import { mountSavingsRoutes } from "./savingsRoutes";
 import { sendNotification as sendWebPushNotification, type PushSubscription as WebPushSubscription } from "web-push";
 
 dotenv.config();
@@ -1996,6 +1997,14 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
   );
 
   mountContributionRoutes({
+    app,
+    safeAsync,
+    verifyFirebaseIdToken,
+    firebaseConfig: FIREBASE_PUBLIC_CONFIG,
+    signingSecret: GATEWAY_SIGNING_SECRET
+  });
+
+  mountSavingsRoutes({
     app,
     safeAsync,
     verifyFirebaseIdToken,

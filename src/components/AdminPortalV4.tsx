@@ -34,6 +34,7 @@ import { AdminMobileBottomNav } from './admin/AdminMobileBottomNav';
 import { AdminAuditView } from './admin/AdminAuditView';
 import { AdminReportsView } from './admin/AdminReportsView';
 import { AdminContributionsView } from './admin/AdminContributionsView';
+import { AdminSavingsView } from './admin/AdminSavingsView';
 import { AdminMemberDossierModal } from './AdminMemberDossierModal';
 import { WorkforceManagement } from './WorkforceManagement';
 import { ReserveManagement } from './ReserveManagement';
@@ -91,6 +92,10 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   auditLogs,
   emailLogs = [],
   sponsorships = [],
+  savingsPlans = [],
+  savingsInstallments = [],
+  savingsEmergencyRequests = [],
+  savingsRewardGrants = [],
   reserveFund,
   onUpdateReserveFund,
   notificationService,
@@ -398,12 +403,13 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
       else if (tx.type === 'pay_due') reqTypeLabel = 'Debt Repayment';
       else if (tx.type === 'refund') reqTypeLabel = 'Refund Request';
       else if (tx.type === 'subscription') reqTypeLabel = 'Subscription Tier Upgrade';
+      else if (tx.type === 'savings_deposit') reqTypeLabel = 'Savings Deposit Verification';
 
       // Use live available reserve
       const reserveBefore = availableReserve;
       const reserveAfter = tx.type === 'loan' 
         ? Math.max(0, availableReserve - tx.amount) 
-        : (tx.type === 'deposit' || tx.type === 'pay_due' ? availableReserve + tx.amount : availableReserve);
+        : (tx.type === 'deposit' || tx.type === 'pay_due' || tx.type === 'savings_deposit' ? availableReserve + tx.amount : availableReserve);
 
       const timestampDate = parseSafeDate(tx.timestamp || (tx as any).createdAt || tx.date);
 
@@ -492,6 +498,16 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   const pendingRequestsCount = useMemo(() => {
     return unifiedRequests.filter(r => ['pending', 'hold', 'info_requested'].includes(r.status?.toLowerCase())).length;
   }, [unifiedRequests]);
+
+  const savingsQueueCount = useMemo(() => {
+    const pendingDeposits = allTransactions.filter(
+      (t) => t.type === 'savings_deposit' && t.status === 'pending'
+    ).length;
+    const pendingEmg = savingsEmergencyRequests.filter(
+      (r) => r.status === 'verification' || r.status === 'approved_code_issued'
+    ).length;
+    return pendingDeposits + pendingEmg;
+  }, [allTransactions, savingsEmergencyRequests]);
 
   const todayActivityCount = useMemo(() => {
     const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -830,7 +846,8 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             const approved = await executeAtomicAdminApproval(db, {
               request,
               adminEmail,
-              reason
+              reason,
+              hasOverdueLoan: Boolean(request.isOverdue)
             });
             cleanMemoId = approved.cleanMemoId;
           }
@@ -840,6 +857,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
           else if (request.requestType === 'pay_due') eventType = 'repayment_received';
           else if (request.requestType === 'refund') eventType = 'refund_processed';
           else if (request.requestType === 'subscription') eventType = 'subscription_confirmed';
+          else if (request.requestType === 'savings_deposit') eventType = 'savings_deposit_verified';
 
           await logAuditEvent(
             `Transaction Confirmed (${request.requestType.toUpperCase()})`,
@@ -892,6 +910,18 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             updatedAt: serverTimestamp()
           });
 
+          if (request.requestType === 'savings_deposit' && request.rawTx?.savingsInstallmentId) {
+            try {
+              await updateDoc(doc(db, 'savings_installments', request.rawTx.savingsInstallmentId), {
+                status: 'rejected',
+                adminNotes: reason || 'Verification mismatch.',
+                decidedBy: adminEmail,
+                decidedAt: nowStr,
+                updatedAt: nowStr
+              });
+            } catch {}
+          }
+
           await logAuditEvent(
             `Transaction Rejected (${request.requestType.toUpperCase()})`,
             `Declined ৳${request.requestedAmount.toLocaleString()} for ${request.memberName}. Reason: ${reason}`,
@@ -899,11 +929,21 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
           );
 
           try {
-            await notificationService.dispatchEvent('transaction_rejected', {
-              user: { uid: request.memberUid, name: request.memberName, email: request.memberEmail },
-              tx: { id: request.id, amount: request.requestedAmount, method: request.paymentMethod, memoId: request.memoId },
-              customNotes: reason
-            });
+            await notificationService.dispatchEvent(
+              request.requestType === 'savings_deposit' ? 'savings_deposit_rejected' : 'transaction_rejected',
+              {
+                user: { uid: request.memberUid, name: request.memberName, email: request.memberEmail },
+                loanId: request.rawTx?.savingsPlanId,
+                tx: {
+                  id: request.id,
+                  amount: request.requestedAmount,
+                  method: request.paymentMethod,
+                  memoId: request.memoId,
+                  loanReason: request.rawTx?.reference || 'Amanah Goal'
+                },
+                customNotes: reason
+              }
+            );
           } catch {}
 
           addToast('Transaction Rejected', `Declined ৳${request.requestedAmount.toLocaleString()} for ${request.memberName}.`, 'info');
@@ -1067,6 +1107,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
         activeSection={activeSection}
         onSelectSection={handleNavigateSection}
         pendingRequestsCount={pendingRequestsCount}
+        savingsQueueCount={savingsQueueCount}
         activeDebtsCount={activeDebtsCount}
         unreadNotificationsCount={allNotificationsList.length}
         failedEmailsCount={failedEmailsCount}
@@ -1259,6 +1300,41 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
               allUsers={allUsers}
               onViewMember={(uid) => {
                 const found = allUsers.find(u => u.uid === uid);
+                if (found) {
+                  setSelectedMember(found);
+                  setActiveSection('member_profile');
+                }
+              }}
+            />
+          )}
+
+          {/* AMANAH GOAL SAVINGS DESK */}
+          {activeSection === 'savings' && (
+            <AdminSavingsView
+              db={db}
+              adminEmail={profile?.email || user?.email || 'Administrator'}
+              allUsers={allUsers}
+              allTransactions={allTransactions}
+              savingsPlans={savingsPlans}
+              savingsInstallments={savingsInstallments}
+              emergencyRequests={savingsEmergencyRequests}
+              rewardGrants={savingsRewardGrants}
+              notificationService={notificationService}
+              addToast={addToast}
+              onVerifySavingsDeposit={async (tx, notes) => {
+                const matched = unifiedRequests.find((r) => r.id === tx.id);
+                if (matched) {
+                  await handleExecuteRequestAction('approve', matched, notes || '');
+                }
+              }}
+              onRejectSavingsDeposit={async (tx, notes) => {
+                const matched = unifiedRequests.find((r) => r.id === tx.id);
+                if (matched) {
+                  await handleExecuteRequestAction('reject', matched, notes || 'Verification mismatch');
+                }
+              }}
+              onViewMember={(uid) => {
+                const found = allUsers.find((u) => u.uid === uid);
                 if (found) {
                   setSelectedMember(found);
                   setActiveSection('member_profile');

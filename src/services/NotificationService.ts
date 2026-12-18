@@ -1231,6 +1231,402 @@ export const EVENT_REGISTRY: Record<string, EventDefinition> = {
       ctaLabel: 'Check Vault Balance',
     }),
   },
+
+  savings_plan_created: {
+    category: 'Transaction',
+    recipients: ['admin', 'member'],
+    generateAdminContent: (p) => ({
+      title: 'New Amanah Savings Plan',
+      subject: `New Savings Plan: ${p.user?.name || 'Member'} — ${p.tx?.loanReason || 'Goal'}`,
+      summary: `${p.user?.name || 'A member'} started "${p.tx?.loanReason || 'Amanah Goal'}" (${fmtAmt(p.tx?.amount)} total target).`,
+      details: {
+        'Member': p.user?.name || 'Member',
+        'Goal Plan': p.tx?.loanReason || 'Amanah Goal',
+        'Target Amount': fmtAmt(p.tx?.amount),
+        'Schedule': p.customNotes || 'Weekly Goal',
+      },
+      referenceId: p.tx?.memoId || 'SAV-NEW',
+      accentTone: 'success',
+    }),
+    generateMemberContent: (p) => ({
+      title: 'Amanah Goal Plan Created',
+      subject: `T.U.T. — Savings plan started: ${p.tx?.loanReason || 'Amanah Goal'}`,
+      summary: `Hi ${p.user?.name || 'there'}, your 0% interest Amanah Goal "${p.tx?.loanReason || 'Savings Plan'}" is ready (${p.customNotes || 'Weekly installments'}).`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Total Target': fmtAmt(p.tx?.amount),
+        'Policy': '100% Interest-Free · Shariah-Compliant',
+      },
+      referenceId: p.tx?.memoId || 'SAV-PLAN',
+      accentTone: 'success',
+      ctaLabel: 'Open Savings Plan',
+    }),
+  },
+
+  savings_deposit_submitted: {
+    category: 'Transaction',
+    recipients: ['admin', 'member'],
+    generateAdminContent: (p) => ({
+      title: 'Savings Installment Verification',
+      subject: `Verify Savings Payment: ${p.user?.name || 'Member'} (${fmtAmt(p.tx?.amount)})`,
+      summary: `${p.user?.name || 'Member'} submitted ${fmtAmt(p.tx?.amount)} for "${p.tx?.loanReason || 'Amanah Goal'}" via ${p.tx?.method || 'Mobile Wallet'}.`,
+      heroAmount: fmtAmt(p.tx?.amount),
+      heroCaption: 'Pending Savings Verification',
+      details: {
+        'Member': p.user?.name || 'Member',
+        'Goal Plan': p.tx?.loanReason || 'Amanah Goal',
+        'Channel': p.tx?.method || 'N/A',
+        'TrxID / Ref': p.tx?.transactionId || 'N/A',
+      },
+      referenceId: p.tx?.memoId || 'SAV-VER',
+      accentTone: 'warning',
+      ctaLabel: 'Verify in Savings Desk',
+    }),
+    generateMemberContent: (p) => ({
+      title: 'Savings Installment Submitted',
+      subject: `T.U.T. — Installment received for verification (${fmtAmt(p.tx?.amount)})`,
+      summary: `Hi ${p.user?.name || 'there'}, your ${fmtAmt(p.tx?.amount)} payment for "${p.tx?.loanReason || 'Amanah Goal'}" is under Admin review. It will count toward your progress once verified.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Amount': fmtAmt(p.tx?.amount),
+        'Channel': p.tx?.method || 'Mobile Wallet',
+        'Status': 'Pending Verification',
+      },
+      referenceId: p.tx?.memoId || 'SAV-PEND',
+      accentTone: 'warning',
+    }),
+  },
+
+  savings_deposit_verified: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Installment Verified',
+      subject: `T.U.T. — ${fmtAmt(p.tx?.amount)} added to your Goal`,
+      summary: `Hi ${p.user?.name || 'there'}, your ${fmtAmt(p.tx?.amount)} payment for "${p.tx?.loanReason || 'Amanah Goal'}" has been verified and credited.`,
+      heroAmount: fmtAmt(p.tx?.amount),
+      heroCaption: 'Goal Credit Confirmed',
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Credited': fmtAmt(p.tx?.amount),
+        'Reference': p.tx?.memoId || 'N/A',
+      },
+      referenceId: p.tx?.memoId || 'SAV-OK',
+      accentTone: 'success',
+      ctaLabel: 'View Goal Progress',
+    }),
+  },
+
+  savings_deposit_rejected: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Payment Not Verified',
+      subject: `T.U.T. — Action needed on savings installment (${fmtAmt(p.tx?.amount)})`,
+      summary: `Hi ${p.user?.name || 'there'}, your ${fmtAmt(p.tx?.amount)} payment for "${p.tx?.loanReason || 'Amanah Goal'}" could not be verified.${p.customNotes ? ` Note: ${p.customNotes}` : ''}`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Amount': fmtAmt(p.tx?.amount),
+        'Reason': p.customNotes || 'Verification mismatch.',
+      },
+      referenceId: p.tx?.memoId || 'SAV-REJ',
+      accentTone: 'danger',
+    }),
+  },
+
+  savings_installment_paid_balance: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Goal Installment Paid',
+      subject: `T.U.T. — ${fmtAmt(p.tx?.amount)} transferred from Flexible Balance`,
+      summary: `Hi ${p.user?.name || 'there'}, ${fmtAmt(p.tx?.amount)} was moved instantly from Flexible Balance to "${p.tx?.loanReason || 'Amanah Goal'}".`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Amount': fmtAmt(p.tx?.amount),
+        'Funding Source': 'Flexible Deposit Balance',
+      },
+      referenceId: p.tx?.memoId || 'SAV-BAL',
+      accentTone: 'success',
+    }),
+  },
+
+  savings_installment_due: {
+    category: 'Due Reminder',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Installment Due Today',
+      subject: `T.U.T. — Weekly savings due today (${fmtAmt(p.tx?.amount)})`,
+      summary: `Hi ${p.user?.name || 'there'}, your weekly installment of ${fmtAmt(p.tx?.amount)} for "${p.tx?.loanReason || 'Amanah Goal'}" is due today. Keep your streak alive.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Weekly Amount': fmtAmt(p.tx?.amount),
+        'Grace Window': '2 days after due day',
+      },
+      referenceId: p.loanId || 'SAV-DUE',
+      accentTone: 'warning',
+      ctaLabel: 'Pay Installment',
+    }),
+  },
+
+  savings_grace_day: {
+    category: 'Due Reminder',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Grace Window Ending',
+      subject: `T.U.T. — Grace reminder for ${p.tx?.loanReason || 'Amanah Goal'}`,
+      summary: `Hi ${p.user?.name || 'there'}, your ${fmtAmt(p.tx?.amount)} weekly installment is in its 2-day grace period. Pay soon to protect your streak.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Installment': fmtAmt(p.tx?.amount),
+        'After Grace': 'Automatically shifts +1 week (no penalty fees)',
+      },
+      referenceId: p.loanId || 'SAV-GRACE',
+      accentTone: 'warning',
+    }),
+  },
+
+  savings_week_shifted: {
+    category: 'System',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Week Shifted +1 Week',
+      subject: `T.U.T. — Installment shifted automatically`,
+      summary: `No penalty applied. Week ${p.customNotes || ''} on "${p.tx?.loanReason || 'Amanah Goal'}" shifted by 1 week and your plan remains active.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Fee Applied': '৳0 (Zero Penalties)',
+      },
+      referenceId: p.loanId || 'SAV-SHIFT',
+    }),
+  },
+
+  savings_plan_paused: {
+    category: 'System',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Plan Paused',
+      subject: `T.U.T. — Plan paused: ${p.tx?.loanReason || 'Amanah Goal'}`,
+      summary: `Hi ${p.user?.name || 'there'}, "${p.tx?.loanReason || 'Amanah Goal'}" is paused. Resume anytime (max 4 pause weeks per plan).`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Pause Limit': 'Up to 4 weeks total per plan',
+      },
+      referenceId: p.loanId || 'SAV-PAUSE',
+    }),
+  },
+
+  savings_plan_resumed: {
+    category: 'System',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Savings Plan Resumed',
+      subject: `T.U.T. — Plan resumed: ${p.tx?.loanReason || 'Amanah Goal'}`,
+      summary: `Welcome back! "${p.tx?.loanReason || 'Amanah Goal'}" is active again with an updated target end date.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Status': 'Active',
+      },
+      referenceId: p.loanId || 'SAV-RESUME',
+      accentTone: 'success',
+    }),
+  },
+
+  savings_plan_cancelled: {
+    category: 'Transaction',
+    recipients: ['admin', 'member'],
+    generateAdminContent: (p) => ({
+      title: 'Savings Plan Cancelled',
+      subject: `Savings plan cancelled by ${p.user?.name || 'Member'}`,
+      summary: `${p.user?.name || 'Member'} cancelled "${p.tx?.loanReason || 'Amanah Goal'}" and moved ${fmtAmt(p.tx?.amount)} back to Flexible Balance.`,
+      details: {
+        'Member': p.user?.name || 'Member',
+        'Returned to Flexible': fmtAmt(p.tx?.amount),
+      },
+      referenceId: p.loanId || 'SAV-CXL',
+      accentTone: 'warning',
+    }),
+    generateMemberContent: (p) => ({
+      title: 'Plan Cancelled & Funds Returned',
+      subject: `T.U.T. — ${fmtAmt(p.tx?.amount)} moved to Flexible Balance`,
+      summary: `Your plan "${p.tx?.loanReason || 'Amanah Goal'}" was cancelled with zero fees. ${fmtAmt(p.tx?.amount)} has been credited back to Flexible Balance and loyalty rewards for that plan were revoked.`,
+      details: {
+        'Returned Amount': fmtAmt(p.tx?.amount),
+        'Fee Charged': '৳0 (Zero Penalty)',
+      },
+      referenceId: p.loanId || 'SAV-CXL',
+      accentTone: 'warning',
+    }),
+  },
+
+  savings_milestone_reached: {
+    category: 'System',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: `Milestone Reached: ${p.customNotes || 'Progress'}!`,
+      subject: `T.U.T. — You hit ${p.customNotes || 'a new milestone'} on ${p.tx?.loanReason || 'your goal'}`,
+      summary: `MashaAllah ${p.user?.name || ''}! You reached ${p.customNotes || 'a savings milestone'} on "${p.tx?.loanReason || 'Amanah Goal'}" (${fmtAmt(p.tx?.amount)} saved).`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Saved So Far': fmtAmt(p.tx?.amount),
+      },
+      referenceId: p.loanId || 'SAV-MILE',
+      accentTone: 'success',
+    }),
+  },
+
+  savings_goal_completed: {
+    category: 'Transaction',
+    recipients: ['admin', 'member'],
+    generateAdminContent: (p) => ({
+      title: 'Savings Goal Completed (100%)',
+      subject: `${p.user?.name || 'Member'} completed "${p.tx?.loanReason || 'Amanah Goal'}"`,
+      summary: `${p.user?.name || 'Member'} funded 100% of "${p.tx?.loanReason || 'Amanah Goal'}" (${fmtAmt(p.tx?.amount)}).`,
+      details: {
+        'Member': p.user?.name || 'Member',
+        'Total Saved': fmtAmt(p.tx?.amount),
+      },
+      referenceId: p.loanId || 'SAV-DONE',
+      accentTone: 'success',
+    }),
+    generateMemberContent: (p) => ({
+      title: 'Goal 100% Completed!',
+      subject: `T.U.T. — Congratulations! "${p.tx?.loanReason || 'Goal'}" completed`,
+      summary: `Congratulations ${p.user?.name || ''}! Your "${p.tx?.loanReason || 'Amanah Goal'}" (${fmtAmt(p.tx?.amount)}) is complete. Move funds to Flexible Balance anytime (auto-moves in 7 days).`,
+      heroAmount: fmtAmt(p.tx?.amount),
+      heroCaption: '100% Goal Achieved',
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Total Saved': fmtAmt(p.tx?.amount),
+        'Availability': 'Ready to move to Flexible Balance',
+      },
+      referenceId: p.loanId || 'SAV-100',
+      accentTone: 'success',
+      ctaLabel: 'Open Certificate & Funds',
+    }),
+  },
+
+  savings_funds_auto_moved: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Completed Goal Moved to Flexible Balance',
+      subject: `T.U.T. — ${fmtAmt(p.tx?.amount)} moved to Flexible Balance`,
+      summary: `Hi ${p.user?.name || 'there'}, your completed goal balance of ${fmtAmt(p.tx?.amount)} from "${p.tx?.loanReason || 'Amanah Goal'}" has been safely moved to your Flexible Balance.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Credited to Flexible': fmtAmt(p.tx?.amount),
+      },
+      referenceId: p.loanId || 'SAV-AUTO',
+      accentTone: 'success',
+    }),
+  },
+
+  savings_reward_unlocked: {
+    category: 'System',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Loyalty Reward Unlocked',
+      subject: `T.U.T. — Loyalty benefit activated for "${p.tx?.loanReason || 'Amanah Goal'}"`,
+      summary: `${p.customNotes || 'Your Shariah-compliant loyalty reward is now active.'} Reward is a loyalty benefit, never cash and never interest.`,
+      details: {
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Reward': p.customNotes || 'Membership Loyalty Benefit',
+        'Compliance': 'Reward is a loyalty benefit, never cash and never interest.',
+      },
+      referenceId: p.loanId || 'SAV-REW',
+      accentTone: 'success',
+    }),
+  },
+
+  savings_emergency_requested: {
+    category: 'Security',
+    recipients: ['admin', 'member'],
+    generateAdminContent: (p) => ({
+      title: `Emergency Unlock Request (${p.tx?.memoId || 'EMG'})`,
+      subject: `[Urgent Review] Emergency Unlock ${p.tx?.memoId || ''} — ${p.user?.name || 'Member'}`,
+      summary: `${p.user?.name || 'Member'} requested Emergency Unlock ${p.tx?.memoId || ''} for ${fmtAmt(p.tx?.amount)} from "${p.tx?.loanReason || 'Amanah Goal'}" (${p.customNotes || 'Emergency'}). Review within 24h SLA.`,
+      heroAmount: fmtAmt(p.tx?.amount),
+      heroCaption: `Request No: ${p.tx?.memoId || 'EMG-PENDING'}`,
+      details: {
+        'Member': p.user?.name || 'Member',
+        'Request No': p.tx?.memoId || 'N/A',
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Requested Amount': fmtAmt(p.tx?.amount),
+        'Reason': p.customNotes || 'Emergency',
+      },
+      referenceId: p.tx?.memoId || 'EMG-REQ',
+      accentTone: 'warning',
+      ctaLabel: 'Review in Savings Desk',
+    }),
+    generateMemberContent: (p) => ({
+      title: `Emergency Request In Verification (${p.tx?.memoId || ''})`,
+      subject: `T.U.T. — Emergency unlock request ${p.tx?.memoId || ''} received`,
+      summary: `Your emergency unlock request (${p.tx?.memoId || ''}) for ${fmtAmt(p.tx?.amount)} is under verification (24h review SLA). You can message us on WhatsApp with your request number if urgent.`,
+      details: {
+        'Request No': p.tx?.memoId || 'N/A',
+        'Goal': p.tx?.loanReason || 'Amanah Goal',
+        'Requested Amount': fmtAmt(p.tx?.amount),
+        'Fee / Penalty': '৳0 (No fees)',
+      },
+      referenceId: p.tx?.memoId || 'EMG-VER',
+      accentTone: 'warning',
+    }),
+  },
+
+  savings_emergency_approved_code: {
+    category: 'Security',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Emergency Unlock Code Ready (10m)',
+      subject: `T.U.T. — Emergency Unlock Approved: Code ${p.customNotes || ''}`,
+      summary: `Your Emergency Unlock ${p.tx?.memoId || ''} for ${fmtAmt(p.tx?.amount)} is approved! Enter 6-digit code ${p.customNotes || ''} inside your Savings plan within 10 minutes (single-use).`,
+      heroAmount: p.customNotes || '6-DIGIT OTP',
+      heroCaption: 'Expires in 10 minutes · Single use',
+      details: {
+        'Request No': p.tx?.memoId || 'N/A',
+        'Unlock Code': p.customNotes || 'Check in-app',
+        'Amount to Release': fmtAmt(p.tx?.amount),
+        'Security': 'Expires in 10 minutes · Max 3 tries',
+      },
+      referenceId: p.tx?.memoId || 'EMG-OTP',
+      accentTone: 'success',
+      ctaLabel: 'Enter Unlock Code',
+    }),
+  },
+
+  savings_emergency_rejected: {
+    category: 'Security',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Emergency Unlock Declined',
+      subject: `T.U.T. — Emergency unlock ${p.tx?.memoId || ''} was not approved`,
+      summary: `Your emergency unlock request ${p.tx?.memoId || ''} could not be approved.${p.customNotes ? ` Reason: ${p.customNotes}` : ''} Your goal savings remain safe.`,
+      details: {
+        'Request No': p.tx?.memoId || 'N/A',
+        'Reason': p.customNotes || 'Verification requirements not met.',
+      },
+      referenceId: p.tx?.memoId || 'EMG-REJ',
+      accentTone: 'danger',
+    }),
+  },
+
+  savings_emergency_completed: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: 'Emergency Funds Moved to Flexible Balance',
+      subject: `T.U.T. — ${fmtAmt(p.tx?.amount)} released to Flexible Balance`,
+      summary: `${fmtAmt(p.tx?.amount)} from "${p.tx?.loanReason || 'Amanah Goal'}" has been released to your Flexible Balance with zero fees. Rewards on this plan have ended.`,
+      details: {
+        'Request No': p.tx?.memoId || 'N/A',
+        'Released to Flexible': fmtAmt(p.tx?.amount),
+        'Fee Charged': '৳0',
+      },
+      referenceId: p.tx?.memoId || 'EMG-DONE',
+      accentTone: 'success',
+    }),
+  },
 };
 
 export const PRIMARY_PUBLIC_APP_URL = 'https://t-u-t-money-lending-authority-apkma.vercel.app';

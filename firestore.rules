@@ -123,7 +123,15 @@ service cloud.firestore {
              (!('loansTakenThisMonth' in data) || isNumeric(data.loansTakenThisMonth)) &&
              (!('autoRenewSubscription' in data) || data.autoRenewSubscription is bool) &&
              (!('lastSubscriptionPaidAt' in data) || (data.lastSubscriptionPaidAt is timestamp || data.lastSubscriptionPaidAt is string || isNumeric(data.lastSubscriptionPaidAt))) &&
-             (!('borrowingLimit' in data) || isNumeric(data.borrowingLimit));
+             (!('borrowingLimit' in data) || isNumeric(data.borrowingLimit)) &&
+             (!('hasUsedFirstSavingsPlanBenefit' in data) || data.hasUsedFirstSavingsPlanBenefit is bool) &&
+             (!('savingsProfileBadge' in data) || data.savingsProfileBadge == null || (data.savingsProfileBadge is string && data.savingsProfileBadge.size() <= 80)) &&
+             (!('savingsLimitBonusAmount' in data) || (isNumeric(data.savingsLimitBonusAmount) && data.savingsLimitBonusAmount >= 0 && data.savingsLimitBonusAmount <= 10000)) &&
+             (!('savingsLimitBonusExpiresAt' in data) || data.savingsLimitBonusExpiresAt == null || (data.savingsLimitBonusExpiresAt is string && data.savingsLimitBonusExpiresAt.size() <= 64)) &&
+             (!('savingsLimitBonusStatus' in data) || data.savingsLimitBonusStatus == null || (data.savingsLimitBonusStatus is string && data.savingsLimitBonusStatus.size() <= 40)) &&
+             (!('savingsDiscountPercent' in data) || (isNumeric(data.savingsDiscountPercent) && data.savingsDiscountPercent >= 0 && data.savingsDiscountPercent <= 100)) &&
+             (!('savingsDiscountExpiresAt' in data) || data.savingsDiscountExpiresAt == null || (data.savingsDiscountExpiresAt is string && data.savingsDiscountExpiresAt.size() <= 64)) &&
+             (!('savingsDiscountStatus' in data) || data.savingsDiscountStatus == null || (data.savingsDiscountStatus is string && data.savingsDiscountStatus.size() <= 40));
     }
 
     function isValidTransaction(data) {
@@ -176,7 +184,11 @@ service cloud.firestore {
              (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 120)) &&
              (!('paymentInstrument' in data) || (data.paymentInstrument is string && data.paymentInstrument in ['tut_card', 'tut_wallet', 'tut_credit'])) &&
              (!('fundingSource' in data) || (data.fundingSource is string && data.fundingSource in ['wallet_deposit', 'credit_line'])) &&
-             (!('cardLast4' in data) || (data.cardLast4 is string && data.cardLast4.size() <= 8));
+             (!('cardLast4' in data) || (data.cardLast4 is string && data.cardLast4.size() <= 8)) &&
+             (!('savingsPlanId' in data) || (data.savingsPlanId is string && data.savingsPlanId.size() <= 120)) &&
+             (!('savingsInstallmentId' in data) || (data.savingsInstallmentId is string && data.savingsInstallmentId.size() <= 120)) &&
+             (!('savingsKind' in data) || (data.savingsKind is string && data.savingsKind.size() <= 60)) &&
+             (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 140));
     }
 
     function isValidSponsorship(data) {
@@ -497,6 +509,200 @@ service cloud.firestore {
              data.changelog is list && data.changelog.size() <= 20 &&
              (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 1000)) &&
              (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
+    function hasValidSavingsPlan(data) {
+      return data.keys().hasAll([
+               'id', 'userId', 'goalType', 'title', 'iconKey', 'weeklyAmount',
+               'durationWeeks', 'targetAmount', 'installmentWeekday', 'withdrawalMode',
+               'status', 'isFirstPlan', 'savedAmount', 'releasedAmount', 'rewardStatus',
+               'rewardBracketWeeks', 'rewardTier', 'rewardTierDays', 'rewardChoiceType',
+               'rewardLimitAmount', 'rewardDiscountPercent', 'emergencyUnlockUsed',
+               'startDateIso', 'originalEndDateIso', 'currentEndDateIso', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'userName', 'userEmail', 'memberId', 'goalType', 'title',
+               'iconKey', 'weeklyAmount', 'durationWeeks', 'targetAmount', 'installmentWeekday',
+               'withdrawalMode', 'status', 'isFirstPlan', 'savedAmount', 'releasedAmount',
+               'confirmedInstallmentsCount', 'extraDepositsTotal', 'pauseWeeksUsed',
+               'maxPauseWeeks', 'pausedUntil', 'pausedAt', 'missedShiftCount',
+               'consecutiveMissedCount', 'currentStreak', 'longestStreak',
+               'startDateIso', 'originalEndDateIso', 'currentEndDateIso',
+               'completedAtIso', 'autoMoveAtIso', 'fundsMovedToFlexible', 'fundsMovedAtIso',
+               'cancelledAtIso', 'emergencyUnlockUsed', 'rewardStatus', 'rewardBracketWeeks',
+               'rewardTier', 'rewardTierDays', 'rewardChoiceType', 'rewardChoiceSelected',
+               'rewardLimitAmount', 'rewardDiscountPercent', 'rewardProfileBadge',
+               'rewardCompletionCertificate', 'rewardActivatedAtIso', 'rewardSuspendedReason',
+               'lastInstallmentPaidAtIso', 'idempotencyKey', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+             (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 80)) &&
+             data.goalType is string && data.goalType.size() > 0 && data.goalType.size() <= 60 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 100 &&
+             data.iconKey is string && data.iconKey.size() > 0 && data.iconKey.size() <= 40 &&
+             isNumeric(data.weeklyAmount) && data.weeklyAmount >= 1 && data.weeklyAmount <= 1000000 &&
+             isNumeric(data.durationWeeks) && data.durationWeeks >= 4 && data.durationWeeks <= 104 &&
+             isNumeric(data.targetAmount) && data.targetAmount >= 4 && data.targetAmount <= 100000000 &&
+             isNumeric(data.installmentWeekday) && data.installmentWeekday >= 0 && data.installmentWeekday <= 6 &&
+             data.withdrawalMode in ['goal_lock', 'date_unlock', 'flexible_goal'] &&
+             data.status in ['pending_first_deposit', 'active', 'paused', 'completed', 'cancelled'] &&
+             data.isFirstPlan is bool &&
+             isNumeric(data.savedAmount) && data.savedAmount >= 0 &&
+             isNumeric(data.releasedAmount) && data.releasedAmount >= 0 &&
+             (!('confirmedInstallmentsCount' in data) || (isNumeric(data.confirmedInstallmentsCount) && data.confirmedInstallmentsCount >= 0)) &&
+             (!('extraDepositsTotal' in data) || (isNumeric(data.extraDepositsTotal) && data.extraDepositsTotal >= 0)) &&
+             (!('pauseWeeksUsed' in data) || (isNumeric(data.pauseWeeksUsed) && data.pauseWeeksUsed >= 0 && data.pauseWeeksUsed <= 4)) &&
+             (!('maxPauseWeeks' in data) || (isNumeric(data.maxPauseWeeks) && data.maxPauseWeeks == 4)) &&
+             (!('pausedUntil' in data) || data.pausedUntil == null || (data.pausedUntil is string && data.pausedUntil.size() <= 64)) &&
+             (!('pausedAt' in data) || data.pausedAt == null || (data.pausedAt is string && data.pausedAt.size() <= 64)) &&
+             (!('missedShiftCount' in data) || (isNumeric(data.missedShiftCount) && data.missedShiftCount >= 0)) &&
+             (!('consecutiveMissedCount' in data) || (isNumeric(data.consecutiveMissedCount) && data.consecutiveMissedCount >= 0)) &&
+             (!('currentStreak' in data) || (isNumeric(data.currentStreak) && data.currentStreak >= 0)) &&
+             (!('longestStreak' in data) || (isNumeric(data.longestStreak) && data.longestStreak >= 0)) &&
+             data.startDateIso is string && data.startDateIso.size() <= 64 &&
+             data.originalEndDateIso is string && data.originalEndDateIso.size() <= 64 &&
+             data.currentEndDateIso is string && data.currentEndDateIso.size() <= 64 &&
+             (!('completedAtIso' in data) || data.completedAtIso == null || (data.completedAtIso is string && data.completedAtIso.size() <= 64)) &&
+             (!('autoMoveAtIso' in data) || data.autoMoveAtIso == null || (data.autoMoveAtIso is string && data.autoMoveAtIso.size() <= 64)) &&
+             (!('fundsMovedToFlexible' in data) || data.fundsMovedToFlexible is bool) &&
+             (!('fundsMovedAtIso' in data) || data.fundsMovedAtIso == null || (data.fundsMovedAtIso is string && data.fundsMovedAtIso.size() <= 64)) &&
+             (!('cancelledAtIso' in data) || data.cancelledAtIso == null || (data.cancelledAtIso is string && data.cancelledAtIso.size() <= 64)) &&
+             data.emergencyUnlockUsed is bool &&
+             data.rewardStatus in ['locked', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
+             isNumeric(data.rewardBracketWeeks) &&
+             data.rewardTier in ['silver', 'gold'] &&
+             isNumeric(data.rewardTierDays) && data.rewardTierDays >= 0 &&
+             data.rewardChoiceType in ['none', 'single', 'or_choice', 'both'] &&
+             (!('rewardChoiceSelected' in data) || data.rewardChoiceSelected in ['limit_increase', 'subscription_discount', 'both', 'none']) &&
+             isNumeric(data.rewardLimitAmount) && data.rewardLimitAmount >= 0 &&
+             isNumeric(data.rewardDiscountPercent) && data.rewardDiscountPercent >= 0 && data.rewardDiscountPercent <= 100 &&
+             (!('rewardProfileBadge' in data) || data.rewardProfileBadge == null || (data.rewardProfileBadge is string && data.rewardProfileBadge.size() <= 80)) &&
+             (!('rewardCompletionCertificate' in data) || data.rewardCompletionCertificate is bool) &&
+             (!('rewardActivatedAtIso' in data) || data.rewardActivatedAtIso == null || (data.rewardActivatedAtIso is string && data.rewardActivatedAtIso.size() <= 64)) &&
+             (!('rewardSuspendedReason' in data) || data.rewardSuspendedReason == null || (data.rewardSuspendedReason is string && data.rewardSuspendedReason.size() <= 240)) &&
+             (!('lastInstallmentPaidAtIso' in data) || data.lastInstallmentPaidAtIso == null || (data.lastInstallmentPaidAtIso is string && data.lastInstallmentPaidAtIso.size() <= 64)) &&
+             (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 140)) &&
+             (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
+    function hasValidSavingsInstallment(data) {
+      return data.keys().hasAll(['id', 'planId', 'userId', 'weekIndex', 'kind', 'amount', 'method', 'idempotencyKey', 'status', 'createdAt']) &&
+             data.keys().hasOnly([
+               'id', 'planId', 'userId', 'userName', 'planTitle', 'weekIndex', 'kind',
+               'amount', 'method', 'accountNumber', 'transactionId', 'memoId', 'linkedTxId',
+               'idempotencyKey', 'status', 'adminNotes', 'decidedBy', 'decidedAt',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
+             data.planId is string && data.planId.size() > 0 && data.planId.size() <= 120 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+             (!('planTitle' in data) || (data.planTitle is string && data.planTitle.size() <= 100)) &&
+             isNumeric(data.weekIndex) && data.weekIndex >= 0 && data.weekIndex <= 200 &&
+             data.kind in ['installment', 'extra_deposit', 'withdrawal_release', 'refund_release'] &&
+             isNumeric(data.amount) && data.amount > 0 && data.amount <= 10000000 &&
+             data.method in ['Account Balance', 'Bkash', 'Nagad', 'Cash'] &&
+             (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 60)) &&
+             (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 100)) &&
+             (!('memoId' in data) || (data.memoId is string && data.memoId.size() <= 80)) &&
+             (!('linkedTxId' in data) || (data.linkedTxId is string && data.linkedTxId.size() <= 120)) &&
+             data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 140 &&
+             data.status in ['pending', 'confirmed', 'rejected'] &&
+             (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000)) &&
+             (!('decidedBy' in data) || (data.decidedBy is string && data.decidedBy.size() <= 200)) &&
+             (!('decidedAt' in data) || (data.decidedAt is string && data.decidedAt.size() <= 64)) &&
+             (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
+    function hasValidSavingsEmergencyRequest(data) {
+      return data.keys().hasAll([
+               'id', 'requestNumber', 'planId', 'planTitle', 'userId', 'userName',
+               'reasonCode', 'reasonLabel', 'requestedAmount', 'planSavedAtRequest',
+               'status', 'slaDeadlineIso', 'attemptsUsed', 'maxAttempts', 'used',
+               'idempotencyKey', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'requestNumber', 'planId', 'planTitle', 'userId', 'userName',
+               'userEmail', 'memberId', 'reasonCode', 'reasonLabel', 'requestedAmount',
+               'planSavedAtRequest', 'note', 'proofUrl', 'status', 'waiveWait24h',
+               'slaDeadlineIso', 'codeIssuedAtIso', 'codeExpiresAtMs', 'attemptsUsed',
+               'maxAttempts', 'used', 'sealedCapsule', 'otpHash', 'adminNotes',
+               'decidedBy', 'decidedAt', 'redeemedAtIso', 'idempotencyKey',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
+             data.requestNumber is string && data.requestNumber.matches('^EMG-[A-Z0-9]{4,12}$') &&
+             data.planId is string && data.planId.size() > 0 && data.planId.size() <= 120 &&
+             data.planTitle is string && data.planTitle.size() > 0 && data.planTitle.size() <= 100 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() > 0 && data.userName.size() <= 120 &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+             (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 80)) &&
+             data.reasonCode in ['medical', 'family_emergency', 'income_stopped', 'education', 'other'] &&
+             data.reasonLabel is string && data.reasonLabel.size() > 0 && data.reasonLabel.size() <= 80 &&
+             isNumeric(data.requestedAmount) && data.requestedAmount > 0 &&
+             isNumeric(data.planSavedAtRequest) && data.planSavedAtRequest >= data.requestedAmount &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+             (!('proofUrl' in data) || (data.proofUrl is string && data.proofUrl.size() <= 500)) &&
+             data.status in ['verification', 'approved_code_issued', 'completed', 'rejected', 'cancelled', 'expired', 'locked_attempts'] &&
+             (!('waiveWait24h' in data) || data.waiveWait24h is bool) &&
+             data.slaDeadlineIso is string && data.slaDeadlineIso.size() <= 64 &&
+             (!('codeIssuedAtIso' in data) || (data.codeIssuedAtIso is string && data.codeIssuedAtIso.size() <= 64)) &&
+             (!('codeExpiresAtMs' in data) || isNumeric(data.codeExpiresAtMs)) &&
+             isNumeric(data.attemptsUsed) && data.attemptsUsed >= 0 && data.attemptsUsed <= 3 &&
+             isNumeric(data.maxAttempts) && data.maxAttempts == 3 &&
+             data.used is bool &&
+             (!('sealedCapsule' in data) || (data.sealedCapsule is string && data.sealedCapsule.size() <= 4096)) &&
+             (!('otpHash' in data) || (data.otpHash is string && data.otpHash.size() <= 256)) &&
+             (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000)) &&
+             (!('decidedBy' in data) || (data.decidedBy is string && data.decidedBy.size() <= 200)) &&
+             (!('decidedAt' in data) || (data.decidedAt is string && data.decidedAt.size() <= 64)) &&
+             (!('redeemedAtIso' in data) || (data.redeemedAtIso is string && data.redeemedAtIso.size() <= 64)) &&
+             data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 140 &&
+             (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+    }
+
+    function hasValidSavingsReward(data) {
+      return data.keys().hasAll([
+               'id', 'userId', 'planId', 'planTitle', 'isFirstPlan', 'bracketWeeks',
+               'rewardTier', 'rewardTierDays', 'selectedOption', 'limitIncreaseAmount',
+               'limitIncreaseStatus', 'discountPercent', 'discountStatus', 'status', 'grantedAtIso'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'userId', 'userName', 'planId', 'planTitle', 'isFirstPlan',
+               'bracketWeeks', 'rewardTier', 'rewardTierDays', 'selectedOption',
+               'limitIncreaseAmount', 'limitIncreaseStatus', 'limitActivatedAtIso',
+               'limitExpiresAtIso', 'discountPercent', 'discountStatus', 'discountExpiresAtIso',
+               'profileBadge', 'completionCertificate', 'status', 'grantedAtIso', 'updatedAt'
+             ]) &&
+             data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+             data.planId is string && data.planId.size() > 0 && data.planId.size() <= 120 &&
+             data.planTitle is string && data.planTitle.size() > 0 && data.planTitle.size() <= 100 &&
+             data.isFirstPlan is bool &&
+             isNumeric(data.bracketWeeks) &&
+             data.rewardTier in ['silver', 'gold'] &&
+             isNumeric(data.rewardTierDays) && data.rewardTierDays >= 0 &&
+             data.selectedOption in ['limit_increase', 'subscription_discount', 'both', 'none'] &&
+             isNumeric(data.limitIncreaseAmount) && data.limitIncreaseAmount >= 0 &&
+             data.limitIncreaseStatus in ['none', 'active', 'deferred_overdue', 'expired', 'revoked'] &&
+             (!('limitActivatedAtIso' in data) || data.limitActivatedAtIso == null || (data.limitActivatedAtIso is string && data.limitActivatedAtIso.size() <= 64)) &&
+             (!('limitExpiresAtIso' in data) || data.limitExpiresAtIso == null || (data.limitExpiresAtIso is string && data.limitExpiresAtIso.size() <= 64)) &&
+             isNumeric(data.discountPercent) && data.discountPercent >= 0 && data.discountPercent <= 100 &&
+             data.discountStatus in ['none', 'available', 'used', 'expired', 'revoked'] &&
+             (!('discountExpiresAtIso' in data) || data.discountExpiresAtIso == null || (data.discountExpiresAtIso is string && data.discountExpiresAtIso.size() <= 64)) &&
+             (!('profileBadge' in data) || data.profileBadge == null || (data.profileBadge is string && data.profileBadge.size() <= 80)) &&
+             (!('completionCertificate' in data) || data.completionCertificate is bool) &&
+             data.status in ['locked', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
+             data.grantedAtIso is string && data.grantedAtIso.size() <= 64 &&
              (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
     }
 
@@ -933,6 +1139,247 @@ service cloud.firestore {
       allow get: if isAuthenticated() && docId == 'update';
       allow list: if isAdmin();
       allow create, update: if isAdmin() && docId == 'update' && isValidAppUpdatePolicy(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Shariah-Compliant Amanah Goal Savings Collections
+    // ===============================================================
+
+    match /savings_plans/{planId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && hasValidSavingsPlan(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.releasedAmount == 0 &&
+          request.resource.data.pauseWeeksUsed == 0 &&
+          request.resource.data.emergencyUnlockUsed == false &&
+          request.resource.data.targetAmount == request.resource.data.weeklyAmount * request.resource.data.durationWeeks &&
+          (
+            (
+              request.resource.data.savedAmount == 0 &&
+              request.resource.data.status == 'pending_first_deposit' &&
+              request.resource.data.rewardStatus == 'locked'
+            ) ||
+            (
+              request.resource.data.savedAmount > 0 &&
+              request.resource.data.status == 'active' &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount
+            )
+          )
+        )
+      );
+      allow update: if isAuthenticated() && hasValidSavingsPlan(request.resource.data) && (
+        isAdmin() || (
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.durationWeeks == resource.data.durationWeeks &&
+          request.resource.data.weeklyAmount == resource.data.weeklyAmount &&
+          request.resource.data.targetAmount == resource.data.targetAmount &&
+          request.resource.data.isFirstPlan == resource.data.isFirstPlan &&
+          request.resource.data.rewardBracketWeeks == resource.data.rewardBracketWeeks &&
+          request.resource.data.rewardTier == resource.data.rewardTier &&
+          request.resource.data.rewardTierDays == resource.data.rewardTierDays &&
+          request.resource.data.rewardChoiceType == resource.data.rewardChoiceType &&
+          request.resource.data.rewardLimitAmount == resource.data.rewardLimitAmount &&
+          request.resource.data.rewardDiscountPercent == resource.data.rewardDiscountPercent &&
+          (
+            // Action 1: Instant payment or extra deposit from Flexible Balance
+            (
+              request.resource.data.savedAmount > resource.data.savedAmount &&
+              request.resource.data.releasedAmount == resource.data.releasedAmount &&
+              request.resource.data.emergencyUnlockUsed == resource.data.emergencyUnlockUsed &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - (request.resource.data.savedAmount - resource.data.savedAmount)
+            ) ||
+            // Action 2: Pause / Resume (strictly max 4 weeks total)
+            (
+              resource.data.status in ['active', 'paused'] &&
+              request.resource.data.status in ['active', 'paused'] &&
+              request.resource.data.pauseWeeksUsed >= resource.data.pauseWeeksUsed &&
+              request.resource.data.pauseWeeksUsed <= 4 &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'pauseWeeksUsed', 'pausedAt', 'pausedUntil', 'currentEndDateIso', 'updatedAt'
+              ])
+            ) ||
+            // Action 3: Strengthen withdrawal mode (never relax)
+            (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['withdrawalMode', 'updatedAt']) &&
+              (
+                (resource.data.withdrawalMode == 'flexible_goal' && request.resource.data.withdrawalMode in ['date_unlock', 'goal_lock']) ||
+                (resource.data.withdrawalMode == 'date_unlock' && request.resource.data.withdrawalMode == 'goal_lock')
+              )
+            ) ||
+            // Action 4: Move completed or cancelled funds to Flexible Balance atomically
+            (
+              (!('fundsMovedToFlexible' in resource.data) || resource.data.fundsMovedToFlexible == false) &&
+              request.resource.data.fundsMovedToFlexible == true &&
+              request.resource.data.status in ['completed', 'cancelled'] &&
+              request.resource.data.releasedAmount == resource.data.savedAmount &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'fundsMovedToFlexible', 'fundsMovedAtIso', 'releasedAmount',
+                'cancelledAtIso', 'rewardStatus', 'rewardSuspendedReason', 'updatedAt'
+              ]) &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (resource.data.savedAmount - resource.data.releasedAmount)
+            ) ||
+            // Action 5: Claim / Select reward choice only when eligible
+            (
+              (resource.data.isFirstPlan == true || resource.data.savedAmount >= resource.data.targetAmount) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'rewardStatus', 'rewardChoiceSelected', 'rewardActivatedAtIso', 'updatedAt'
+              ])
+            ) ||
+            // Action 6: Emergency OTP release updating releasedAmount atomically with Flexible Balance
+            (
+              resource.data.emergencyUnlockUsed == false &&
+              request.resource.data.emergencyUnlockUsed == true &&
+              request.resource.data.releasedAmount > resource.data.releasedAmount &&
+              request.resource.data.releasedAmount <= resource.data.savedAmount &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'releasedAmount', 'emergencyUnlockUsed', 'rewardStatus', 'rewardSuspendedReason',
+                'status', 'fundsMovedToFlexible', 'fundsMovedAtIso', 'updatedAt'
+              ]) &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (request.resource.data.releasedAmount - resource.data.releasedAmount)
+            )
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /savings_installments/{installmentId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && hasValidSavingsInstallment(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          (
+            exists(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) ||
+            existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId))
+          ) &&
+          (
+            (
+              request.resource.data.status == 'pending' &&
+              request.resource.data.kind in ['installment', 'extra_deposit'] &&
+              request.resource.data.method in ['Bkash', 'Nagad', 'Cash']
+            ) ||
+            (
+              request.resource.data.status == 'confirmed' &&
+              request.resource.data.kind in ['installment', 'extra_deposit'] &&
+              request.resource.data.method == 'Account Balance' &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+            ) ||
+            (
+              request.resource.data.status == 'confirmed' &&
+              request.resource.data.kind in ['withdrawal_release', 'refund_release'] &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + request.resource.data.amount
+            )
+          )
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    match /savings_emergency_requests/{reqId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && hasValidSavingsEmergencyRequest(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.status == 'verification' &&
+          request.resource.data.attemptsUsed == 0 &&
+          request.resource.data.maxAttempts == 3 &&
+          request.resource.data.used == false &&
+          exists(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
+          get(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid &&
+          get(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.emergencyUnlockUsed == false &&
+          request.resource.data.requestedAmount <=
+            (get(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.savedAmount -
+             get(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.releasedAmount)
+        )
+      );
+      allow update: if isAuthenticated() && hasValidSavingsEmergencyRequest(request.resource.data) && (
+        isAdmin() || (
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.planId == resource.data.planId &&
+          request.resource.data.requestedAmount == resource.data.requestedAmount &&
+          (
+            // Member cancels request penalty-free before completion
+            (
+              resource.data.status in ['verification', 'approved_code_issued'] &&
+              resource.data.used == false &&
+              request.resource.data.status == 'cancelled' &&
+              request.resource.data.used == false &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            // Wrong OTP attempt recorded (max 3 wrong tries)
+            (
+              resource.data.status == 'approved_code_issued' &&
+              resource.data.used == false &&
+              request.resource.data.used == false &&
+              request.resource.data.attemptsUsed == resource.data.attemptsUsed + 1 &&
+              request.resource.data.attemptsUsed <= 3 &&
+              request.resource.data.status in ['approved_code_issued', 'locked_attempts'] &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attemptsUsed', 'status', 'updatedAt'])
+            ) ||
+            // Mark expired if 10 min passed
+            (
+              resource.data.status == 'approved_code_issued' &&
+              resource.data.used == false &&
+              request.resource.data.status == 'expired' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            // Redeem verified 6-digit OTP & move funds atomically to Flexible Balance
+            (
+              resource.data.status == 'approved_code_issued' &&
+              resource.data.used == false &&
+              resource.data.attemptsUsed < 3 &&
+              request.resource.data.status == 'completed' &&
+              request.resource.data.used == true &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'used', 'redeemedAtIso', 'updatedAt']) &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + resource.data.requestedAmount
+            )
+          )
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /savings_rewards/{rewardId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create, update: if isAuthenticated() && hasValidSavingsReward(request.resource.data) && (
+        isAdmin() || (
+          request.resource.data.userId == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTier == request.resource.data.rewardTier &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardBracketWeeks == request.resource.data.bracketWeeks &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTierDays == request.resource.data.rewardTierDays
+        )
+      );
       allow delete: if isAdmin();
     }
 

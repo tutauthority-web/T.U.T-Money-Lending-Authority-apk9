@@ -10,7 +10,7 @@ export interface UserNotificationItem {
   timestamp: number;
   read: boolean;
   priority?: 'normal' | 'high' | 'urgent';
-  actionType?: 'view_vault' | 'pay_due' | 'view_subscription' | 'view_wallets' | 'view_receipt' | 'external';
+  actionType?: 'view_vault' | 'pay_due' | 'view_subscription' | 'view_wallets' | 'view_receipt' | 'view_savings' | 'external';
   actionPayload?: any;
   amount?: number;
 }
@@ -380,6 +380,30 @@ export function generateUserNotifications(
         read: isRead,
         priority: 'normal',
         actionType: 'view_subscription',
+        amount: tx.amount
+      });
+    } else if (tx.type === 'savings_deposit' && categoryPrefs.deposits) {
+      list.push({
+        id: notifId,
+        type: 'deposit',
+        categoryLabel: 'Amanah Savings',
+        title:
+          tx.status === 'pending'
+            ? 'Goal installment awaiting verification'
+            : tx.status === 'rejected'
+            ? 'Goal installment verification failed'
+            : 'Goal installment verified',
+        body:
+          tx.status === 'pending'
+            ? `Your ৳${(tx.amount || 0).toLocaleString()} BDT savings installment via ${tx.method || 'mobile wallet'} is awaiting Admin confirmation.`
+            : tx.status === 'rejected'
+            ? `Your ৳${(tx.amount || 0).toLocaleString()} BDT savings deposit could not be verified.${adminNote}`
+            : `৳${(tx.amount || 0).toLocaleString()} BDT has been added to your Amanah Goal Savings plan.`,
+        timestamp: txTime,
+        read: isRead,
+        priority: tx.status === 'rejected' ? 'high' : 'normal',
+        actionType: 'view_savings',
+        actionPayload: { planId: tx.savingsPlanId },
         amount: tx.amount
       });
     }

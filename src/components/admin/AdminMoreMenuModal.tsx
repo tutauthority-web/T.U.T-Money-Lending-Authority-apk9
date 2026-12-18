@@ -84,6 +84,14 @@ export const AdminMoreMenuModal: React.FC<AdminMoreMenuModalProps> = ({
       }
     },
     {
+      label: 'Amanah Goal Savings',
+      icon: Landmark,
+      action: () => {
+        onSelectSection('savings');
+        onClose();
+      }
+    },
+    {
       label: 'Subscriptions & Contributions',
       icon: Trophy,
       action: () => {

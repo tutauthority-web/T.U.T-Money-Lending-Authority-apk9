@@ -59,6 +59,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         return { title: 'Reserve Pool', subtitle: 'Primary lending liquidity & segregated vault' };
       case 'deposits':
         return { title: 'Member Deposits', subtitle: '1:1 protected member vault inflows' };
+      case 'savings':
+        return { title: 'Amanah Goal Savings Desk', subtitle: 'Emergency unlock verification, goal installments & loyalty rewards' };
       case 'contributions':
         return { title: 'Subscriptions & Contributions', subtitle: 'Contribution ledger, Bronze Support Reserve & historical migration' };
       case 'ads':

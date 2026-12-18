@@ -88,7 +88,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [categoryFilter, setCategoryFilter] = useState<
-    'all' | 'loan' | 'deposit' | 'pay_due' | 'subscription' | 'registration' | 'refund'
+    'all' | 'loan' | 'deposit' | 'savings_deposit' | 'pay_due' | 'subscription' | 'registration' | 'refund'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [internalNoteText, setInternalNoteText] = useState('');
@@ -875,6 +875,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
           { id: 'all', label: 'All Requests' },
           { id: 'loan', label: 'Loans' },
           { id: 'deposit', label: 'Deposits' },
+          { id: 'savings_deposit', label: 'Goal Savings' },
           { id: 'pay_due', label: 'Repayments' },
           { id: 'subscription', label: 'Subscriptions' },
           { id: 'registration', label: 'KYC & Registration' },

@@ -84,7 +84,8 @@ import { MemberLoanHistoryCard } from './MemberLoanHistoryCard';
 import { BankingTierCard } from './BankingTierCard';
 import { TierEmblem } from './TierEmblems';
 import { SubscriptionHubView } from './SubscriptionHubView';
-import { ContributionRecognitionView } from './ContributionRecognitionView';
+import { SavingsHubView } from './savings/SavingsHubView';
+import type { SavingsEmergencyRequest, SavingsInstallment, SavingsPlan } from '../types/savings';
 import { purchaseSubscriptionWithBalanceViaApi } from '../utils/contributionApi';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import { db, auth } from '../firebase';
@@ -463,8 +464,16 @@ interface MemberDashboardProps {
   sendWorkflowNotification?: (type: string, email?: string, name?: string, meta?: any) => Promise<void>;
   onOpenNotifications?: () => void;
   unreadNotificationsCount?: number;
-  activeTab?: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets';
-  onTabChange?: (tab: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets') => void;
+  activeTab?: 'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets';
+  onTabChange?: (tab: 'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets') => void;
+  savingsPlans?: SavingsPlan[];
+  savingsInstallments?: SavingsInstallment[];
+  savingsEmergencyRequests?: SavingsEmergencyRequest[];
+  dispatchSavingsEvent?: (eventType: string, payload: any) => Promise<void>;
+  requestedSavingsPlanId?: string | null;
+  requestedSavingsModalView?: 'detail' | 'emergency' | 'create' | null;
+  onClearSavingsDeepLink?: () => void;
+  onOpenFlexibleDepositDirect?: () => void;
   pushStatus?: NotificationPermission;
   pushPlatform?: PushPlatform;
   sdkStatus?: NativineSdkStatus;
@@ -501,6 +510,14 @@ export function MemberDashboard({
   unreadNotificationsCount,
   activeTab,
   onTabChange,
+  savingsPlans = [],
+  savingsInstallments = [],
+  savingsEmergencyRequests = [],
+  dispatchSavingsEvent,
+  requestedSavingsPlanId,
+  requestedSavingsModalView,
+  onClearSavingsDeepLink,
+  onOpenFlexibleDepositDirect,
   pushStatus = 'default',
   pushPlatform = 'web',
   sdkStatus = 'idle',
@@ -511,7 +528,7 @@ export function MemberDashboard({
   onDisablePushNotifications,
   onRecheckPushStatus
 }: MemberDashboardProps) {
-  const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>('dashboard');
+  const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const memberTab = activeTab ?? internalMemberTab;
 
   const [hideBalances, setHideBalances] = useState<boolean>(() => {
@@ -533,7 +550,7 @@ export function MemberDashboard({
   }, []);
 
   // Instant scroll reset on tab change prevents layout-vs-scroll stutter
-  const navigateTab = useCallback((newTab: 'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets') => {
+  const navigateTab = useCallback((newTab: 'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets') => {
     setVaultModalType(null);
     setShowCreditModal(false);
     if (memberTab === newTab) {
@@ -553,7 +570,7 @@ export function MemberDashboard({
   // Listen for cross-component tab navigation (e.g. from Notification Center)
   useEffect(() => {
     const handleExternalTabNav = (e: Event) => {
-      const customEvent = e as CustomEvent<'dashboard' | 'memos' | 'subscription' | 'contributions' | 'partners' | 'profile' | 'wallets'>;
+      const customEvent = e as CustomEvent<'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets'>;
       if (customEvent.detail) {
         navigateTab(customEvent.detail);
       }
@@ -3694,18 +3711,34 @@ export function MemberDashboard({
             addToast={addToast || ((title: string, msg: string, type: any) => console.log(title, msg, type))}
             sendWorkflowNotification={sendWorkflowNotification}
             onRequestAction={onRequestAction}
-            onOpenContributions={() => navigateTab('contributions')}
             initialTier={targetSubscriptionTier}
           />
         )}
 
-        {/* TAB 3B: CONTRIBUTION & RECOGNITION HUB */}
-        {memberTab === 'contributions' && (
-          <ContributionRecognitionView
-            profile={profile}
-            onBack={() => setMemberTab('dashboard')}
-            onOpenSubscription={() => navigateTab('subscription')}
-            addToast={addToast}
+        {/* TAB 3B: AMANAH GOAL SAVINGS HUB */}
+        {memberTab === 'savings' && (
+          <SavingsHubView
+            db={db}
+            user={profile}
+            plans={savingsPlans}
+            installments={savingsInstallments}
+            emergencyRequests={savingsEmergencyRequests}
+            hasOverdueLoan={Boolean(creditReport?.isOverdue)}
+            onOpenFlexibleDeposit={() => {
+              if (onOpenFlexibleDepositDirect) {
+                onOpenFlexibleDepositDirect();
+              } else {
+                onRequestAction('deposit');
+              }
+            }}
+            onOpenNotifications={onOpenNotifications}
+            onOpenLoansTab={() => navigateTab('dashboard')}
+            unreadNotificationsCount={unreadNotificationsCount}
+            addToast={(title, msg, t) => addToast?.(title, msg, t || 'info')}
+            dispatchSavingsEvent={dispatchSavingsEvent}
+            requestedPlanId={requestedSavingsPlanId}
+            requestedModalView={requestedSavingsModalView}
+            onClearDeepLink={onClearSavingsDeepLink}
           />
         )}
 
@@ -5605,6 +5638,11 @@ export function MemberDashboard({
                       >
                         {tierEmoji} {tierDisplayName}
                       </span>
+                      {profile.savingsProfileBadge && (
+                        <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold tracking-wider text-amber-300 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded-md leading-none uppercase font-mono">
+                          <Award className="w-2.5 h-2.5" /> {profile.savingsProfileBadge}
+                        </span>
+                      )}
                       <button
                         onClick={() => {
                           if (profile.memberId) {
@@ -6703,7 +6741,7 @@ export function MemberDashboard({
           { id: 'dashboard', label: 'Home', icon: Home },
           { id: 'memos', label: 'Vault', icon: FileText, badge: pendingTransactions.length },
           { id: 'subscription', label: 'Premium', icon: Award },
-          { id: 'contributions', label: 'Impact', icon: Trophy },
+          { id: 'savings', label: 'Savings', icon: PiggyBank },
           { id: 'partners', label: 'Deals', icon: Briefcase },
           { id: 'profile', label: 'Profile', icon: User }
         ].map(item => {
