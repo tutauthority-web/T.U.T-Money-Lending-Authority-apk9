@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CreditCard,
-  PiggyBank,
   AlertTriangle,
   CheckCircle2,
   ShieldCheck,
@@ -25,6 +24,7 @@ import {
   RotateCcw,
   Wallet
 } from 'lucide-react';
+import { SavingsSproutIcon } from './icons/SavingsSproutIcon';
 import { isToday, isYesterday } from 'date-fns';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
 import { UserProfile } from '../App';
@@ -450,7 +450,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
       boxClass: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400',
       pillClass: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
       icon: item.type === 'deposit'
-        ? <PiggyBank className="w-5 h-5 text-emerald-400" />
+        ? <SavingsSproutIcon className="w-5 h-5 text-emerald-400" />
         : item.type === 'transfer'
         ? <Send className="w-5 h-5 text-emerald-400" />
         : item.type === 'loan'
@@ -817,7 +817,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                   },
                   {
                     key: 'deposits' as const,
-                    icon: <PiggyBank className="w-4 h-4 text-emerald-400" />,
+                    icon: <SavingsSproutIcon className="w-4 h-4 text-emerald-400" />,
                     title: 'Deposits & Refunds',
                     desc: 'Reserve vault deposits and refund payouts',
                   },

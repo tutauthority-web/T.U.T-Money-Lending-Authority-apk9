@@ -3,7 +3,6 @@ import {
   Clock,
   CreditCard,
   Landmark,
-  PiggyBank,
   Scale,
   Activity,
   ChevronRight,
@@ -19,6 +18,7 @@ import {
   Eye,
   MousePointerClick
 } from 'lucide-react';
+import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -241,7 +241,7 @@ export const AdminDashboardHome: React.FC<AdminDashboardHomeProps> = ({
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Segregated Deposits</span>
-              <PiggyBank className="w-4 h-4 text-emerald-400" />
+              <SavingsSproutIcon className="w-4 h-4 text-emerald-400" />
             </div>
             <div className="mt-2">
               <div className="text-2xl font-bold font-mono tabular-nums text-white">
@@ -476,7 +476,7 @@ export const AdminDashboardHome: React.FC<AdminDashboardHomeProps> = ({
               className="p-3 rounded-lg bg-[#070D19] border border-white/[0.07] hover:border-emerald-500/40 flex items-center justify-between cursor-pointer transition-colors group"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <PiggyBank className="w-4 h-4 text-emerald-400 shrink-0" />
+                <SavingsSproutIcon className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span className="text-xs font-medium text-slate-200 group-hover:text-emerald-300 truncate">
                   {alerts.newDepositsCount} pending deposit verification{alerts.newDepositsCount !== 1 ? 's' : ''}
                 </span>
@@ -638,7 +638,7 @@ export const AdminDashboardHome: React.FC<AdminDashboardHomeProps> = ({
               let iconEl = <Activity className="w-3.5 h-3.5 text-sky-400" />;
               if (act.type === 'loan_request') iconEl = <TrendingUp className="w-3.5 h-3.5 text-amber-400" />;
               else if (act.type === 'repayment') iconEl = <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />;
-              else if (act.type === 'deposit') iconEl = <PiggyBank className="w-3.5 h-3.5 text-teal-400" />;
+              else if (act.type === 'deposit') iconEl = <SavingsSproutIcon className="w-3.5 h-3.5 text-teal-400" />;
               else if (act.type === 'loan_approved') iconEl = <ArrowUpRight className="w-3.5 h-3.5 text-blue-400" />;
 
               return (

@@ -5,7 +5,6 @@ import {
   Users, 
   CreditCard, 
   Landmark, 
-  PiggyBank, 
   Bell, 
   Mail,
   Settings, 
@@ -17,6 +16,7 @@ import {
   KeyRound,
   Trophy
 } from 'lucide-react';
+import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
 import { AdminSection } from './types';
 
 interface AdminSidebarProps {
@@ -53,12 +53,12 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   const navItems = [
     { id: 'dashboard' as AdminSection, label: 'Dashboard', icon: LayoutDashboard },
     { id: 'requests' as AdminSection, label: 'Requests Queue', icon: FileText, badge: pendingRequestsCount },
-    { id: 'savings' as AdminSection, label: 'Amanah Savings', icon: PiggyBank, badge: savingsQueueCount },
+    { id: 'savings' as AdminSection, label: 'Amanah Savings', icon: SavingsSproutIcon, badge: savingsQueueCount },
     { id: 'active_debts' as AdminSection, label: 'Active Debts', icon: UserCheck, badge: activeDebtsCount },
     { id: 'members' as AdminSection, label: 'Members', icon: Users },
     { id: 'transactions' as AdminSection, label: 'Transactions', icon: CreditCard },
     { id: 'reserve' as AdminSection, label: 'Reserve Pool', icon: Landmark },
-    { id: 'deposits' as AdminSection, label: 'Deposits', icon: PiggyBank },
+    { id: 'deposits' as AdminSection, label: 'Deposits', icon: SavingsSproutIcon },
     { id: 'contributions' as AdminSection, label: 'Contributions', icon: Trophy },
     { id: 'ads' as AdminSection, label: 'Ad Control', icon: Megaphone, badge: activeAdsCount },
     { id: 'workforce' as AdminSection, label: 'AI Officers (2)', icon: Sparkles },
