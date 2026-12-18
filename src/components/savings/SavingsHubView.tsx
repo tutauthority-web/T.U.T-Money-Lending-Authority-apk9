@@ -138,7 +138,7 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
     ) || null;
 
   return (
-    <div className="space-y-6 pb-8 animate-in fade-in duration-300">
+    <div className="space-y-4 pb-6">
       {/* Screen Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -175,11 +175,11 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
       </div>
 
       {/* TOTAL SAVED Hero Card */}
-      <div className="relative rounded-[26px] p-5 sm:p-6 bg-gradient-to-br from-[#102042] via-[#0A142D] to-[#06151B] border border-emerald-400/30 shadow-[0_24px_64px_rgba(0,0,0,0.55)] overflow-hidden">
+      <div className="relative rounded-[26px] px-4 py-3.5 sm:px-5 sm:py-4 bg-gradient-to-br from-[#102042] via-[#0A142D] to-[#06151B] border border-emerald-400/30 shadow-[0_24px_64px_rgba(0,0,0,0.55)] overflow-hidden">
         <div className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-emerald-400/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 left-12 w-56 h-56 rounded-full bg-amber-400/12 blur-3xl" />
 
-        <div className="relative space-y-5">
+        <div className="relative space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-400">
@@ -193,16 +193,16 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
                   {hideBalances ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
-              <div className="mt-1.5 text-4xl sm:text-[42px] font-extrabold tracking-tight text-white tabular-nums">
+              <div className="mt-0.5 text-4xl sm:text-[42px] font-extrabold tracking-tight text-white tabular-nums leading-tight">
                 {fmt(totals.totalSaved)}
               </div>
             </div>
-            <div className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 text-[11px] font-semibold text-emerald-300 shrink-0">
+            <div className="px-3 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[11px] font-semibold text-emerald-300 shrink-0">
               0% Interest
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10">
+          <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/10">
             {/* Flexible Deposit summary */}
             <div className="flex items-start gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center text-emerald-300 shrink-0">
@@ -237,7 +237,7 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
       </div>
 
       {/* MY SAVINGS PLANS */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-extrabold uppercase tracking-[0.16em] text-slate-400">
             MY SAVINGS PLANS
@@ -258,9 +258,9 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
 
         {activePlans.length === 0 ? (
           /* Empty State Hero */
-          <div className="rounded-[24px] p-6 bg-gradient-to-br from-[#0E1938] to-[#081024] border border-amber-400/25 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300">
-              <Sparkles className="w-7 h-7" />
+          <div className="rounded-[24px] px-5 py-4 bg-gradient-to-br from-[#0E1938] to-[#081024] border border-amber-400/25 text-center space-y-2.5">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300">
+              <Sparkles className="w-6 h-6" />
             </div>
             <div>
               <h3 className="text-lg font-bold text-white">Start Your First Amanah Goal</h3>
@@ -274,7 +274,7 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
                 setSelectedTemplate(null);
                 setCreateOpen(true);
               }}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-[0_10px_28px_rgba(251,191,36,0.25)]"
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-[0_10px_28px_rgba(251,191,36,0.25)]"
             >
               <Plus className="w-4 h-4" /> Create Your Plan
             </button>
@@ -429,36 +429,36 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
       </div>
 
       {/* SAVINGS OPTIONS */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <h2 className="text-xs font-extrabold uppercase tracking-[0.16em] text-slate-400">
           SAVINGS OPTIONS
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Flexible Deposit Card */}
-          <div className="rounded-[22px] p-5 bg-gradient-to-br from-emerald-500/15 via-[#091826] to-[#06101F] border border-emerald-400/35 flex flex-col justify-between gap-4">
-            <div className="text-center space-y-2">
-              <div className="w-11 h-11 mx-auto rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center text-emerald-300">
+          <div className="rounded-[22px] px-4 py-3.5 bg-gradient-to-br from-emerald-500/15 via-[#091826] to-[#06101F] border border-emerald-400/35 flex flex-col justify-between gap-2.5">
+            <div className="text-center space-y-1.5">
+              <div className="w-10 h-10 mx-auto rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center text-emerald-300">
                 <Wallet className="w-5 h-5" />
               </div>
-              <h3 className="text-base font-bold text-white">Flexible Deposit</h3>
+              <h3 className="text-base font-bold text-white leading-tight">Flexible Deposit</h3>
               <p className="text-xs text-slate-400">Add or withdraw anytime</p>
             </div>
             <button
               type="button"
               onClick={onOpenFlexibleDeposit}
-              className="mx-auto inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 font-extrabold text-xs uppercase tracking-wider cursor-pointer"
+              className="mx-auto inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 font-extrabold text-xs uppercase tracking-wider cursor-pointer"
             >
               OPEN <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Amanah Goal Card */}
-          <div className="rounded-[22px] p-5 bg-gradient-to-br from-amber-500/15 via-[#18161F] to-[#081022] border border-amber-400/35 flex flex-col justify-between gap-4">
-            <div className="text-center space-y-2">
-              <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/20 border border-amber-400/35 flex items-center justify-center text-amber-300">
+          <div className="rounded-[22px] px-4 py-3.5 bg-gradient-to-br from-amber-500/15 via-[#18161F] to-[#081022] border border-amber-400/35 flex flex-col justify-between gap-2.5">
+            <div className="text-center space-y-1.5">
+              <div className="w-10 h-10 mx-auto rounded-xl bg-amber-500/20 border border-amber-400/35 flex items-center justify-center text-amber-300">
                 <Target className="w-5 h-5" />
               </div>
-              <h3 className="text-base font-bold text-white">Amanah Goal</h3>
+              <h3 className="text-base font-bold text-white leading-tight">Amanah Goal</h3>
               <p className="text-xs text-slate-400">Save with a target and discipline</p>
             </div>
             <button
@@ -468,7 +468,7 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
                 setSelectedTemplate(null);
                 setCreateOpen(true);
               }}
-              className="mx-auto inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 border border-amber-400/45 text-amber-200 font-extrabold text-xs uppercase tracking-wider cursor-pointer"
+              className="mx-auto inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 border border-amber-400/45 text-amber-200 font-extrabold text-xs uppercase tracking-wider cursor-pointer"
             >
               CREATE <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -477,7 +477,7 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
       </div>
 
       {/* SUGGESTED FOR YOU */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-extrabold uppercase tracking-[0.16em] text-slate-400">
             SUGGESTED FOR YOU
