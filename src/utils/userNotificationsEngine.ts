@@ -457,14 +457,31 @@ export function generateUserNotifications(
     }
   }
 
-  // 6. Custom saved system notifications from localStorage (if any)
+  // 6. Custom saved system notifications from localStorage (scoped to this member, non-expired, deduplicated)
+  const MAX_LOCAL_HISTORY_AGE_MS = 14 * 24 * 60 * 60 * 1000;
   try {
-    const localHistory: any[] = JSON.parse(localStorage.getItem('tut_notification_history') || '[]');
-    localHistory.forEach(item => {
+    const rawHistory: any[] = JSON.parse(localStorage.getItem('tut_notification_history') || '[]');
+    const validHistory = rawHistory.filter((item) => {
+      if (!item || (!item.title && !item.body && !item.message)) return false;
+      const itemTime = safeToEpoch(item.timestamp, now);
+      if (now - itemTime > MAX_LOCAL_HISTORY_AGE_MS) return false;
+      if (item.recipientUid && profile.uid && item.recipientUid !== profile.uid) return false;
+      return true;
+    });
+
+    validHistory.forEach((item) => {
       const id = item.id || `local-${item.timestamp}`;
-      if (!list.some(l => l.id === id)) {
+      const txNotifId = item.txId ? `notif-tx-${item.txId}` : null;
+      const hasTxMatch = Boolean(txNotifId && list.some((l) => l.id === txNotifId));
+      const hasDuplicate = list.some(
+        (l) =>
+          l.id === id ||
+          (item.eventId && l.id === item.eventId) ||
+          (l.title === item.title && Math.abs(l.timestamp - safeToEpoch(item.timestamp, now)) < 60_000)
+      );
+      if (!hasTxMatch && !hasDuplicate) {
         const itemTime = safeToEpoch(item.timestamp, now);
-        const isRecent = (now - itemTime) < RECENT_CUTOFF_MS;
+        const isRecent = now - itemTime < RECENT_CUTOFF_MS;
         list.push({
           id,
           type: 'system',

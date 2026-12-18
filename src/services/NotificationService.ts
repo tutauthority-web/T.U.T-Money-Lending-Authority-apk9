@@ -8,6 +8,16 @@ import {
   formatReceiptTimestamp,
   generateDirectMemoAttachments
 } from '../utils/receiptGenerator';
+import {
+  ADMIN_PRIMARY_UID,
+  buildNotificationEventId,
+  checkDueReminderCooldown,
+  logNotificationAudit,
+  notificationIdempotency,
+  recordDueReminderSent,
+  resolveNotificationTarget,
+  shouldSuppressSelfPush
+} from '../utils/notificationGuard';
 
 export type NotificationCategory =
   | 'Membership'
@@ -43,6 +53,11 @@ export const DEFAULT_EMAIL_AUTOMATION_CONFIG: EmailAutomationConfig = {
 };
 
 export interface NotificationPayload {
+  eventId?: string;
+  actorUid?: string;
+  actorEmail?: string;
+  loanId?: string;
+  allowSelfPush?: boolean;
   user?: {
     uid?: string;
     name?: string;
@@ -1608,11 +1623,43 @@ export type RawEmailSenderFn = (
   meta?: { memoId?: string; eventType?: string; recipientUid?: string; attachments?: DirectMemoAttachment[] }
 ) => Promise<boolean | void>;
 
+export interface NotificationInAppMeta {
+  eventId?: string;
+  eventType?: string;
+  url?: string;
+  tag?: string;
+  txId?: string;
+  requireInteraction?: boolean;
+  suppressPush?: boolean;
+}
+
+export interface NotificationPushDispatchParams {
+  eventId: string;
+  eventType: string;
+  title: string;
+  body: string;
+  targetEmail?: string;
+  targetUid?: string;
+  url: string;
+  tag: string;
+  requireInteraction?: boolean;
+  allowSelfPush?: boolean;
+  actorUid?: string;
+}
+
 // Main Centralized Notification Service Class
 export class NotificationService {
   private db: Firestore;
   private sendEmailRaw: RawEmailSenderFn;
-  private addInAppNotification: (title: string, body: string, email?: string, recipientUid?: string) => void;
+  private addInAppNotification: (
+    title: string,
+    body: string,
+    email?: string,
+    recipientUid?: string,
+    meta?: NotificationInAppMeta
+  ) => void;
+  private onDispatchPush?: (params: NotificationPushDispatchParams) => void;
+  private getActorIdentity?: () => { uid?: string | null; email?: string | null };
   private adminEmail: string;
   private allUsers: any[];
   private getGmailNotificationsEnabled: () => boolean;
@@ -1621,7 +1668,15 @@ export class NotificationService {
   constructor(config: {
     db: Firestore;
     sendEmailRaw: RawEmailSenderFn;
-    addInAppNotification: (title: string, body: string, email?: string, recipientUid?: string) => void;
+    addInAppNotification: (
+      title: string,
+      body: string,
+      email?: string,
+      recipientUid?: string,
+      meta?: NotificationInAppMeta
+    ) => void;
+    onDispatchPush?: (params: NotificationPushDispatchParams) => void;
+    getActorIdentity?: () => { uid?: string | null; email?: string | null };
     adminEmail: string;
     allUsers: any[];
     getGmailNotificationsEnabled: () => boolean;
@@ -1630,6 +1685,8 @@ export class NotificationService {
     this.db = config.db;
     this.sendEmailRaw = config.sendEmailRaw;
     this.addInAppNotification = config.addInAppNotification;
+    this.onDispatchPush = config.onDispatchPush;
+    this.getActorIdentity = config.getActorIdentity;
     this.adminEmail = config.adminEmail.toLowerCase().trim();
     this.allUsers = config.allUsers;
     this.getGmailNotificationsEnabled = config.getGmailNotificationsEnabled;
@@ -1640,18 +1697,83 @@ export class NotificationService {
     this.allUsers = users;
   }
 
+  private resolveActor(payload: NotificationPayload): { uid?: string | null; email?: string | null } {
+    const fallbackActor = this.getActorIdentity ? this.getActorIdentity() : {};
+    return {
+      uid: payload.actorUid !== undefined ? payload.actorUid : fallbackActor.uid,
+      email: payload.actorEmail !== undefined ? payload.actorEmail : fallbackActor.email
+    };
+  }
+
+  private dispatchEmailNonBlocking(
+    params: {
+      eventId: string;
+      eventType: string;
+      recipientRole: 'admin' | 'member';
+      recipientId: string;
+      to: string;
+      subject: string;
+      summary: string;
+      html: string;
+      recipientName: string;
+      category: string;
+      forceRetry: boolean;
+      meta?: { memoId?: string; eventType?: string; recipientUid?: string; attachments?: DirectMemoAttachment[] };
+    }
+  ): void {
+    if (!notificationIdempotency.tryAcquire(params.eventId, params.recipientId, 'email')) {
+      logNotificationAudit({
+        eventId: params.eventId,
+        eventType: params.eventType,
+        recipientRole: params.recipientRole,
+        channel: 'email',
+        status: 'skipped-duplicate'
+      });
+      return;
+    }
+
+    // Fire asynchronously so email failures/latency never block in-app, push, or transactions
+    Promise.resolve()
+      .then(() =>
+        this.sendEmailRaw(
+          params.to,
+          params.subject,
+          params.summary,
+          params.html,
+          params.recipientName,
+          params.category,
+          params.forceRetry,
+          params.meta
+        )
+      )
+      .then((res) => {
+        logNotificationAudit({
+          eventId: params.eventId,
+          eventType: params.eventType,
+          recipientRole: params.recipientRole,
+          channel: 'email',
+          status: res === false ? 'failed' : 'sent'
+        });
+      })
+      .catch((err) => {
+        logNotificationAudit({
+          eventId: params.eventId,
+          eventType: params.eventType,
+          recipientRole: params.recipientRole,
+          channel: 'email',
+          status: 'failed',
+          reason: err?.message || 'email-error'
+        });
+      });
+  }
+
   private isCategoryAutomated(category: NotificationCategory, isAdminAlert: boolean = false): boolean {
     const cfg = this.getAutomationConfig?.();
-    // Respect explicit admin pause in Firestore config
     if (cfg && cfg.masterEnabled === false) return false;
-    // Only block on client localStorage flag if no Firestore automation config has explicitly enabled master
     const master = this.getGmailNotificationsEnabled();
     if (!cfg && !master) return false;
 
     if (category === 'Due Reminder') return cfg ? cfg.autoDueReminders !== false : true;
-
-    // For Chief Admin operational notifications, deliver whenever master automation is active
-    // unless admin explicitly disabled non-critical admin telemetry.
     if (isAdminAlert) return true;
 
     if (!cfg) return true;
@@ -1672,15 +1794,47 @@ export class NotificationService {
       return false;
     }
 
+    const eventId = buildNotificationEventId(eventType, payload);
+
+    // Enforce max once-per-day due reminder cooldown per member per loan unless amount or status changed
+    if (eventType === 'debt_warning' || eventType === 'manual_due_reminder' || eventType === 'auto_due_reminder') {
+      const memberId = (payload.user?.uid || payload.user?.email || '').trim();
+      const loanId = (payload.loanId || payload.tx?.id || payload.tx?.memoId || 'account').trim();
+      const dueStatus = (payload.customNotes || payload.tx?.estimatedRepaymentDate || 'due').trim();
+      const cooldown = checkDueReminderCooldown({
+        memberId,
+        loanId,
+        amount: payload.tx?.amount ?? 0,
+        status: dueStatus
+      });
+      if (!cooldown.allowed) {
+        logNotificationAudit({
+          eventId,
+          eventType,
+          recipientRole: 'member',
+          channel: 'push',
+          status: 'skipped-cooldown',
+          reason: cooldown.reason
+        });
+        return true;
+      }
+      recordDueReminderSent({
+        memberId,
+        loanId,
+        amount: payload.tx?.amount ?? 0,
+        status: dueStatus
+      });
+    }
+
     const appUrl = resolvePublicAppUrl();
     let deliveredAnyOrSkippedCleanly = true;
 
     for (const role of eventDef.recipients) {
       if (role === 'admin') {
-        const ok = await this.handleAdminDispatch(eventType, eventDef, payload, appUrl, options.forceSendEmail);
+        const ok = await this.handleAdminDispatch(eventType, eventDef, payload, appUrl, eventId, options.forceSendEmail);
         if (!ok) deliveredAnyOrSkippedCleanly = false;
       } else if (role === 'member') {
-        const ok = await this.handleMemberDispatch(eventType, eventDef, payload, appUrl, options.forceSendEmail);
+        const ok = await this.handleMemberDispatch(eventType, eventDef, payload, appUrl, eventId, options.forceSendEmail);
         if (!ok) deliveredAnyOrSkippedCleanly = false;
       }
     }
@@ -1693,17 +1847,93 @@ export class NotificationService {
     eventDef: EventDefinition,
     payload: NotificationPayload,
     appUrl: string,
+    eventId: string,
     forceSendEmail?: boolean
   ): Promise<boolean> {
     if (!eventDef.generateAdminContent) return true;
 
     const content = eventDef.generateAdminContent(payload);
     const adminEmail = this.adminEmail;
+    const recipientKey = ADMIN_PRIMARY_UID;
+    const actor = this.resolveActor(payload);
+    const route = resolveNotificationTarget(eventType, 'admin', {
+      txId: payload.tx?.id,
+      memoId: payload.tx?.memoId,
+      memberUid: payload.user?.uid,
+      loanId: payload.loanId
+    });
 
-    // 1. In-app notification
-    this.addInAppNotification(content.title, content.summary, adminEmail);
+    // 1. In-app notification (idempotent per eventId + recipient + channel)
+    if (notificationIdempotency.tryAcquire(eventId, recipientKey, 'in_app')) {
+      this.addInAppNotification(content.title, content.summary, adminEmail, 'admin', {
+        eventId,
+        eventType,
+        url: route.url,
+        tag: route.tag,
+        txId: payload.tx?.id,
+        requireInteraction: route.requireInteraction,
+        suppressPush: true
+      });
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'admin',
+        channel: 'in_app',
+        status: 'sent'
+      });
+    } else {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'admin',
+        channel: 'in_app',
+        status: 'skipped-duplicate'
+      });
+    }
 
-    // 2. Check Master + Rule toggle for Chief Admin delivery
+    // 2. Push delivery (skip self-alerts when admin personally triggered this event)
+    const suppressPush = shouldSuppressSelfPush({
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      recipientUid: ADMIN_PRIMARY_UID,
+      recipientEmail: adminEmail,
+      recipientRole: 'admin',
+      allowSelfPush: payload.allowSelfPush
+    });
+
+    if (suppressPush) {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'admin',
+        channel: 'push',
+        status: 'skipped-self'
+      });
+    } else if (!notificationIdempotency.tryAcquire(eventId, recipientKey, 'push')) {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'admin',
+        channel: 'push',
+        status: 'skipped-duplicate'
+      });
+    } else {
+      this.onDispatchPush?.({
+        eventId,
+        eventType,
+        title: content.title,
+        body: content.summary,
+        targetEmail: adminEmail,
+        targetUid: ADMIN_PRIMARY_UID,
+        url: route.url,
+        tag: route.tag,
+        requireInteraction: route.requireInteraction,
+        allowSelfPush: payload.allowSelfPush,
+        actorUid: actor.uid || undefined
+      });
+    }
+
+    // 3. Email copy (non-blocking — failures never affect in-app or push)
     const ruleAllowed = this.isCategoryAutomated(eventDef.category, true);
     if (ruleAllowed || forceSendEmail) {
       let adminAttachments: DirectMemoAttachment[] | undefined;
@@ -1735,27 +1965,25 @@ export class NotificationService {
         }
       );
 
-      try {
-        const res = await this.sendEmailRaw(
-          adminEmail,
-          content.subject || `[Admin] ${content.title}`,
-          content.summary,
-          htmlEmail,
-          'Admin Desk',
-          eventDef.category,
-          Boolean(forceSendEmail),
-          {
-            memoId: payload.tx?.memoId,
-            eventType,
-            recipientUid: 'admin',
-            ...(adminAttachments ? { attachments: adminAttachments } : {})
-          }
-        );
-        return res !== false;
-      } catch (err) {
-        console.warn(`[NotificationService] Admin email skipped:`, err);
-        return false;
-      }
+      this.dispatchEmailNonBlocking({
+        eventId,
+        eventType,
+        recipientRole: 'admin',
+        recipientId: recipientKey,
+        to: adminEmail,
+        subject: content.subject || `[Admin] ${content.title}`,
+        summary: content.summary,
+        html: htmlEmail,
+        recipientName: 'Admin Desk',
+        category: eventDef.category,
+        forceRetry: Boolean(forceSendEmail),
+        meta: {
+          memoId: payload.tx?.memoId,
+          eventType,
+          recipientUid: 'admin',
+          ...(adminAttachments ? { attachments: adminAttachments } : {})
+        }
+      });
     }
     return true;
   }
@@ -1765,6 +1993,7 @@ export class NotificationService {
     eventDef: EventDefinition,
     payload: NotificationPayload,
     appUrl: string,
+    eventId: string,
     forceSendEmail?: boolean
   ): Promise<boolean> {
     if (!eventDef.generateMemberContent) return true;
@@ -1778,18 +2007,102 @@ export class NotificationService {
       if (matched?.email) memberEmail = matched.email;
     }
 
-    if (!memberEmail || !memberEmail.includes('@')) {
+    const cleanEmail = memberEmail && memberEmail.includes('@') ? memberEmail.toLowerCase().trim() : '';
+    const memberProfile = cleanEmail
+      ? this.allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail)
+      : payload.user?.uid
+      ? this.allUsers.find((u) => u.uid === payload.user?.uid)
+      : undefined;
+    const recipientUid = payload.user?.uid || memberProfile?.uid;
+    const recipientKey = (recipientUid || cleanEmail || '').trim();
+    if (!recipientKey) {
       return true;
     }
 
-    const cleanEmail = memberEmail.toLowerCase().trim();
-    const memberProfile = this.allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail);
-    const recipientUid = payload.user?.uid || memberProfile?.uid;
+    const actor = this.resolveActor(payload);
+    const route = resolveNotificationTarget(eventType, 'member', {
+      txId: payload.tx?.id,
+      memoId: payload.tx?.memoId,
+      memberUid: recipientUid,
+      loanId: payload.loanId,
+      notifId: payload.tx?.id ? `notif-tx-${payload.tx.id}` : undefined
+    });
 
-    // 1. In-app notification
-    this.addInAppNotification(content.title, content.summary, cleanEmail, recipientUid);
+    // 1. In-app notification (idempotent per eventId + recipient + channel)
+    if (notificationIdempotency.tryAcquire(eventId, recipientKey, 'in_app')) {
+      this.addInAppNotification(content.title, content.summary, cleanEmail || undefined, recipientUid, {
+        eventId,
+        eventType,
+        url: route.url,
+        tag: route.tag,
+        txId: payload.tx?.id,
+        requireInteraction: route.requireInteraction,
+        suppressPush: true
+      });
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'member',
+        channel: 'in_app',
+        status: 'sent'
+      });
+    } else {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'member',
+        channel: 'in_app',
+        status: 'skipped-duplicate'
+      });
+    }
 
-    // 2. Check Member preference + Admin automation rules
+    // 2. Push notification (suppress self-alerts when member personally performed the action)
+    const suppressPush = shouldSuppressSelfPush({
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      recipientUid,
+      recipientEmail: cleanEmail || undefined,
+      recipientRole: 'member',
+      allowSelfPush: payload.allowSelfPush
+    });
+
+    if (suppressPush) {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'member',
+        channel: 'push',
+        status: 'skipped-self'
+      });
+    } else if (!notificationIdempotency.tryAcquire(eventId, recipientKey, 'push')) {
+      logNotificationAudit({
+        eventId,
+        eventType,
+        recipientRole: 'member',
+        channel: 'push',
+        status: 'skipped-duplicate'
+      });
+    } else {
+      this.onDispatchPush?.({
+        eventId,
+        eventType,
+        title: content.title,
+        body: content.summary,
+        targetEmail: cleanEmail || undefined,
+        targetUid: recipientUid,
+        url: route.url,
+        tag: route.tag,
+        requireInteraction: route.requireInteraction,
+        allowSelfPush: payload.allowSelfPush,
+        actorUid: actor.uid || undefined
+      });
+    }
+
+    if (!cleanEmail) {
+      return true;
+    }
+
+    // 3. Email copy (non-blocking)
     const memberEmailEnabled = memberProfile ? (memberProfile.emailNotificationsEnabled !== false) : true;
     const ruleAllowed = this.isCategoryAutomated(eventDef.category, false);
     const copyAdmin = this.getAutomationConfig?.()?.copyAdminOnMemberMails !== false;
@@ -1838,32 +2151,28 @@ export class NotificationService {
         );
       }
 
-      let memberOk = true;
       if (shouldSendMember) {
-        try {
-          const res = await this.sendEmailRaw(
-            cleanEmail,
-            subjectToSend,
-            content.summary,
-            htmlEmail,
-            payload.user?.name || memberProfile?.name || 'Valued Member',
-            eventDef.category,
-            Boolean(forceSendEmail),
-            {
-              memoId: payload.tx?.memoId,
-              eventType,
-              recipientUid: payload.user?.uid || memberProfile?.uid,
-              ...(attachments ? { attachments } : {})
-            }
-          );
-          memberOk = res !== false;
-        } catch (err) {
-          console.warn(`[NotificationService] Member email skipped (${cleanEmail}):`, err);
-          memberOk = false;
-        }
+        this.dispatchEmailNonBlocking({
+          eventId,
+          eventType,
+          recipientRole: 'member',
+          recipientId: recipientKey,
+          to: cleanEmail,
+          subject: subjectToSend,
+          summary: content.summary,
+          html: htmlEmail,
+          recipientName: payload.user?.name || memberProfile?.name || 'Valued Member',
+          category: eventDef.category,
+          forceRetry: Boolean(forceSendEmail),
+          meta: {
+            memoId: payload.tx?.memoId,
+            eventType,
+            recipientUid,
+            ...(attachments ? { attachments } : {})
+          }
+        });
       }
 
-      // Copy Chief Admin on member-only workflow events (e.g. P2P transfer, wallet added, profile updated, password alerts)
       if (shouldCopyAdmin) {
         const copySubject = `[Admin Copy] ${subjectToSend.replace(/^T\.U\.T\.\s*[—:-]\s*/i, '')} — ${payload.user?.name || memberProfile?.name || cleanEmail}`;
         const adminCopyHtml = generateBrandedEmailHtml(
@@ -1883,24 +2192,26 @@ export class NotificationService {
             automationBadge: 'Chief Admin Copy'
           }
         );
-        this.sendEmailRaw(
-          this.adminEmail,
-          copySubject,
-          `[Admin Copy for ${cleanEmail}] ${content.summary}`,
-          adminCopyHtml,
-          'Admin Desk (Copy)',
-          eventDef.category,
-          Boolean(forceSendEmail),
-          {
+        this.dispatchEmailNonBlocking({
+          eventId: `${eventId}:admin_copy`,
+          eventType: `${eventType}_admin_copy`,
+          recipientRole: 'admin',
+          recipientId: ADMIN_PRIMARY_UID,
+          to: this.adminEmail,
+          subject: copySubject,
+          summary: `[Admin Copy for ${cleanEmail}] ${content.summary}`,
+          html: adminCopyHtml,
+          recipientName: 'Admin Desk (Copy)',
+          category: eventDef.category,
+          forceRetry: Boolean(forceSendEmail),
+          meta: {
             memoId: payload.tx?.memoId,
             eventType: `${eventType}_admin_copy`,
             recipientUid: 'admin',
             ...(attachments ? { attachments } : {})
           }
-        ).catch(() => {});
+        });
       }
-
-      return memberOk;
     }
     return true;
   }

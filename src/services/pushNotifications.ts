@@ -3,21 +3,14 @@ import { getApp, getApps, initializeApp } from "firebase/app";
 import { getMessaging, getToken, onMessage, isSupported } from "firebase/messaging";
 import { getFirestore, doc, getDoc, setDoc } from "firebase/firestore";
 import { getAuth, onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
+import {
+  isKnownAdminIdentity,
+  logNotificationAudit,
+  notificationIdempotency
+} from "../utils/notificationGuard";
 
 const VAPID_KEY = "BLCfp_TFRtEdOa7eMl6j9j1G5Ye5ITz9UvobE_gdGWtPl0kP2fgJuRaYHVM_C4jH9reaLJJn6INOpQxoAujWZZ4";
-const ADMIN_PRIMARY_UID = "qLF3AOrlPaX4Jv43zy2uOOKeq952";
-const ADMIN_EMAILS = new Set([
-  "tahsinullahtusher999@gmail.com",
-  "tahsinullahtusher@gmail.com",
-  "admin@tut.org"
-]);
-const ADMIN_NAMES = new Set([
-  "Tusnut Jahan",
-  "Adnan Chowdhury",
-  "Sajib Rahman",
-  "Farhana Yasmin",
-  "Tahsin Ullah Tusher"
-]);
+const CURRENT_DEVICE_ENDPOINT_KEY = "tut_current_push_endpoint";
 
 let latestFcmToken: string | null = null;
 let authListenerAttached = false;
@@ -34,7 +27,7 @@ function resolveFirebaseApp() {
 }
 
 /**
- * Unregisters any retired/competing Service Workers (e.g. legacy /push/sw.js)
+ * Unregisters any retired/competing Service Workers (e.g. legacy /sw.js or /push/sw.js)
  * so only ONE root Service Worker (/firebase-messaging-sw.js at scope "/") remains active.
  */
 async function cleanupCompetingServiceWorkers(): Promise<void> {
@@ -97,9 +90,10 @@ export async function getRootServiceWorkerRegistration(): Promise<ServiceWorkerR
   return sharedRegisterPromise;
 }
 
-export function buildPushTag(title: string, body: string, timestampMs = Date.now()): string {
-  const bucket = Math.floor(timestampMs / 60_000);
-  const input = `${title.trim()}|${body.trim()}|${bucket}`;
+export function buildPushTag(title: string, body: string, timestampMs = Date.now(), stableEntity?: string): string {
+  const input = stableEntity
+    ? `${title.trim()}|${stableEntity.trim()}`
+    : `${title.trim()}|${body.trim()}|${Math.floor(timestampMs / 60_000)}`;
   let hash = 2166136261;
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i);
@@ -117,9 +111,8 @@ async function saveTokenToFirestore(token: string, uid: string) {
       uid,
       updatedAt: new Date().toISOString(),
     }, { merge: true });
-    console.log("[PushNotifications] FCM Token saved for:", uid);
-  } catch (e) {
-    console.error("[PushNotifications] Save token failed:", e);
+  } catch (e: any) {
+    console.warn("[PushNotifications] Token sync skipped:", e?.code || "error");
   }
 }
 
@@ -128,7 +121,6 @@ async function waitForActiveServiceWorker(
   waitForReady = true
 ): Promise<ServiceWorkerRegistration> {
   if (registration.active) return registration;
-  // Wait briefly only if an initial worker is installing; never trigger skipWaiting on an incoming update.
   const sw = registration.installing || registration.waiting;
   if (sw && !registration.active) {
     await new Promise<void>((resolve) => {
@@ -176,10 +168,16 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+const ADMIN_NAMES_SET = new Set([
+  "Tusnut Jahan",
+  "Adnan Chowdhury",
+  "Sajib Rahman",
+  "Farhana Yasmin",
+  "Tahsin Ullah Tusher"
+]);
+
 async function isAdminUser(user: FirebaseUser): Promise<boolean> {
-  if (user.uid === ADMIN_PRIMARY_UID) return true;
-  const email = (user.email || "").toLowerCase().trim();
-  if (email && ADMIN_EMAILS.has(email)) return true;
+  if (isKnownAdminIdentity(user.uid, user.email)) return true;
   try {
     const db = getFirestore(resolveFirebaseApp(), firebaseConfig.firestoreDatabaseId);
     const snap = await getDoc(doc(db, "users", user.uid));
@@ -188,7 +186,7 @@ async function isAdminUser(user: FirebaseUser): Promise<boolean> {
       const role = (data.role || "").toLowerCase().trim();
       const name = (data.name || "").trim();
       if (role === "admin" || role === "superadmin" || role === "authority") return true;
-      if (name && ADMIN_NAMES.has(name)) return true;
+      if (name && ADMIN_NAMES_SET.has(name)) return true;
     }
   } catch {
     // ignore read failure
@@ -202,6 +200,18 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
   const p256dh = typeof json.keys?.p256dh === "string" ? json.keys.p256dh.trim() : "";
   const authKey = typeof json.keys?.auth === "string" ? json.keys.auth.trim() : "";
   if (!endpoint.startsWith("https://") || !p256dh || !authKey) return;
+
+  // Replace previous endpoint from this exact browser device (ensures max 1 active sub per user per device)
+  let previousDeviceEndpoint: string | null = null;
+  try {
+    previousDeviceEndpoint = localStorage.getItem(CURRENT_DEVICE_ENDPOINT_KEY);
+    if (previousDeviceEndpoint && previousDeviceEndpoint !== endpoint) {
+      retiredPushEndpoints.add(previousDeviceEndpoint);
+    }
+    localStorage.setItem(CURRENT_DEVICE_ENDPOINT_KEY, endpoint);
+  } catch {
+    // ignore localStorage failure
+  }
 
   const app = resolveFirebaseApp();
   const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -252,6 +262,8 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
     updatedAt: nowIso
   });
 
+  // Only update pushRelays/admin when the signed-in account is an authority admin;
+  // signing in as a member on the same phone MUST NEVER overwrite or erase pushRelays/admin.
   if (await isAdminUser(user)) {
     try {
       const idToken = await user.getIdToken();
@@ -354,15 +366,22 @@ export async function sendClosedAppWebPush(params: {
   body: string;
   url?: string;
   tag?: string;
-}): Promise<void> {
+  eventId?: string;
+  eventType?: string;
+  readId?: string;
+  requireInteraction?: boolean;
+}): Promise<{ sentCount: number; skippedDuplicate?: boolean; expiredCount?: number } | null> {
   try {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") return null;
     const authInstance = getAuth(resolveFirebaseApp());
     const currentUser = authInstance.currentUser;
-    if (!currentUser || !params.targetUid || !params.title || !params.body) return;
+    const cleanTitle = (params.title || "").trim();
+    const cleanBody = (params.body || "").trim();
+    if (!currentUser || !params.targetUid || !cleanTitle || !cleanBody) return null;
 
+    const recipientRole = isKnownAdminIdentity(params.targetUid) ? "admin" : "member";
     const idToken = await currentUser.getIdToken();
-    await fetch("/api/push/send", {
+    const resp = await fetch("/api/push/send", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -370,18 +389,71 @@ export async function sendClosedAppWebPush(params: {
       },
       body: JSON.stringify({
         targetUid: params.targetUid,
-        title: params.title,
-        body: params.body,
+        title: cleanTitle,
+        body: cleanBody,
         url: params.url || "/notifications",
-        tag: params.tag || buildPushTag(params.title, params.body)
+        tag: params.tag || buildPushTag(cleanTitle, cleanBody),
+        eventId: params.eventId || undefined,
+        readId: params.readId || undefined,
+        requireInteraction: Boolean(params.requireInteraction)
       })
     });
-  } catch (err) {
-    console.warn("[PushNotifications] Closed-app Web Push dispatch skipped:", err);
+
+    const result = await resp.json().catch(() => null);
+    if (!resp.ok || !result) {
+      logNotificationAudit({
+        eventId: params.eventId || params.tag || "push",
+        eventType: params.eventType || "push_send",
+        recipientRole,
+        channel: "push",
+        status: "failed",
+        reason: result?.error || `http-${resp.status}`
+      });
+      return null;
+    }
+
+    if (result.skippedDuplicate) {
+      logNotificationAudit({
+        eventId: params.eventId || params.tag || "push",
+        eventType: params.eventType || "push_send",
+        recipientRole,
+        channel: "push",
+        status: "skipped-duplicate",
+        reason: "server-dedup"
+      });
+    } else if (Number(result.sentCount || 0) > 0) {
+      logNotificationAudit({
+        eventId: params.eventId || params.tag || "push",
+        eventType: params.eventType || "push_send",
+        recipientRole,
+        channel: "push",
+        status: "sent",
+        reason: result.expiredCount ? `pruned-${result.expiredCount}` : undefined
+      });
+    }
+
+    return {
+      sentCount: Number(result.sentCount || 0),
+      skippedDuplicate: Boolean(result.skippedDuplicate),
+      expiredCount: Number(result.expiredCount || 0)
+    };
+  } catch (err: any) {
+    logNotificationAudit({
+      eventId: params.eventId || params.tag || "push",
+      eventType: params.eventType || "push_send",
+      recipientRole: isKnownAdminIdentity(params.targetUid) ? "admin" : "member",
+      channel: "push",
+      status: "failed",
+      reason: err?.message || "network-error"
+    });
+    return null;
   }
 }
 
-function getNotificationActions(title: string, body: string): Array<{ action: string; title: string }> {
+function getNotificationActions(title: string, body: string, targetUrl?: string): Array<{ action: string; title: string }> {
+  if (String(targetUrl || "").includes("admin_section")) {
+    return [];
+  }
   const text = `${title || ""} ${body || ""}`.toLowerCase();
   const isLoanApproved =
     text.includes("loan") &&
@@ -399,21 +471,47 @@ function getNotificationActions(title: string, body: string): Array<{ action: st
   return [{ action: "open_vault", title: "Open Vault" }];
 }
 
-export async function showForegroundSystemNotification(title: string, body: string, tag?: string) {
+export async function showForegroundSystemNotification(
+  title: string,
+  body: string,
+  tag?: string,
+  options?: {
+    url?: string;
+    readId?: string;
+    eventId?: string;
+    requireInteraction?: boolean;
+  }
+) {
+  const cleanTitle = (title || "").trim();
+  const cleanBody = (body || "").trim();
+  if (!cleanTitle || !cleanBody) return;
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  const resolvedTag = tag || buildPushTag(title, body);
+
+  const targetUrl = options?.url || "/notifications";
+  const resolvedTag = tag || buildPushTag(cleanTitle, cleanBody);
+  const actions = getNotificationActions(cleanTitle, cleanBody, targetUrl);
   const swOptions: NotificationOptions & {
-    data?: Record<string, string>;
+    data?: Record<string, string | undefined>;
     renotify?: boolean;
+    requireInteraction?: boolean;
+    vibrate?: number[];
     actions?: Array<{ action: string; title: string }>;
   } = {
-    body,
+    body: cleanBody,
     icon: "/icon-192.png",
     badge: "/tut-notification-badge-v2.png",
     tag: resolvedTag,
     renotify: false,
-    actions: getNotificationActions(title, body),
-    data: { url: "/notifications", memoUrl: "/memo", vaultUrl: "/vault" }
+    requireInteraction: Boolean(options?.requireInteraction),
+    vibrate: [200, 100, 200],
+    ...(actions.length > 0 ? { actions } : {}),
+    data: {
+      url: targetUrl,
+      memoUrl: "/memo",
+      vaultUrl: "/vault",
+      readId: options?.readId,
+      eventId: options?.eventId
+    }
   };
 
   try {
@@ -421,7 +519,7 @@ export async function showForegroundSystemNotification(title: string, body: stri
       cachedRegistration ||
       (await navigator.serviceWorker?.getRegistration("/"));
     if (reg && typeof reg.showNotification === "function") {
-      await reg.showNotification(title, swOptions);
+      await reg.showNotification(cleanTitle, swOptions);
       return;
     }
   } catch {
@@ -429,15 +527,19 @@ export async function showForegroundSystemNotification(title: string, body: stri
   }
 
   try {
-    const n = new Notification(title, {
-      body,
+    const n = new Notification(cleanTitle, {
+      body: cleanBody,
       icon: "/icon-192.png",
       tag: resolvedTag,
-      data: { url: "/notifications" }
+      data: { url: targetUrl, readId: options?.readId }
     });
     n.onclick = () => {
       window.focus();
-      window.dispatchEvent(new CustomEvent("tut-open-notifications"));
+      window.dispatchEvent(
+        new CustomEvent("tut-navigate-notification", {
+          detail: { url: targetUrl, readId: options?.readId }
+        })
+      );
       n.close();
     };
   } catch {
@@ -512,9 +614,20 @@ export async function setupPushNotifications(): Promise<string | null> {
           if (!foregroundListenerAttached) {
             foregroundListenerAttached = true;
             onMessage(messaging, (payload) => {
-              const title = payload.notification?.title || payload.data?.title || "T.U.T. PLA";
-              const body = payload.notification?.body || payload.data?.body || "You have a new notification";
-              showForegroundSystemNotification(title, body);
+              const title = String(payload.notification?.title || payload.data?.title || "").trim();
+              const body = String(payload.notification?.body || payload.data?.body || "").trim();
+              // Strictly ignore empty/control FCM payloads so generic fallback never fires
+              if (!title || !body) return;
+              const eventKey = String(payload.data?.eventId || payload.messageId || `${title}::${body}`);
+              const recipientKey = authInstance.currentUser?.uid || "foreground";
+              if (!notificationIdempotency.tryAcquire(eventKey, recipientKey, "push", 60_000)) {
+                return;
+              }
+              showForegroundSystemNotification(title, body, payload.data?.tag || buildPushTag(title, body), {
+                url: payload.data?.url || "/notifications",
+                readId: payload.data?.readId,
+                eventId: payload.data?.eventId
+              });
             });
           }
         } catch (fcmErr) {

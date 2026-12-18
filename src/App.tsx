@@ -40,10 +40,17 @@ import { WorkforceManagement } from './components/WorkforceManagement';
 import { WorkforceSupportWidget } from './components/WorkforceSupportWidget';
 import { RegistrationProgressTracker } from './components/RegistrationProgressTracker';
 import { UserNotificationsModal } from './components/UserNotificationsModal';
-import { calculateUserUnreadCount } from './utils/userNotificationsEngine';
+import { calculateUserUnreadCount, markNotificationAsRead, notifyNotificationsChanged } from './utils/userNotificationsEngine';
 import { syncOfficialFinancialStatus } from './utils/financialSyncEngine';
 import { buildMemberDueRadar } from './utils/loanAllocationEngine';
-import { AutoEmailEngineState } from './components/admin/types';
+import { AdminSection, AutoEmailEngineState } from './components/admin/types';
+import {
+  ADMIN_PRIMARY_UID,
+  isKnownAdminIdentity,
+  notificationIdempotency,
+  shouldSuppressSelfPush,
+  logNotificationAudit
+} from './utils/notificationGuard';
 import { TutPaymentCheckout, TutCheckoutRequest } from './components/TutPaymentCheckout';
 import { usePwaUpdate } from './utils/pwaUpdateManager';
 import { PwaUpdateModal } from './components/PwaUpdateModal';
@@ -2101,9 +2108,21 @@ export default function App() {
   const [syncedPlanTag, setSyncedPlanTag] = useState<string>('free');
   const [isIframe, setIsIframe] = useState(false);
   const [swRegistration, setSwRegistration] = useState<ServiceWorkerRegistration | null>(null);
-  const [notificationHistory, setNotificationHistory] = useState<{id: string, title: string, body: string, timestamp: number}[]>(() => {
-    const saved = localStorage.getItem('tut_notification_history');
-    return saved ? JSON.parse(saved) : [];
+  const [adminNavTarget, setAdminNavTarget] = useState<{
+    section: AdminSection;
+    requestId?: string;
+    memberUid?: string;
+    nonce?: number;
+  } | null>(null);
+  const [notificationHistory, setNotificationHistory] = useState<
+    { id: string; title: string; body: string; timestamp: number; recipientUid?: string; txId?: string; eventId?: string }[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem('tut_notification_history');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
   });
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   const [notificationSettingsMode, setNotificationSettingsMode] = useState(false);
@@ -2168,6 +2187,7 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem('tut_notification_history', JSON.stringify(notificationHistory));
+    notifyNotificationsChanged();
   }, [notificationHistory]);
 
   // Dynamic Unread Notifications Count for User Dashboard (Synchronized Single Source of Truth)
@@ -2209,45 +2229,120 @@ export default function App() {
     }
   }, []);
 
-  // Listen for Service Worker notification click messages & direct URL navigation to /notifications
+  const navigateFromNotificationUrl = useCallback((rawUrl?: string | null, explicitAction?: string | null, readId?: string | null) => {
+    if (readId) {
+      markNotificationAsRead(readId);
+    }
+
+    const parsed = (() => {
+      try {
+        return new URL(rawUrl || '/notifications', window.location.origin);
+      } catch {
+        return new URL('/notifications', window.location.origin);
+      }
+    })();
+
+    const cleanPath = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    const urlReadId = parsed.searchParams.get('readId');
+    if (urlReadId && urlReadId !== readId) {
+      markNotificationAsRead(urlReadId);
+    }
+
+    const adminSection = parsed.searchParams.get('admin_section') as AdminSection | null;
+    const requestId = parsed.searchParams.get('requestId') || undefined;
+    const memberUid = parsed.searchParams.get('memberUid') || undefined;
+    const action = explicitAction || parsed.searchParams.get('action');
+    const viewParam = (parsed.searchParams.get('view') || parsed.searchParams.get('tab') || '').toLowerCase();
+
+    if (adminSection) {
+      const canOpenAdmin = Boolean(
+        isAdminLoggedIn ||
+        profile?.role === 'admin' ||
+        isKnownAdminIdentity(auth.currentUser?.uid, auth.currentUser?.email)
+      );
+      if (canOpenAdmin) {
+        const navPayload = { section: adminSection, requestId, memberUid, nonce: Date.now() };
+        setShowNotificationCenter(false);
+        setShowProfileModal(false);
+        setActiveTransactionView(null);
+        setIsAdminLoggedIn(true);
+        setAdminNavTarget(navPayload);
+        window.dispatchEvent(new CustomEvent('tut-admin-navigate', { detail: navPayload }));
+        return;
+      }
+    }
+
+    if (action === 'view_memo' || cleanPath === '/memo' || viewParam === 'memo') {
+      try { sessionStorage.setItem('tut_pending_open_memo', '1'); } catch {}
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setActiveMemberTab('memos');
+      window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+      window.dispatchEvent(new CustomEvent('tut-open-latest-memo'));
+      return;
+    }
+
+    if (action === 'open_vault' || cleanPath === '/vault' || viewParam === 'vault') {
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setActiveMemberTab('memos');
+      window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+      return;
+    }
+
+    if (action === 'pay_due' || action === 'loan' || action === 'deposit' || action === 'refund') {
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(action);
+      return;
+    }
+
+    if (cleanPath === '/notifications' || viewParam === 'notifications' || parsed.searchParams.get('notifications') === '1') {
+      setShowProfileModal(false);
+      setShowNotificationCenter(true);
+    }
+  }, [isAdminLoggedIn, profile?.role]);
+
+  // Listen for Service Worker notification click messages & direct URL navigation
   useEffect(() => {
     const handleOpenNotifs = () => {
       setShowNotificationCenter(true);
     };
+    const handleCustomNav = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      navigateFromNotificationUrl(detail.url, detail.action, detail.readId);
+    };
     window.addEventListener('tut-open-notifications', handleOpenNotifs);
+    window.addEventListener('tut-navigate-notification', handleCustomNav);
 
     if ('serviceWorker' in navigator) {
       const handleSwMessage = (event: MessageEvent) => {
         const msgType = event.data?.type;
-        if (msgType === 'OPEN_NOTIFICATIONS') {
+        if (msgType === 'NAVIGATE_NOTIFICATION') {
+          navigateFromNotificationUrl(event.data?.url, event.data?.action, event.data?.readId);
+        } else if (msgType === 'OPEN_NOTIFICATIONS') {
           setShowNotificationCenter(true);
         } else if (msgType === 'OPEN_VAULT') {
-          setShowProfileModal(false);
-          setShowNotificationCenter(false);
-          setActiveTransactionView(null);
-          setActiveMemberTab('memos');
-          window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
+          navigateFromNotificationUrl('/vault', 'open_vault', event.data?.readId);
         } else if (msgType === 'OPEN_MEMO') {
-          try { sessionStorage.setItem('tut_pending_open_memo', '1'); } catch {}
-          setShowProfileModal(false);
-          setShowNotificationCenter(false);
-          setActiveTransactionView(null);
-          setActiveMemberTab('memos');
-          window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'memos' }));
-          window.dispatchEvent(new CustomEvent('tut-open-latest-memo'));
+          navigateFromNotificationUrl('/memo', 'view_memo', event.data?.readId);
         }
       };
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
       return () => {
         window.removeEventListener('tut-open-notifications', handleOpenNotifs);
+        window.removeEventListener('tut-navigate-notification', handleCustomNav);
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       };
     }
 
     return () => {
       window.removeEventListener('tut-open-notifications', handleOpenNotifs);
+      window.removeEventListener('tut-navigate-notification', handleCustomNav);
     };
-  }, []);
+  }, [navigateFromNotificationUrl]);
 
   const pushUserCtx = useMemo(() => ({
     uid: user?.uid || null,
@@ -2569,18 +2664,21 @@ export default function App() {
   const ADMIN_PRIMARY_UID = 'qLF3AOrlPaX4Jv43zy2uOOKeq952';
 
   const resolvePushRecipientUid = useCallback((targetEmail?: string, explicitUid?: string): string | undefined => {
-    if (explicitUid && explicitUid.trim() && explicitUid !== 'admin') {
+    if (explicitUid && explicitUid.trim() === 'admin') {
+      return ADMIN_PRIMARY_UID;
+    }
+    if (explicitUid && explicitUid.trim()) {
       return explicitUid.trim();
     }
     const cleanEmail = targetEmail?.toLowerCase().trim();
     if (cleanEmail) {
+      if (isKnownAdminIdentity(undefined, cleanEmail)) {
+        return ADMIN_PRIMARY_UID;
+      }
       const matched = allUsers.find((u) => u.email?.toLowerCase().trim() === cleanEmail);
       if (matched?.uid) return matched.uid;
       if (user?.email?.toLowerCase().trim() === cleanEmail && user.uid) {
         return user.uid;
-      }
-      if (cleanEmail === ADMIN_EMAIL) {
-        return ADMIN_PRIMARY_UID;
       }
       return undefined;
     }
@@ -2594,7 +2692,17 @@ export default function App() {
     title: string,
     body: string,
     targetEmail?: string,
-    explicitUid?: string
+    explicitUid?: string,
+    options?: {
+      url?: string;
+      tag?: string;
+      eventId?: string;
+      eventType?: string;
+      readId?: string;
+      requireInteraction?: boolean;
+      allowSelfPush?: boolean;
+      actorUid?: string;
+    }
   ) => {
     const cleanTitle = (title || '').trim().slice(0, 300);
     const cleanBody = (body || '').trim().slice(0, 4000);
@@ -2603,28 +2711,58 @@ export default function App() {
     const uid = resolvePushRecipientUid(targetEmail, explicitUid);
     if (!uid) return;
 
+    const actorUid = options?.actorUid || auth.currentUser.uid;
+    if (
+      shouldSuppressSelfPush({
+        actorUid,
+        actorEmail: auth.currentUser.email,
+        recipientUid: uid,
+        recipientEmail: targetEmail,
+        recipientRole: isKnownAdminIdentity(uid, targetEmail) ? 'admin' : 'member',
+        allowSelfPush: options?.allowSelfPush
+      })
+    ) {
+      logNotificationAudit({
+        eventId: options?.eventId || `${cleanTitle.slice(0, 24)}`,
+        eventType: options?.eventType || 'direct_push',
+        recipientRole: isKnownAdminIdentity(uid, targetEmail) ? 'admin' : 'member',
+        channel: 'push',
+        status: 'skipped-self'
+      });
+      return;
+    }
+
+    const dedupEventId = options?.eventId || `${cleanTitle}::${cleanBody}::${Math.floor(Date.now() / 15_000)}`;
     if (uid === auth.currentUser.uid) {
       const key = `${cleanTitle}::${cleanBody}`;
       recentSelfPushKeysRef.current.set(key, Date.now());
-    } else {
-      sendClosedAppWebPush({
-        targetUid: uid,
-        title: cleanTitle,
-        body: cleanBody,
-        url: '/notifications',
-        tag: buildPushTag(cleanTitle, cleanBody)
-      });
     }
 
-    addDoc(collection(db, 'pushQueue'), {
-      uid,
+    sendClosedAppWebPush({
+      targetUid: uid,
       title: cleanTitle,
       body: cleanBody,
-      status: 'queued',
-      createdAt: serverTimestamp()
-    }).catch((err) => {
-      console.warn('[PushQueue Bridge] Skipped:', err?.code || err?.message || err);
+      url: options?.url || '/notifications',
+      tag: options?.tag || buildPushTag(cleanTitle, cleanBody),
+      eventId: dedupEventId,
+      eventType: options?.eventType,
+      readId: options?.readId,
+      requireInteraction: options?.requireInteraction
     });
+
+    // Only enqueue foreground Firestore pushQueue bridge when recipient differs from actor
+    // (or skip redundant queue write for same-user direct tests).
+    if (uid !== auth.currentUser.uid) {
+      addDoc(collection(db, 'pushQueue'), {
+        uid,
+        title: cleanTitle,
+        body: cleanBody,
+        status: 'queued',
+        createdAt: serverTimestamp()
+      }).catch((err) => {
+        console.warn('[PushQueue Bridge] Skipped:', err?.code || err?.message || err);
+      });
+    }
   }, [resolvePushRecipientUid]);
 
   useEffect(() => {
@@ -2667,9 +2805,15 @@ export default function App() {
             : now;
         const key = `${cleanTitle}::${cleanBody}`;
         const selfDispatchedAt = recentSelfPushKeysRef.current.get(key);
-        const wasSelfDispatchedJustNow = typeof selfDispatchedAt === 'number' && (now - selfDispatchedAt) < 10000;
+        const wasSelfDispatchedJustNow = typeof selfDispatchedAt === 'number' && (now - selfDispatchedAt) < 15000;
+        const notAlreadyShownInForeground = notificationIdempotency.tryAcquire(
+          `fg_queue:${key}`,
+          user.uid,
+          'push',
+          15_000
+        );
 
-        if (!wasSelfDispatchedJustNow && cleanTitle && cleanBody && !isNativineNativeApp()) {
+        if (!wasSelfDispatchedJustNow && notAlreadyShownInForeground && cleanTitle && cleanBody && !isNativineNativeApp()) {
           showForegroundSystemNotification(cleanTitle, cleanBody, buildPushTag(cleanTitle, cleanBody, createdAtMs)).catch(() => {});
         }
 
@@ -2689,32 +2833,83 @@ export default function App() {
     title: string,
     body: string,
     targetEmail?: string,
-    explicitUid?: string
+    explicitUid?: string,
+    meta?: {
+      eventId?: string;
+      eventType?: string;
+      url?: string;
+      tag?: string;
+      txId?: string;
+      requireInteraction?: boolean;
+      suppressPush?: boolean;
+    }
   ) => {
-    const newNotif = {
-      id: Math.random().toString(36).substring(2, 9),
-      title,
-      body,
-      timestamp: Date.now()
-    };
-    setNotificationHistory(prev => [newNotif, ...prev].slice(0, 50));
-    addToast(title, body, 'info');
-    enqueuePushNotification(title, body, targetEmail, explicitUid);
-  }, [enqueuePushNotification]);
+    const recipientUid = resolvePushRecipientUid(targetEmail, explicitUid);
+    const currentUid = auth.currentUser?.uid;
+    const isForCurrentSignedInUser = Boolean(
+      !recipientUid ||
+      (currentUid && recipientUid === currentUid) ||
+      (isAdminLoggedIn && recipientUid === ADMIN_PRIMARY_UID)
+    );
+
+    if (isForCurrentSignedInUser) {
+      const notifEntry = {
+        id: meta?.eventId || Math.random().toString(36).substring(2, 9),
+        title,
+        body,
+        timestamp: Date.now(),
+        ...(recipientUid ? { recipientUid } : {}),
+        ...(meta?.txId ? { txId: meta.txId } : {}),
+        ...(meta?.eventId ? { eventId: meta.eventId } : {})
+      };
+      setNotificationHistory(prev => {
+        if (meta?.eventId && prev.some((p) => p.eventId === meta.eventId || p.id === meta.eventId)) {
+          return prev;
+        }
+        return [notifEntry, ...prev].slice(0, 50);
+      });
+      addToast(title, body, 'info');
+    }
+
+    if (!meta?.suppressPush) {
+      enqueuePushNotification(title, body, targetEmail, explicitUid, {
+        eventId: meta?.eventId,
+        eventType: meta?.eventType,
+        url: meta?.url,
+        tag: meta?.tag,
+        requireInteraction: meta?.requireInteraction
+      });
+    }
+  }, [enqueuePushNotification, resolvePushRecipientUid, isAdminLoggedIn]);
 
   const notificationService = useMemo(() => {
     return new NotificationService({
       db,
       sendEmailRaw: sendEmail,
-      addInAppNotification: (title, body, email, recipientUid) => {
-        recordInAppNotification(title, body, email, recipientUid);
+      addInAppNotification: (title, body, email, recipientUid, meta) => {
+        recordInAppNotification(title, body, email, recipientUid, meta);
       },
+      onDispatchPush: (params) => {
+        enqueuePushNotification(params.title, params.body, params.targetEmail, params.targetUid, {
+          eventId: params.eventId,
+          eventType: params.eventType,
+          url: params.url,
+          tag: params.tag,
+          requireInteraction: params.requireInteraction,
+          allowSelfPush: params.allowSelfPush,
+          actorUid: params.actorUid
+        });
+      },
+      getActorIdentity: () => ({
+        uid: auth.currentUser?.uid || null,
+        email: auth.currentUser?.email || null
+      }),
       adminEmail: ADMIN_EMAIL,
       allUsers,
       getGmailNotificationsEnabled: () => gmailNotificationsEnabled,
       getAutomationConfig: () => emailAutomationConfig
     });
-  }, [allUsers, gmailNotificationsEnabled, emailAutomationConfig, recordInAppNotification]);
+  }, [allUsers, gmailNotificationsEnabled, emailAutomationConfig, recordInAppNotification, enqueuePushNotification]);
 
   useEffect(() => {
     notificationService.updateUsersContext(allUsers);
@@ -3048,11 +3243,20 @@ export default function App() {
   }, [isAdminLoggedIn, emailAutomationLoaded, allUsers.length, allTransactions.length, emailAutomationConfig, gmailNotificationsEnabled]);
 
   const sendNotification = async (title: string, body: string, targetEmail?: string, forceSend: boolean = false) => {
-    recordInAppNotification(title, body, targetEmail);
+    const resolvedUid = resolvePushRecipientUid(targetEmail);
+    const eventKey = `direct:${resolvedUid || targetEmail || 'admin'}:${title.trim()}:${body.trim()}:${Math.floor(Date.now() / 15_000)}`;
+    if (!forceSend && !notificationIdempotency.tryAcquire(eventKey, resolvedUid || targetEmail || 'admin', 'in_app', 15_000)) {
+      return true;
+    }
+
+    recordInAppNotification(title, body, targetEmail, resolvedUid, {
+      eventId: eventKey,
+      eventType: 'direct_notification'
+    });
 
     const adminEmailLower = ADMIN_EMAIL.toLowerCase();
     let recipientName = 'Admin';
-    let recipientUid: string | undefined;
+    let recipientUid: string | undefined = resolvedUid;
     if (targetEmail) {
       const normalizedTarget = targetEmail.toLowerCase().trim();
       const member = allUsers.find(u => u.email?.toLowerCase().trim() === normalizedTarget);
@@ -3085,7 +3289,7 @@ export default function App() {
       const memberPref = memberProfile ? (memberProfile.emailNotificationsEnabled !== false) : true;
 
       if ((memberPref && gmailNotificationsEnabled) || forceSend) {
-        const ok = await sendEmail(normalizedTarget, `T.U.T. — ${title}`, body, undefined, recipientName, category, forceSend, { recipientUid });
+        const ok = await sendEmail(normalizedTarget, `T.U.T. — ${title}`, body, undefined, recipientName, category, forceSend, { recipientUid }).catch(() => false);
         if (!ok) delivered = false;
       }
 
@@ -3095,11 +3299,19 @@ export default function App() {
         sendEmail(adminEmailLower, adminCopySubject, adminCopyBody, undefined, 'Admin (Copy)', category).catch(() => {});
       }
     } else if (gmailNotificationsEnabled || forceSend) {
-      const ok = await sendEmail(adminEmailLower, title, body, undefined, 'Admin', category, forceSend);
+      const ok = await sendEmail(adminEmailLower, title, body, undefined, 'Admin', category, forceSend).catch(() => false);
       if (!ok) delivered = false;
     }
 
-    if (notificationPermission === 'granted' && typeof Notification !== 'undefined' && !isNativineNativeApp()) {
+    // Only pop foreground notification on THIS browser if recipient is this signed-in user AND it wasn't sent via Admin broadcast to another user
+    const isCurrentRecipient = Boolean(auth.currentUser?.uid && recipientUid === auth.currentUser.uid);
+    if (
+      isCurrentRecipient &&
+      notificationPermission === 'granted' &&
+      typeof Notification !== 'undefined' &&
+      !isNativineNativeApp() &&
+      notificationIdempotency.tryAcquire(eventKey, auth.currentUser!.uid, 'push', 15_000)
+    ) {
       showForegroundSystemNotification(title, body, buildPushTag(title, body)).catch(() => {});
       if ('vibrate' in navigator) {
         try { navigator.vibrate([200, 100, 200]); } catch {}
@@ -3158,6 +3370,8 @@ export default function App() {
       method?: string;
       accountNumber?: string;
       transactionId?: string;
+      txDocId?: string;
+      eventId?: string;
       reference?: string;
       mobileOperator?: string;
       estimatedRepaymentDate?: string;
@@ -3184,6 +3398,9 @@ export default function App() {
     }
 
     const payload: NotificationPayload = {
+      eventId: details.eventId,
+      actorUid: auth.currentUser?.uid,
+      actorEmail: auth.currentUser?.email || undefined,
       user: {
         uid: details.uid,
         name: memberName,
@@ -3196,6 +3413,7 @@ export default function App() {
         emailNotificationsEnabled: details.emailNotificationsEnabled,
       },
       tx: {
+        id: details.txDocId,
         amount: details.amount,
         type: details.type,
         method: details.method,
@@ -3242,14 +3460,18 @@ export default function App() {
     } else {
       const testTitle = 'System Test Successful!';
       const testBody = 'Your device is now connected to the T.U.T. Alert System. You will receive real-time updates.';
-      sendNotification(testTitle, testBody, user?.email || undefined);
+      const testEventId = `test_push:${user?.uid || 'anon'}:${Math.floor(Date.now() / 3000)}`;
+      recordInAppNotification(testTitle, testBody, user?.email || undefined, user?.uid, {
+        eventId: testEventId,
+        suppressPush: true
+      });
       if (user?.uid && notificationPermission === 'granted' && !isNativineNativeApp()) {
-        sendClosedAppWebPush({
-          targetUid: user.uid,
-          title: testTitle,
-          body: testBody,
+        enqueuePushNotification(testTitle, testBody, user?.email || undefined, user.uid, {
           url: '/notifications',
-          tag: buildPushTag(testTitle, testBody)
+          tag: buildPushTag(testTitle, testBody, Date.now(), user.uid),
+          eventId: testEventId,
+          eventType: 'system_test',
+          allowSelfPush: true
         });
       }
       addToast('Test Successful', 'A notification has been sent to your device history and system.', 'success');
@@ -3299,33 +3521,31 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const action = params.get('action');
     const viewParam = (params.get('view') || params.get('tab') || '').toLowerCase();
+    const adminSectionParam = params.get('admin_section');
+    const readIdParam = params.get('readId');
 
-    if (cleanPath === '/notifications' || viewParam === 'notifications' || params.get('notifications') === '1') {
-      setShowNotificationCenter(true);
+    if (
+      cleanPath === '/notifications' ||
+      cleanPath === '/memo' ||
+      cleanPath === '/vault' ||
+      Boolean(adminSectionParam) ||
+      Boolean(readIdParam) ||
+      viewParam === 'notifications' ||
+      viewParam === 'memo' ||
+      viewParam === 'vault' ||
+      params.get('notifications') === '1' ||
+      action === 'pay_due' ||
+      action === 'loan' ||
+      action === 'deposit' ||
+      action === 'refund' ||
+      action === 'view_memo' ||
+      action === 'open_vault'
+    ) {
+      const fullUrl = `${window.location.pathname}${window.location.search}`;
+      navigateFromNotificationUrl(fullUrl, action, readIdParam);
       window.history.replaceState({}, '', '/');
-    } else if (cleanPath === '/memo' || viewParam === 'memo' || action === 'view_memo') {
-      try { sessionStorage.setItem('tut_pending_open_memo', '1'); } catch {}
-      setShowProfileModal(false);
-      setShowNotificationCenter(false);
-      setActiveTransactionView(null);
-      setActiveMemberTab('memos');
-      window.dispatchEvent(new CustomEvent('tut-open-latest-memo'));
-      window.history.replaceState({}, '', '/');
-    } else if (cleanPath === '/vault' || viewParam === 'vault' || action === 'open_vault') {
-      setShowProfileModal(false);
-      setShowNotificationCenter(false);
-      setActiveTransactionView(null);
-      setActiveMemberTab('memos');
-      window.history.replaceState({}, '', '/');
-    } else if (action === 'loan') {
-      setActiveTransactionView('loan');
-      // Clean up URL
-      window.history.replaceState({}, '', window.location.pathname);
-    } else if (action === 'deposit') {
-      setActiveTransactionView('deposit');
-      window.history.replaceState({}, '', window.location.pathname);
     }
-  }, [isAuthReady, user, profile]);
+  }, [isAuthReady, user, profile, navigateFromNotificationUrl]);
 
   // Detect External Hosted Checkout Query or Path (?tut_pay=1, /pay, /checkout, /tut-pay)
   const tutCheckoutRequest = useMemo<(TutCheckoutRequest & { payerEmailHint?: string }) | null>(() => {
@@ -3801,9 +4021,12 @@ export default function App() {
         }
         localStorage.setItem('tut_has_previously_signed_in', 'true');
         
-        // Notify user if status changed to approved
+        // Sync live UI toast cleanly when status transitions without re-sending duplicate push/email
         if (lastProfileStatus.current === 'pending' && data.status === 'approved') {
-          sendNotification('Account Approved!', 'Your T.U.T. membership has been approved. You can now access all services.', user.email || undefined);
+          notifyNotificationsChanged();
+          if (notificationIdempotency.tryAcquire(`profile_approved_toast:${user.uid}`, user.uid, 'in_app', 60_000)) {
+            addToast('Account Approved!', 'Your T.U.T. membership has been approved. You can now access all services.', 'success');
+          }
         }
         lastProfileStatus.current = data.status;
       } else {
@@ -3921,11 +4144,14 @@ export default function App() {
         return getTs(b) - getTs(a);
       });
 
-      // Notify user if a transaction status changed to confirmed
+      // Sync badge & show gentle foreground toast cleanly on confirmation (email & push come from authoritative NotificationService)
       txs.forEach(tx => {
         const prevStatus = lastTxStatuses.current[tx.id];
         if (prevStatus === 'pending' && tx.status === 'confirmed') {
-          sendNotification('Transaction Confirmed!', `Your ${tx.type} request of ৳${tx.amount.toLocaleString()} has been confirmed.`, user.email || undefined);
+          notifyNotificationsChanged();
+          if (notificationIdempotency.tryAcquire(`tx_confirmed_toast:${tx.id}`, user.uid, 'in_app', 60_000)) {
+            addToast('Transaction Confirmed!', `Your ${tx.type} request of ৳${tx.amount.toLocaleString()} has been confirmed.`, 'success');
+          }
         }
         lastTxStatuses.current[tx.id] = tx.status;
       });
@@ -3970,12 +4196,9 @@ export default function App() {
       });
       const pendingCount = users.filter(u => u.status === 'pending').length;
       
-      // Show live in-app alert if new pending user arrives (email comes from NotificationService workflow)
+      // Show lightweight foreground toast without duplicating notification history items
       if (lastUserCount.current !== null && pendingCount > lastUserCount.current) {
-        const title = 'New Membership Request';
-        const body = `There are ${pendingCount} pending registrations awaiting review.`;
-        setNotificationHistory(prev => [{ id: Math.random().toString(36).substring(2, 9), title, body, timestamp: Date.now() }, ...prev].slice(0, 50));
-        addToast(title, body, 'info');
+        addToast('New Membership Request', `There are ${pendingCount} pending registrations awaiting review.`, 'info');
       }
       lastUserCount.current = pendingCount;
       
@@ -4028,12 +4251,9 @@ export default function App() {
       });
       
       const pendingCount = txs.filter(t => t.status === 'pending').length;
-      // Show live in-app alert if new pending transaction arrives (email comes from NotificationService workflow)
+      // Show lightweight foreground toast without duplicating notification history items
       if (lastTxCount.current !== null && pendingCount > lastTxCount.current) {
-        const title = 'New Transaction Request';
-        const body = `There are ${pendingCount} pending transactions awaiting confirmation.`;
-        setNotificationHistory(prev => [{ id: Math.random().toString(36).substring(2, 9), title, body, timestamp: Date.now() }, ...prev].slice(0, 50));
-        addToast(title, body, 'info');
+        addToast('New Transaction Request', `There are ${pendingCount} pending transactions awaiting confirmation.`, 'info');
       }
       lastTxCount.current = pendingCount;
 
@@ -5238,6 +5458,7 @@ export default function App() {
         type: requestType,
         method: requestMethod,
         memoId: reservedMemoId,
+        txDocId: docRef.id,
         transactionId: payload.transactionId,
         accountNumber: payload.accountNumber,
         estimatedRepaymentDate: requestType === 'loan' ? estimatedRepaymentDate : undefined,
@@ -5332,7 +5553,14 @@ export default function App() {
       const userSnap = await getDoc(doc(db, 'users', tx.userId));
       if (userSnap.exists()) {
         const userData = userSnap.data() as UserProfile;
-        await sendWorkflowNotification('transaction_rejected', userData.email, userData.name, { amount: tx.amount, type: tx.type, notes: notes || '' });
+        await sendWorkflowNotification('transaction_rejected', userData.email, userData.name, {
+          uid: tx.userId,
+          txDocId: tx.id,
+          memoId: (tx as any)?.memoId,
+          amount: tx.amount,
+          type: tx.type,
+          notes: notes || ''
+        });
       }
       addToast('Transaction Rejected', 'The request has been marked as rejected and the user notified.', 'info');
     } catch (error) {
@@ -5449,6 +5677,7 @@ export default function App() {
         const verified = await verifySubscriptionTransactionViaApi(tx.id, notes);
         await sendWorkflowNotification('transaction_confirmed', userData.email, userData.name, {
           uid: tx.userId,
+          txDocId: tx.id,
           memberId: userData.memberId,
           amount: tx.amount,
           type: tx.type,
@@ -5491,6 +5720,7 @@ export default function App() {
 
       await sendWorkflowNotification('transaction_confirmed', userData.email, userData.name, {
         uid: tx.userId,
+        txDocId: tx.id,
         memberId: userData.memberId,
         amount: tx.amount,
         type: tx.type,
@@ -9945,6 +10175,7 @@ export default function App() {
               logAuditEvent={logAuditEvent}
               addToast={addToast}
               onCloseAdmin={() => setIsAdminLoggedIn(false)}
+              initialNavTarget={adminNavTarget}
             />
           </div>
         )}

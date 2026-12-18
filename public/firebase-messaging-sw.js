@@ -153,6 +153,23 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+const RECENT_SW_TAG_TTL_MS = 60 * 1000;
+const recentSwPushTags = new Map();
+
+function rememberSwPushTag(dedupKey) {
+  const now = Date.now();
+  for (const [k, exp] of recentSwPushTags.entries()) {
+    if (exp <= now) recentSwPushTags.delete(k);
+  }
+  if (!dedupKey) return true;
+  const existing = recentSwPushTags.get(dedupKey);
+  if (typeof existing === 'number' && existing > now) {
+    return false;
+  }
+  recentSwPushTags.set(dedupKey, now + RECENT_SW_TAG_TTL_MS);
+  return true;
+}
+
 function isLoanApprovedNotification(title, body) {
   const text = `${title || ''} ${body || ''}`.toLowerCase();
   return text.includes('loan') && (
@@ -164,7 +181,10 @@ function isLoanApprovedNotification(title, body) {
   );
 }
 
-function getNotificationActions(title, body) {
+function getNotificationActions(title, body, targetUrl) {
+  if (String(targetUrl || '').includes('admin_section')) {
+    return [];
+  }
   if (isLoanApprovedNotification(title, body)) {
     return [
       { action: 'view_memo', title: 'View Memo' },
@@ -177,23 +197,51 @@ function getNotificationActions(title, body) {
 }
 
 function buildNotificationPayload(raw) {
-  const title = raw?.title || raw?.notification?.title || raw?.data?.title || "T.U.T. PLA";
-  const body = raw?.body || raw?.notification?.body || raw?.data?.body || "You have a new notification";
-  const targetUrl = raw?.url || raw?.data?.url || "/notifications";
-  const tag = raw?.tag || raw?.data?.tag || raw?.fcmMessageId || `tut-${String(title).slice(0, 24)}`;
+  const title = String(raw?.title || raw?.notification?.title || raw?.data?.title || '').trim();
+  const body = String(raw?.body || raw?.notification?.body || raw?.data?.body || '').trim();
+
+  // Never synthesize generic "T.U.T. PLA" / "You have a new notification" fallback alerts
+  if (!title || !body) {
+    return null;
+  }
+
+  const targetUrl = String(raw?.url || raw?.data?.url || '/notifications').trim() || '/notifications';
+  const eventId = String(raw?.eventId || raw?.data?.eventId || '').trim();
+  const readId = String(raw?.readId || raw?.data?.readId || '').trim();
+  const tag = String(
+    raw?.tag ||
+    raw?.data?.tag ||
+    raw?.fcmMessageId ||
+    eventId ||
+    `tut-${title.slice(0, 24).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  ).trim();
+  const requireInteraction = Boolean(
+    raw?.requireInteraction ||
+    raw?.data?.requireInteraction === true ||
+    raw?.data?.requireInteraction === 'true' ||
+    targetUrl.includes('admin_section') ||
+    targetUrl.includes('action=pay_due')
+  );
+  const actions = getNotificationActions(title, body, targetUrl);
+
   return {
     title,
+    dedupKey: eventId || `${tag}::${title}::${body}`,
     options: {
       body,
       icon: "/icon-192.png",
       badge: "/tut-notification-badge-v2.png",
       tag,
-      renotify: false,
-      actions: getNotificationActions(title, body),
+      renotify: Boolean(raw?.renotify || raw?.data?.renotify === true),
+      requireInteraction,
+      vibrate: [200, 100, 200],
+      ...(actions.length > 0 ? { actions } : {}),
       data: {
         url: targetUrl,
         memoUrl: "/memo",
-        vaultUrl: "/vault"
+        vaultUrl: "/vault",
+        eventId: eventId || undefined,
+        readId: readId || undefined
       }
     }
   };
@@ -201,8 +249,14 @@ function buildNotificationPayload(raw) {
 
 if (messaging) {
   messaging.onBackgroundMessage((payload) => {
-    const { title, options } = buildNotificationPayload(payload);
-    return self.registration.showNotification(title, options);
+    const built = buildNotificationPayload(payload);
+    if (!built) {
+      return Promise.resolve();
+    }
+    if (!rememberSwPushTag(built.dedupKey)) {
+      return Promise.resolve();
+    }
+    return self.registration.showNotification(built.title, built.options);
   });
 }
 
@@ -213,38 +267,39 @@ self.addEventListener('push', (event) => {
   try {
     parsed = event.data.json();
   } catch {
-    try {
-      const text = event.data.text();
-      if (text) parsed = { body: text };
-    } catch {
-      return;
-    }
+    return;
   }
-  if (!parsed) return;
+  if (!parsed || typeof parsed !== 'object') return;
   // If Firebase compat messaging is active and payload is an FCM notification payload, let onBackgroundMessage display it
   if (messaging && (parsed.notification || parsed.fcmMessageId)) {
     return;
   }
-  const { title, options } = buildNotificationPayload(parsed);
-  event.waitUntil(self.registration.showNotification(title, options));
+  const built = buildNotificationPayload(parsed);
+  if (!built) {
+    return;
+  }
+  if (!rememberSwPushTag(built.dedupKey)) {
+    return;
+  }
+  event.waitUntil(self.registration.showNotification(built.title, built.options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notifData = event.notification.data || {};
   let targetUrl = notifData.url || '/notifications';
-  let messageType = 'OPEN_NOTIFICATIONS';
+  let legacyType = 'OPEN_NOTIFICATIONS';
 
   if (event.action === 'view_memo') {
     targetUrl = notifData.memoUrl || '/memo';
-    messageType = 'OPEN_MEMO';
+    legacyType = 'OPEN_MEMO';
   } else if (event.action === 'open_vault') {
     targetUrl = notifData.vaultUrl || '/vault';
-    messageType = 'OPEN_VAULT';
-  } else if (targetUrl === '/memo') {
-    messageType = 'OPEN_MEMO';
-  } else if (targetUrl === '/vault') {
-    messageType = 'OPEN_VAULT';
+    legacyType = 'OPEN_VAULT';
+  } else if (targetUrl.startsWith('/memo')) {
+    legacyType = 'OPEN_MEMO';
+  } else if (targetUrl.startsWith('/vault')) {
+    legacyType = 'OPEN_VAULT';
   }
 
   event.waitUntil(
@@ -252,7 +307,14 @@ self.addEventListener('notificationclick', (event) => {
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i];
         if ('focus' in client) {
-          client.postMessage({ type: messageType, action: event.action || null, url: targetUrl });
+          client.postMessage({
+            type: 'NAVIGATE_NOTIFICATION',
+            legacyType,
+            action: event.action || null,
+            url: targetUrl,
+            readId: notifData.readId || null,
+            eventId: notifData.eventId || null
+          });
           return client.focus();
         }
       }

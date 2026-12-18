@@ -99,12 +99,14 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   onRunAutoEmailCycle,
   logAuditEvent,
   addToast,
-  onCloseAdmin
+  onCloseAdmin,
+  initialNavTarget
 }) => {
   // Navigation State - STRICTLY ONE active section at a time
-  const [activeSection, setActiveSection] = useState<AdminSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<AdminSection>(initialNavTarget?.section || 'dashboard');
   const [selectedRequest, setSelectedRequest] = useState<UnifiedRequestItem | null>(null);
   const [selectedMember, setSelectedMember] = useState<UserProfile | null>(null);
+  const inFlightRequestActionRef = React.useRef<Set<string>>(new Set());
   
   // Overlays / Modals
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -676,6 +678,48 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     });
   };
 
+  // Sync notification click deep-links into exact Admin Portal screen
+  useEffect(() => {
+    const applyNavTarget = (target?: { section?: AdminSection; requestId?: string; memberUid?: string } | null) => {
+      if (!target) return;
+      if (target.requestId) {
+        const matched = unifiedRequests.find((r) => r.id === target.requestId);
+        if (matched) {
+          setSelectedRequest(matched);
+          setActiveSection('request_detail');
+          return;
+        }
+        setSelectedRequest(null);
+        setActiveSection('requests');
+        return;
+      }
+      if (target.memberUid) {
+        const matchedMember = allUsers.find((u) => u.uid === target.memberUid);
+        if (matchedMember) {
+          setSelectedMember(matchedMember);
+          setActiveSection('member_profile');
+          return;
+        }
+      }
+      if (target.section) {
+        setSelectedRequest(null);
+        setSelectedMember(null);
+        setActiveSection(target.section);
+      }
+    };
+
+    if (initialNavTarget) {
+      applyNavTarget(initialNavTarget);
+    }
+
+    const handleAdminNavEvent = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      applyNavTarget(detail);
+    };
+    window.addEventListener('tut-admin-navigate', handleAdminNavEvent);
+    return () => window.removeEventListener('tut-admin-navigate', handleAdminNavEvent);
+  }, [initialNavTarget, unifiedRequests, allUsers]);
+
   // -------------------------------------------------------------
   // BACKEND HANDLERS (Preserved exactly as requested)
   // -------------------------------------------------------------
@@ -684,6 +728,11 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     request: UnifiedRequestItem,
     reason: string = ''
   ) => {
+    const lockKey = `${request.id}:${action}`;
+    if (inFlightRequestActionRef.current.has(lockKey)) {
+      return;
+    }
+    inFlightRequestActionRef.current.add(lockKey);
     const adminEmail = user?.email || 'Administrator';
     const nowStr = new Date().toISOString();
 
@@ -909,6 +958,8 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     } catch (err: any) {
       console.error('Failed to execute admin action:', err);
       addToast('Action Failed', err.message || 'Error updating Firestore.', 'warning');
+    } finally {
+      inFlightRequestActionRef.current.delete(lockKey);
     }
   };
 

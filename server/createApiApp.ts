@@ -647,6 +647,63 @@ export function mountApiRoutes(
     return result;
   };
 
+  const encodeFirestoreValue = (val: any): Record<string, any> => {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === "string") return { stringValue: val };
+    if (typeof val === "boolean") return { booleanValue: val };
+    if (typeof val === "number") {
+      return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    }
+    if (Array.isArray(val)) {
+      return { arrayValue: { values: val.map((item) => encodeFirestoreValue(item)) } };
+    }
+    if (typeof val === "object") {
+      const fields: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v !== undefined) {
+          fields[k] = encodeFirestoreValue(v);
+        }
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  };
+
+  const patchFirestoreDocWithUserToken = async (
+    collectionPath: string,
+    docId: string,
+    data: Record<string, any>,
+    idToken: string
+  ): Promise<boolean> => {
+    const projectId = FIREBASE_PUBLIC_CONFIG.projectId;
+    const databaseId = FIREBASE_PUBLIC_CONFIG.firestoreDatabaseId || "(default)";
+    if (!projectId) return false;
+    const safeCol = collectionPath.replace(/^\/+|\/+$/g, "");
+    const safeId = encodeURIComponent(docId.trim());
+    const keys = Object.keys(data).filter((k) => data[k] !== undefined);
+    if (keys.length === 0) return false;
+
+    const maskParams = keys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join("&");
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      projectId
+    )}/databases/${encodeURIComponent(databaseId)}/documents/${safeCol}/${safeId}?${maskParams}`;
+
+    const fields: Record<string, any> = {};
+    for (const k of keys) {
+      fields[k] = encodeFirestoreValue(data[k]);
+    }
+
+    const resp = await fetch(url, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ fields })
+    });
+    return resp.ok;
+  };
+
   const isSafeWebhookUrl = (rawUrl: string): boolean => {
     try {
       const parsed = new URL(rawUrl.trim());
@@ -2145,6 +2202,27 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
     })
   );
 
+  const serverPushIdempotencyCache = new Map<string, number>();
+  const expiredEndpointTombstones = new Set<string>();
+
+  const tryAcquireServerPushIdempotency = (key: string, ttlMs: number): boolean => {
+    const now = Date.now();
+    for (const [k, exp] of serverPushIdempotencyCache.entries()) {
+      if (exp <= now) serverPushIdempotencyCache.delete(k);
+    }
+    while (serverPushIdempotencyCache.size > 1000) {
+      const oldest = serverPushIdempotencyCache.keys().next().value;
+      if (!oldest) break;
+      serverPushIdempotencyCache.delete(oldest);
+    }
+    const existing = serverPushIdempotencyCache.get(key);
+    if (typeof existing === "number" && existing > now) {
+      return false;
+    }
+    serverPushIdempotencyCache.set(key, now + ttlMs);
+    return true;
+  };
+
   app.post(
     "/api/push/send",
     safeAsync(async (req, res) => {
@@ -2179,24 +2257,62 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
       const body = typeof req.body?.body === "string" ? req.body.body.trim().slice(0, 4000) : "";
       const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "/notifications";
       const safeUrl = rawUrl.startsWith("/") && !rawUrl.startsWith("//") ? rawUrl : "/notifications";
+      const eventId =
+        typeof req.body?.eventId === "string" && req.body.eventId.trim()
+          ? req.body.eventId.trim().slice(0, 120)
+          : "";
+      const readId =
+        typeof req.body?.readId === "string" && req.body.readId.trim()
+          ? req.body.readId.trim().slice(0, 120)
+          : "";
+      const requireInteraction = Boolean(req.body?.requireInteraction);
       const tag =
         typeof req.body?.tag === "string" && req.body.tag.trim()
           ? req.body.tag.trim().slice(0, 80)
-          : `tut-${title.slice(0, 24)}-${Date.now()}`;
+          : `tut-${title.slice(0, 24).toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
 
       if (!targetUid || !title || !body) {
         return res.status(400).json({ error: "targetUid, title, and body are required." });
       }
 
+      // Guard against synthetic fallback payload ever slipping through server dispatch
+      if (title === "T.U.T. PLA" && body === "You have a new notification") {
+        return res.status(400).json({ error: "Generic fallback push payloads are disabled." });
+      }
+
       const isSelf = tokenUser.localId === targetUid;
       const isTargetAdmin = targetUid === PUSH_ADMIN_PRIMARY_UID;
+      const recipientRole = isTargetAdmin ? "admin" : "member";
       const callerIsAdmin = isSelf ? false : await verifyCallerIsPushAdmin(tokenUser, idToken);
 
       if (!isSelf && !isTargetAdmin && !callerIsAdmin) {
         return res.status(403).json({ error: "Not authorized to send push notifications to this recipient." });
       }
 
+      const dedupKey = eventId
+        ? `evt:${eventId}::${targetUid}::push`
+        : `msg:${targetUid}::${title}::${body}`;
+      const dedupTtlMs = eventId ? 5 * 60 * 1000 : 15 * 1000;
+      if (!tryAcquireServerPushIdempotency(dedupKey, dedupTtlMs)) {
+        console.info("[PushAudit]", {
+          eventId: eventId || tag,
+          recipientRole,
+          channel: "push",
+          status: "skipped-duplicate"
+        });
+        return res.json({
+          success: true,
+          configured: true,
+          skippedDuplicate: true,
+          sentCount: 0,
+          totalTargets: 0,
+          expiredCount: 0
+        });
+      }
+
       let targetSubscriptions: WebPushSubscription[] = [];
+      let sourceSubDoc: Record<string, any> | null = null;
+      let loadedFromAdminRelay = false;
 
       if (isTargetAdmin && !callerIsAdmin && !isSelf) {
         const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
@@ -2206,14 +2322,15 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
             cfg.privateKey
           );
           if (Array.isArray(decrypted?.subscriptions)) {
+            loadedFromAdminRelay = true;
             targetSubscriptions = decrypted.subscriptions
               .map(normalizePushSub)
               .filter((s): s is WebPushSubscription => Boolean(s));
           }
         }
       } else {
-        const subDoc = await readFirestoreDocWithUserToken("pushSubscriptions", targetUid, idToken).catch(() => null);
-        targetSubscriptions = extractPushSubscriptions(subDoc);
+        sourceSubDoc = await readFirestoreDocWithUserToken("pushSubscriptions", targetUid, idToken).catch(() => null);
+        targetSubscriptions = extractPushSubscriptions(sourceSubDoc);
         if (targetSubscriptions.length === 0 && isTargetAdmin) {
           const relayDoc = await readFirestoreDocWithUserToken("pushRelays", "admin", idToken).catch(() => null);
           if (typeof relayDoc?.encryptedSubscription === "string") {
@@ -2222,6 +2339,7 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
               cfg.privateKey
             );
             if (Array.isArray(decrypted?.subscriptions)) {
+              loadedFromAdminRelay = true;
               targetSubscriptions = decrypted.subscriptions
                 .map(normalizePushSub)
                 .filter((s): s is WebPushSubscription => Boolean(s));
@@ -2230,12 +2348,27 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
         }
       }
 
-      if (targetSubscriptions.length === 0) {
+      // Filter tombstoned expired endpoints and deduplicate per device endpoint
+      const uniqueEndpointMap = new Map<string, WebPushSubscription>();
+      for (const sub of targetSubscriptions) {
+        if (!expiredEndpointTombstones.has(sub.endpoint) && !uniqueEndpointMap.has(sub.endpoint)) {
+          uniqueEndpointMap.set(sub.endpoint, sub);
+        }
+      }
+      const dedupedSubscriptions = Array.from(uniqueEndpointMap.values()).filter((sub) => {
+        if (!eventId) return true;
+        // One event must NEVER push twice to the same physical browser endpoint even across roles
+        const epHash = crypto.createHash("sha256").update(sub.endpoint).digest("hex").slice(0, 16);
+        return tryAcquireServerPushIdempotency(`ep:${eventId}::${epHash}`, 5 * 60 * 1000);
+      });
+
+      if (dedupedSubscriptions.length === 0) {
         return res.json({
           success: true,
           configured: true,
           sentCount: 0,
-          totalTargets: 0
+          totalTargets: 0,
+          expiredCount: 0
         });
       }
 
@@ -2243,11 +2376,14 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
         title,
         body,
         url: safeUrl,
-        tag
+        tag,
+        requireInteraction,
+        ...(eventId ? { eventId } : {}),
+        ...(readId ? { readId } : {})
       });
 
       const deliveries = await Promise.allSettled(
-        targetSubscriptions.map((subscription) =>
+        dedupedSubscriptions.map((subscription) =>
           sendWebPushNotification(subscription, payload, {
             TTL: 86400,
             urgency: "high",
@@ -2261,26 +2397,96 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
       );
 
       let sentCount = 0;
-      let expiredCount = 0;
-      for (const result of deliveries) {
+      const expiredEndpoints = new Set<string>();
+      deliveries.forEach((result, idx) => {
         if (result.status === "fulfilled") {
           sentCount += 1;
         } else {
           const statusCode = Number((result.reason as any)?.statusCode || 0);
           if (statusCode === 404 || statusCode === 410) {
-            expiredCount += 1;
+            const deadEp = dedupedSubscriptions[idx]?.endpoint;
+            if (deadEp) {
+              expiredEndpoints.add(deadEp);
+              if (expiredEndpointTombstones.size > 500) {
+                expiredEndpointTombstones.clear();
+              }
+              expiredEndpointTombstones.add(deadEp);
+            }
           } else {
-            console.warn("[WebPush Send Error]:", statusCode || result.reason?.message || result.reason);
+            console.warn("[PushAudit]", {
+              eventId: eventId || tag,
+              recipientRole,
+              channel: "push",
+              status: "failed",
+              statusCode: statusCode || "error"
+            });
           }
         }
+      });
+
+      if (expiredEndpoints.size > 0) {
+        const survivingSubs = targetSubscriptions.filter((s) => !expiredEndpoints.has(s.endpoint));
+        const nowIso = new Date().toISOString();
+
+        // Prune pushSubscriptions/{targetUid} when caller is owner (per firestore.rules)
+        if (isSelf && sourceSubDoc) {
+          const latestSurviving = survivingSubs[survivingSubs.length - 1] || null;
+          const prunedDevices = survivingSubs.map((s) => ({
+            endpoint: s.endpoint,
+            keys: s.keys,
+            updatedAt: nowIso
+          }));
+          patchFirestoreDocWithUserToken(
+            "pushSubscriptions",
+            targetUid,
+            {
+              uid: targetUid,
+              endpoint: latestSurviving?.endpoint || "",
+              keys: latestSurviving?.keys || { p256dh: "", auth: "" },
+              devices: prunedDevices,
+              updatedAt: nowIso
+            },
+            idToken
+          ).catch(() => {});
+        }
+
+        // Prune pushRelays/admin when caller is verified admin (per firestore.rules)
+        if (isTargetAdmin && (callerIsAdmin || isSelf) && survivingSubs.length > 0 && loadedFromAdminRelay) {
+          const encryptedSubscription = encryptPushRelay(
+            {
+              updatedBy: tokenUser.localId,
+              subscriptions: survivingSubs,
+              updatedAt: nowIso
+            },
+            cfg.privateKey
+          );
+          patchFirestoreDocWithUserToken(
+            "pushRelays",
+            "admin",
+            {
+              encryptedSubscription,
+              updatedAt: nowIso
+            },
+            idToken
+          ).catch(() => {});
+        }
       }
+
+      console.info("[PushAudit]", {
+        eventId: eventId || tag,
+        recipientRole,
+        channel: "push",
+        status: sentCount > 0 ? "sent" : "failed",
+        sentCount,
+        expiredCount: expiredEndpoints.size
+      });
 
       res.json({
         success: sentCount > 0,
         configured: true,
         sentCount,
-        totalTargets: targetSubscriptions.length,
-        expiredCount
+        totalTargets: dedupedSubscriptions.length,
+        expiredCount: expiredEndpoints.size
       });
     })
   );

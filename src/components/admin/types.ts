@@ -156,4 +156,5 @@ export interface AdminPortalV4Props {
   logAuditEvent: (action: string, details: string, severity?: 'info' | 'warning' | 'critical') => Promise<void>;
   addToast: (title: string, body: string, type?: 'info' | 'success' | 'warning') => void;
   onCloseAdmin: () => void;
+  initialNavTarget?: { section: AdminSection; requestId?: string; memberUid?: string; nonce?: number } | null;
 }

@@ -38,6 +38,7 @@ import {
 } from '../../services/NotificationService';
 import { buildMemberDueRadar, MemberDueRadarItem } from '../../utils/loanAllocationEngine';
 import { AdminSection, AutoEmailEngineState } from './types';
+import { checkDueReminderCooldown, recordDueReminderSent } from '../../utils/notificationGuard';
 
 function formatSafeDate(val: any): string {
   if (!val) return 'Just now';
@@ -390,14 +391,30 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
     item: MemberDueRadarItem,
     options?: { skipAdminCopy?: boolean }
   ) => {
-    const { member, primaryLoanTx, activeDebt, daysDiff, dueDateLabel } = item;
+    const { member, primaryLoanTx, activeDebt, daysDiff, dueDateLabel, urgency, lastReminderSent } = item;
     if (!member.email || !member.email.includes('@')) {
       addToast('Missing Email', `${member.name} has no valid email address on file.`, 'warning');
       return false;
     }
 
-    setSendingDueUid(member.uid);
     const todayStr = format(new Date(), 'yyyy-MM-dd');
+    const loanKey = primaryLoanTx?.id || primaryLoanTx?.memoId || 'account';
+    const cooldown = checkDueReminderCooldown({
+      memberId: member.uid,
+      loanId: loanKey,
+      amount: activeDebt,
+      status: urgency || dueDateLabel,
+      lastReminderSent,
+      todayStr
+    });
+    if (!cooldown.allowed) {
+      if (!options?.skipAdminCopy) {
+        addToast('Cooldown Active', `A reminder for this ${activeDebt.toLocaleString()} BDT balance was already sent today.`, 'info');
+      }
+      return false;
+    }
+
+    setSendingDueUid(member.uid);
     const memoRef = primaryLoanTx?.memoId || primaryLoanTx?.id || `ACC-${member.uid.slice(0, 6).toUpperCase()}`;
     const targetEmail = member.email.trim().toLowerCase();
     const chiefAdminInbox = (smtpState.adminInbox || 'tahsinullahtusher999@gmail.com').trim().toLowerCase();
@@ -491,6 +508,13 @@ export const AdminNotificationsView: React.FC<AdminNotificationsViewProps> = ({
           await updateDoc(doc(db, 'transactions', primaryLoanTx.id), { lastReminderSent: todayStr }).catch(() => {});
         }
         await updateDoc(doc(db, 'users', member.uid), { lastReminderSent: todayStr }).catch(() => {});
+        recordDueReminderSent({
+          memberId: member.uid,
+          loanId: loanKey,
+          amount: activeDebt,
+          status: urgency || dueDateLabel,
+          todayStr
+        });
         await logAuditEvent('DUE_REMINDER_SENT', `Sent repayment reminder email to ${member.name} (${member.email}) for ৳${activeDebt.toLocaleString()}`, 'info');
         if (!options?.skipAdminCopy) {
           addToast('Reminder Sent', `Delivered email reminder to ${member.name}.`, 'success');
