@@ -3,15 +3,20 @@ import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { getRootServiceWorkerRegistration } from '../services/pushNotifications';
 import {
+  APP_BUILD,
   APP_VERSION,
+  APP_VERSION_DISPLAY,
   AppUpdatePolicy,
+  BumpType,
+  RemoteReleaseMeta,
   UpdateLevel,
   evaluateUpdatePolicy,
+  isValidSemVer,
 } from '../config/appVersion';
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 const FOCUS_DEBOUNCE_MS = 30 * 1000; // Avoid spamming update checks on rapid tab toggles
-const DISMISSED_VERSION_KEY = 'tut_pwa_dismissed_version';
+const DISMISSED_RELEASE_KEY = 'tut_pwa_dismissed_release';
 const LAST_RELOAD_TS_KEY = 'tut_pwa_last_reload_ts';
 
 export type UpdateProgressStage = 'idle' | 'downloading' | 'installing';
@@ -24,8 +29,13 @@ export interface UsePwaUpdateOptions {
 
 export interface PwaUpdateState {
   runningVersion: string;
+  runningBuild: number;
+  runningDisplay: string;
   level: UpdateLevel;
+  bumpType: BumpType;
   targetVersion: string;
+  targetBuild: number;
+  whatsNew?: string;
   changelog: string[];
   maintenanceMessage?: string;
   isModalOpen: boolean;
@@ -50,7 +60,6 @@ export function hasActiveFormActivity(): boolean {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
       const inputType = (active as HTMLInputElement).type?.toLowerCase() || '';
       const placeholder = (active as HTMLInputElement).placeholder?.toLowerCase() || '';
-      // Ignore pure alert search filter bar if unfocused later, but if actively typing, it IS busy
       if (inputType !== 'hidden' && !(placeholder.includes('filter') && !active.matches(':focus'))) {
         return true;
       }
@@ -62,7 +71,7 @@ export function hasActiveFormActivity(): boolean {
   );
   for (let i = 0; i < formFields.length; i++) {
     const field = formFields[i];
-    if (field.offsetParent === null) continue; // hidden DOM branch
+    if (field.offsetParent === null) continue;
     if (field.value && field.value.trim().length > 0) {
       return true;
     }
@@ -71,17 +80,20 @@ export function hasActiveFormActivity(): boolean {
   return false;
 }
 
-function getDismissedVersion(): string | null {
+function getDismissedRelease(): string | null {
   try {
-    return localStorage.getItem(DISMISSED_VERSION_KEY);
+    return (
+      localStorage.getItem(DISMISSED_RELEASE_KEY) ||
+      localStorage.getItem('tut_pwa_dismissed_version')
+    );
   } catch {
     return null;
   }
 }
 
-function setDismissedVersion(version: string): void {
+function setDismissedRelease(releaseKey: string): void {
   try {
-    localStorage.setItem(DISMISSED_VERSION_KEY, version);
+    localStorage.setItem(DISMISSED_RELEASE_KEY, releaseKey);
   } catch {
     // ignore storage limits
   }
@@ -103,15 +115,37 @@ function canTriggerReloadNow(): boolean {
   return true;
 }
 
+async function fetchRemoteReleaseMeta(): Promise<RemoteReleaseMeta | null> {
+  if (typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<RemoteReleaseMeta>;
+    if (!data || !isValidSemVer(data.version) || typeof data.build !== 'number') {
+      return null;
+    }
+    return {
+      version: data.version.trim(),
+      build: Math.trunc(data.build),
+      bumpType: data.bumpType,
+      minSupportedBuild: typeof data.minSupportedBuild === 'number' ? Math.trunc(data.minSupportedBuild) : 0,
+      whatsNew: typeof data.whatsNew === 'string' ? data.whatsNew.trim() : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function usePwaUpdate({
   isAuthenticated,
   isBusyTransaction,
   isOffline,
 }: UsePwaUpdateOptions): PwaUpdateState {
   const [policy, setPolicy] = useState<AppUpdatePolicy | null>(null);
+  const [remoteRelease, setRemoteRelease] = useState<RemoteReleaseMeta | null>(null);
   const [hasWaitingWorker, setHasWaitingWorker] = useState(false);
-  const [dismissedVersion, setDismissedVersionState] = useState<string | null>(() =>
-    getDismissedVersion()
+  const [dismissedRelease, setDismissedReleaseState] = useState<string | null>(() =>
+    getDismissedRelease()
   );
   const [progressStage, setProgressStage] = useState<UpdateProgressStage>('idle');
   const [progressPercent, setProgressPercent] = useState(0);
@@ -153,7 +187,6 @@ export function usePwaUpdate({
     let unsubscribed = false;
     const policyRef = doc(db, 'appConfig', 'update');
 
-    // Initial non-blocking getDoc fetch + live listener
     getDoc(policyRef)
       .then((snap) => {
         if (!unsubscribed && snap.exists()) {
@@ -186,21 +219,27 @@ export function usePwaUpdate({
   }, [isAuthenticated, isOffline]);
 
   const checkForUpdatesNow = useCallback(async () => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (typeof window === 'undefined') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
     const now = Date.now();
     lastCheckTsRef.current = now;
 
     try {
-      const reg = regRef.current || (await getRootServiceWorkerRegistration());
-      if (!reg) return;
-      regRef.current = reg;
+      const latestRemote = await fetchRemoteReleaseMeta();
+      if (latestRemote) {
+        setRemoteRelease(latestRemote);
+      }
 
-      await reg.update().catch(() => {});
-
-      if (reg.waiting) {
-        setHasWaitingWorker(true);
+      if ('serviceWorker' in navigator) {
+        const reg = regRef.current || (await getRootServiceWorkerRegistration());
+        if (reg) {
+          regRef.current = reg;
+          await reg.update().catch(() => {});
+          if (reg.waiting) {
+            setHasWaitingWorker(true);
+          }
+        }
       }
 
       if (isAuthenticated) {
@@ -218,16 +257,15 @@ export function usePwaUpdate({
     }
   }, [isAuthenticated]);
 
-  // Register SW listeners, controllerchange single-reload, boot waiting auto-apply, and 30m polling
+  // Register SW listeners, controllerchange single-reload, boot waiting auto-apply, and foreground polling
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (typeof window === 'undefined') return;
 
     let disposed = false;
     let awaitingExplicitReload = false;
 
     const onControllerChange = () => {
       if (disposed || reloadingRef.current) return;
-      // Never unexpectedly reload mid-form unless it was a cold-boot apply or explicit confirmation
       const elapsedSinceBoot = Date.now() - mountTsRef.current;
       if (!awaitingExplicitReload && (elapsedSinceBoot > 8000 || isBusyRef.current || hasActiveFormActivity())) {
         return;
@@ -235,13 +273,14 @@ export function usePwaUpdate({
       performSafeSingleReload();
     };
 
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    }
 
     const trackInstallingWorker = (worker: ServiceWorker, reg: ServiceWorkerRegistration) => {
       const onState = () => {
         if (disposed) return;
         if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-          // New SW downloaded silently and is now waiting in background
           setHasWaitingWorker(Boolean(reg.waiting));
         }
       };
@@ -249,48 +288,46 @@ export function usePwaUpdate({
     };
 
     const init = async () => {
-      const reg = await getRootServiceWorkerRegistration();
-      if (disposed || !reg) return;
-      regRef.current = reg;
+      if ('serviceWorker' in navigator) {
+        const reg = await getRootServiceWorkerRegistration();
+        if (disposed) return;
+        if (reg) {
+          regRef.current = reg;
 
-      // Listen for future updates downloaded in background
-      if (reg.installing) {
-        trackInstallingWorker(reg.installing, reg);
-      }
-      reg.addEventListener('updatefound', () => {
-        if (reg.installing) {
-          trackInstallingWorker(reg.installing, reg);
+          if (reg.installing) {
+            trackInstallingWorker(reg.installing, reg);
+          }
+          reg.addEventListener('updatefound', () => {
+            if (reg.installing) {
+              trackInstallingWorker(reg.installing, reg);
+            }
+          });
+
+          // Apply any silently downloaded waiting SW immediately on cold app open before any user form
+          if (reg.waiting && !bootAutoAppliedRef.current) {
+            bootAutoAppliedRef.current = true;
+            setHasWaitingWorker(true);
+
+            if (!isBusyRef.current && !hasActiveFormActivity()) {
+              awaitingExplicitReload = true;
+              await activateWaitingWorker(reg);
+              return;
+            }
+          }
         }
-      });
-
-      // Next-launch auto-apply: if a waiting SW was already downloaded in a prior session
-      // (either a silent update or a recommended update where user tapped "পরে"),
-      // apply it automatically right on launch before user fills any forms!
-      if (reg.waiting && !bootAutoAppliedRef.current) {
-        bootAutoAppliedRef.current = true;
-        setHasWaitingWorker(true);
-
-        if (!isBusyRef.current && !hasActiveFormActivity()) {
-          awaitingExplicitReload = true;
-          await activateWaitingWorker(reg);
-          return;
-        }
       }
 
-      // Check for new updates right on launch
       await checkForUpdatesNow();
     };
 
     init();
 
-    // Check every 30 minutes while open
     const intervalId = window.setInterval(() => {
       if (!disposed) {
         checkForUpdatesNow();
       }
     }, CHECK_INTERVAL_MS);
 
-    // Check when returning to foreground (visibilitychange & focus, debounced)
     const handleForegroundCheck = () => {
       if (disposed) return;
       if (document.visibilityState && document.visibilityState !== 'visible') return;
@@ -309,7 +346,6 @@ export function usePwaUpdate({
     document.addEventListener('focusin', handleFocusChange);
     document.addEventListener('focusout', handleFocusChange);
 
-    // Expose controller-change flag helper via ref event
     const handleExplicitUpdateStart = () => {
       awaitingExplicitReload = true;
     };
@@ -318,7 +354,9 @@ export function usePwaUpdate({
     return () => {
       disposed = true;
       window.clearInterval(intervalId);
-      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
       document.removeEventListener('visibilitychange', handleForegroundCheck);
       window.removeEventListener('focus', handleForegroundCheck);
       document.removeEventListener('focusin', handleFocusChange);
@@ -327,14 +365,21 @@ export function usePwaUpdate({
     };
   }, [activateWaitingWorker, checkForUpdatesNow, performSafeSingleReload]);
 
-  const evaluation = evaluateUpdatePolicy(APP_VERSION, policy, hasWaitingWorker);
+  const evaluation = evaluateUpdatePolicy(
+    APP_VERSION,
+    APP_BUILD,
+    policy,
+    hasWaitingWorker,
+    remoteRelease
+  );
+
+  const releaseKey = `${evaluation.targetVersion}-b${evaluation.targetBuild}`;
 
   const dismissRecommended = useCallback(() => {
     if (evaluation.level !== 'recommended') return;
-    const versionToDismiss = evaluation.targetVersion;
-    setDismissedVersion(versionToDismiss);
-    setDismissedVersionState(versionToDismiss);
-  }, [evaluation.level, evaluation.targetVersion]);
+    setDismissedRelease(releaseKey);
+    setDismissedReleaseState(releaseKey);
+  }, [evaluation.level, releaseKey]);
 
   const applyUpdateNow = useCallback(async () => {
     if (progressStage !== 'idle') return;
@@ -350,7 +395,6 @@ export function usePwaUpdate({
         await reg.update().catch(() => {});
         setProgressPercent(48);
 
-        // If a new SW is actively downloading right now, wait briefly for it to reach 'installed'
         if (reg.installing) {
           await new Promise<void>((resolve) => {
             const worker = reg.installing!;
@@ -373,7 +417,6 @@ export function usePwaUpdate({
       const activeReg = regRef.current || (await navigator.serviceWorker?.getRegistration('/'));
       if (activeReg?.waiting) {
         activeReg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        // Give controllerchange listener a short window to fire naturally before fallback reload
         window.setTimeout(() => {
           setProgressPercent(100);
           performSafeSingleReload();
@@ -381,8 +424,6 @@ export function usePwaUpdate({
         return;
       }
 
-      // If no waiting worker (e.g., server CDN already serving fresh assets / SW already active),
-      // gently transition bar and reload once cleanly without clearing auth session.
       window.setTimeout(() => {
         setProgressPercent(100);
         window.setTimeout(() => {
@@ -394,11 +435,6 @@ export function usePwaUpdate({
     }
   }, [performSafeSingleReload, progressStage]);
 
-  // Determine whether modal should display right now:
-  // - Silent: NEVER shows popup/banner.
-  // - Recommended: show ONLY if not already dismissed for targetVersion AND user is not actively mid-transaction/form.
-  // - Mandatory: always show unless actively typing/processing in-flight checkout (blocks app use once ready).
-  // - If update progress is running ('downloading' | 'installing'), keep modal open cleanly.
   const isActivelyUpdating = progressStage !== 'idle';
   const formBlocked = isBusyTransaction || hasActiveFormActivity();
 
@@ -410,7 +446,8 @@ export function usePwaUpdate({
   } else if (
     !isOffline &&
     evaluation.level === 'recommended' &&
-    dismissedVersion !== evaluation.targetVersion &&
+    dismissedRelease !== releaseKey &&
+    dismissedRelease !== evaluation.targetVersion &&
     !formBlocked
   ) {
     isModalOpen = true;
@@ -418,8 +455,13 @@ export function usePwaUpdate({
 
   return {
     runningVersion: APP_VERSION,
+    runningBuild: APP_BUILD,
+    runningDisplay: APP_VERSION_DISPLAY,
     level: evaluation.level,
+    bumpType: evaluation.bumpType,
     targetVersion: evaluation.targetVersion,
+    targetBuild: evaluation.targetBuild,
+    whatsNew: evaluation.whatsNew,
     changelog: evaluation.changelog,
     maintenanceMessage: evaluation.maintenanceMessage,
     isModalOpen,

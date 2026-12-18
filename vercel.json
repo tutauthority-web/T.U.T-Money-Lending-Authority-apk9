@@ -40,6 +40,32 @@
           "value": "no-cache, no-store, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/version.json",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/version-sw.js",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/javascript; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
     }
   ],
   "rewrites": [
@@ -48,7 +74,7 @@
       "destination": "/api"
     },
     {
-      "source": "/((?!api/|assets/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|badge-.*\\.png|tut-notification-badge-.*\\.png).*)",
+      "source": "/((?!api/|assets/|firebase-messaging-sw\\.js|sw\\.js|manifest\\.json|version\\.json|version-sw\\.js|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|badge-.*\\.png|tut-notification-badge-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

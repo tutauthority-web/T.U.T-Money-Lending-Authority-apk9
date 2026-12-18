@@ -9512,7 +9512,7 @@ export default function App() {
                 </button>
               </div>
               <div className="pt-2 border-t border-white/5 text-[11px] font-mono text-slate-500">
-                Version {pwaUpdate.runningVersion}
+                {pwaUpdate.runningDisplay}
               </div>
             </div>
           </div>
@@ -11053,12 +11053,16 @@ export default function App() {
         />
       )}
 
-      {/* Banking PWA Update Modal (Recommended & Mandatory levels; Silent stays invisible) */}
+      {/* Banking PWA Update Modal (Dismissible for MINOR/MAJOR; Mandatory only below MIN_SUPPORTED_BUILD; Silent on PATCH) */}
       <PwaUpdateModal
         isOpen={pwaUpdate.isModalOpen}
         level={pwaUpdate.level}
+        bumpType={pwaUpdate.bumpType}
         runningVersion={pwaUpdate.runningVersion}
+        runningBuild={pwaUpdate.runningBuild}
         targetVersion={pwaUpdate.targetVersion}
+        targetBuild={pwaUpdate.targetBuild}
+        whatsNew={pwaUpdate.whatsNew}
         changelog={pwaUpdate.changelog}
         maintenanceMessage={pwaUpdate.maintenanceMessage}
         progressStage={pwaUpdate.progressStage}

@@ -1,6 +1,16 @@
-const SW_VERSION = '1.1.0';
-const SHELL_CACHE = `tut-shell-v${SW_VERSION}`;
-const ASSETS_CACHE = `tut-assets-v${SW_VERSION}`;
+try {
+  importScripts('/version-sw.js');
+} catch (err) {
+  // Fail gracefully if offline during SW update; fallback uses cached shell safely
+}
+const RELEASE_META =
+  self.__TUT_RELEASE__ && typeof self.__TUT_RELEASE__ === 'object'
+    ? self.__TUT_RELEASE__
+    : { version: '0.0.0', build: 0 };
+const SW_VERSION = String(RELEASE_META.version || '0.0.0');
+const SW_BUILD = Number(RELEASE_META.build || 0);
+const SHELL_CACHE = `tut-shell-v${SW_VERSION}-b${SW_BUILD}`;
+const ASSETS_CACHE = `tut-assets-v${SW_VERSION}-b${SW_BUILD}`;
 const CORE_SHELL_URLS = [
   '/index.html',
   '/icon-192.png',
@@ -92,12 +102,14 @@ self.addEventListener('fetch', (event) => {
 
   const pathname = url.pathname;
 
-  // Never cache dynamic backend APIs, service worker scripts, or manifest
+  // Never cache dynamic backend APIs, service worker scripts, version metadata, or manifest
   if (
     pathname.startsWith('/api/') ||
     pathname === '/firebase-messaging-sw.js' ||
     pathname === '/sw.js' ||
     pathname === '/manifest.json' ||
+    pathname === '/version.json' ||
+    pathname === '/version-sw.js' ||
     pathname.startsWith('/push/')
   ) {
     return;

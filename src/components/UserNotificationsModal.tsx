@@ -36,7 +36,7 @@ import {
   notifyNotificationsChanged
 } from '../utils/userNotificationsEngine';
 import type { PushPlatform, NativineSdkStatus } from '../services/nativinePushService';
-import { APP_VERSION } from '../config/appVersion';
+import { APP_VERSION_DISPLAY } from '../config/appVersion';
 
 export type { UserNotificationItem };
 
@@ -881,7 +881,7 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
 
             <div className="px-4 sm:px-5 py-3 flex items-center justify-between text-[11px] font-mono text-slate-500">
               <span>T.U.T. Private Lending Authority</span>
-              <span>Version {APP_VERSION}</span>
+              <span>{APP_VERSION_DISPLAY}</span>
             </div>
           </motion.div>
         ) : (

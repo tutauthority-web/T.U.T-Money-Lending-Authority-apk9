@@ -1,0 +1,7 @@
+{
+  "version": "1.1.1",
+  "build": 4,
+  "bumpType": "PATCH",
+  "minSupportedBuild": 0,
+  "whatsNew": "Fixed duplicate push and email alerts, empty fallback notices, and notification deep-link routing."
+}

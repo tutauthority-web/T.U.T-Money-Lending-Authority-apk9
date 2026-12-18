@@ -27,7 +27,14 @@ import { AdminSection } from './types';
 import { syncOfficialFinancialStatus } from '../../utils/financialSyncEngine';
 import { db } from '../../firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { APP_VERSION, isValidSemVer, type AppUpdatePolicy } from '../../config/appVersion';
+import {
+  APP_BUILD,
+  APP_VERSION,
+  APP_VERSION_DISPLAY,
+  MIN_SUPPORTED_BUILD,
+  isValidSemVer,
+  type AppUpdatePolicy,
+} from '../../config/appVersion';
 
 interface AdminSettingsViewProps {
   onNavigate: (section: AdminSection) => void;
@@ -119,6 +126,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   const [policyLatest, setPolicyLatest] = useState(APP_VERSION);
   const [policyRecommended, setPolicyRecommended] = useState(APP_VERSION);
   const [policyMinimum, setPolicyMinimum] = useState(APP_VERSION);
+  const [policyMinBuild, setPolicyMinBuild] = useState<string>(String(MIN_SUPPORTED_BUILD));
   const [policyChangelogText, setPolicyChangelogText] = useState(
     'নিরাপত্তা ও সিস্টেম পারফরম্যান্স উন্নত করা হয়েছে।\nবাগ ফিক্স এবং স্থায়িত্ব বৃদ্ধি।'
   );
@@ -153,6 +161,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
           if (up.latestVersion) setPolicyLatest(up.latestVersion);
           if (up.recommendedVersion) setPolicyRecommended(up.recommendedVersion);
           if (up.minimumSupportedVersion) setPolicyMinimum(up.minimumSupportedVersion);
+          if (typeof up.minimumSupportedBuild === 'number' && Number.isFinite(up.minimumSupportedBuild)) {
+            setPolicyMinBuild(String(Math.max(0, Math.trunc(up.minimumSupportedBuild))));
+          }
           if (Array.isArray(up.changelog) && up.changelog.length > 0) {
             setPolicyChangelogText(up.changelog.join('\n'));
           }
@@ -186,10 +197,12 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 
     setIsSavingPolicy(true);
     try {
+      const parsedMinBuild = Math.max(0, parseInt(policyMinBuild || '0', 10) || 0);
       const payload: AppUpdatePolicy = {
         latestVersion: latest,
         recommendedVersion: recommended,
         minimumSupportedVersion: minimum,
+        minimumSupportedBuild: parsedMinBuild,
         changelog,
         maintenanceMessage: policyMaintenanceMsg.trim(),
         updatedAt: new Date().toISOString(),
@@ -405,7 +418,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     {
       id: 'updates',
       title: 'App Update Policy (PWA)',
-      description: `Control Silent, Recommended & Mandatory release versions (Running v${APP_VERSION})`,
+      description: `Control Silent, Recommended & Mandatory release rules (${APP_VERSION_DISPLAY})`,
       icon: RefreshCw,
       color: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
       action: () => setActiveModal('updates')
@@ -421,7 +434,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     {
       id: 'about',
       title: 'About T.U.T',
-      description: `T.U.T. Private Lending Authority v${APP_VERSION} • Real-Time Ledger Specs`,
+      description: `T.U.T. Private Lending Authority • ${APP_VERSION_DISPLAY}`,
       icon: Info,
       color: 'text-slate-400 bg-slate-500/15 border-slate-500/30',
       action: () => setActiveModal('about')
@@ -494,7 +507,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 
       {/* App Version Footer */}
       <div className="pt-2 pb-1 text-center text-[11px] font-mono text-slate-500">
-        Version {APP_VERSION}
+        {APP_VERSION_DISPLAY}
       </div>
 
       {/* ========================================================================= */}
@@ -983,11 +996,11 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 
             <form onSubmit={handleSaveUpdatePolicy} className="space-y-4 text-xs">
               <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] flex items-center justify-between">
-                <span className="text-slate-400">Running App Version</span>
-                <span className="font-mono font-bold text-emerald-400">v{APP_VERSION}</span>
+                <span className="text-slate-400">Running App Release</span>
+                <span className="font-mono font-bold text-emerald-400">{APP_VERSION_DISPLAY}</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-400 font-semibold mb-1">Latest Version</label>
                   <input
@@ -1011,7 +1024,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1">Min Supported</label>
+                  <label className="block text-slate-400 font-semibold mb-1">Min Supported Version</label>
                   <input
                     type="text"
                     value={policyMinimum}
@@ -1019,6 +1032,18 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                     placeholder="1.0.0"
                     className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
                     required
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-semibold mb-1">MIN_SUPPORTED_BUILD (0 = Off)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.max(999999, APP_BUILD + 1000)}
+                    value={policyMinBuild}
+                    onChange={(e) => setPolicyMinBuild(e.target.value)}
+                    placeholder="0"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
                   />
                 </div>
               </div>
@@ -1045,9 +1070,9 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
               </div>
 
               <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] text-[11px] text-slate-400 space-y-1">
-                <div>• <strong className="text-slate-200">Silent:</strong> running &gt;= recommendedVersion (downloads silently, applies on next launch)</div>
-                <div>• <strong className="text-amber-300">Recommended:</strong> running &lt; recommendedVersion (popup with &quot;পরে&quot;)</div>
-                <div>• <strong className="text-rose-300">Mandatory:</strong> running &lt; minimumSupportedVersion (blocking popup without &quot;পরে&quot;)</div>
+                <div>• <strong className="text-slate-200">PATCH:</strong> silent background update, applied on next launch</div>
+                <div>• <strong className="text-amber-300">MINOR / MAJOR:</strong> dismissible update prompt shown once with release note</div>
+                <div>• <strong className="text-rose-300">Mandatory:</strong> only when installed build &lt; MIN_SUPPORTED_BUILD (default 0 = off)</div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#182C58]">
@@ -1210,7 +1235,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             <div className="space-y-3.5 text-xs text-slate-300 leading-relaxed">
               <div className="p-4 rounded-xl bg-[#090F24] border border-[#182C58] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white text-sm">T.U.T. Private Lending Authority v{APP_VERSION}</span>
+                  <span className="font-bold text-white text-sm">T.U.T. Private Lending Authority · {APP_VERSION_DISPLAY}</span>
                   <span className="px-2 py-0.5 rounded-md bg-teal-500/20 text-teal-300 border border-teal-500/30 text-[10px] font-bold">
                     PRODUCTION LIVE
                   </span>

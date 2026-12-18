@@ -89,7 +89,7 @@ import { purchaseSubscriptionWithBalanceViaApi } from '../utils/contributionApi'
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import { db, auth } from '../firebase';
 import tutLogo from '../assets/images/tut-logo-main.png';
-import { APP_VERSION } from '../config/appVersion';
+import { APP_VERSION_DISPLAY } from '../config/appVersion';
 import { 
   EmailAuthProvider, 
   reauthenticateWithCredential
@@ -6312,7 +6312,7 @@ export function MemberDashboard({
                 {/* App Version Footer */}
                 <div className="pt-2 pb-1 flex items-center justify-center text-center">
                   <span className="text-[11px] font-mono text-slate-500">
-                    Version {APP_VERSION}
+                    {APP_VERSION_DISPLAY}
                   </span>
                 </div>
               </div>

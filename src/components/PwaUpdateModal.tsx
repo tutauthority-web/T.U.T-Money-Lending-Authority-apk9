@@ -3,13 +3,17 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ArrowUpRight, ShieldAlert, CheckCircle2, RefreshCw } from 'lucide-react';
 import tutLogo from '../assets/images/tut-logo-main.png';
 import { UpdateProgressStage } from '../utils/pwaUpdateManager';
-import { UpdateLevel } from '../config/appVersion';
+import { BumpType, UpdateLevel, formatVersionDisplay } from '../config/appVersion';
 
 interface PwaUpdateModalProps {
   isOpen: boolean;
   level: UpdateLevel;
+  bumpType?: BumpType;
   runningVersion: string;
+  runningBuild: number;
   targetVersion: string;
+  targetBuild: number;
+  whatsNew?: string;
   changelog: string[];
   maintenanceMessage?: string;
   progressStage: UpdateProgressStage;
@@ -26,8 +30,12 @@ const DEFAULT_BENGALI_CHANGELOG = [
 export const PwaUpdateModal: React.FC<PwaUpdateModalProps> = ({
   isOpen,
   level,
+  bumpType,
   runningVersion,
+  runningBuild,
   targetVersion,
+  targetBuild,
+  whatsNew,
   changelog,
   maintenanceMessage,
   progressStage,
@@ -37,7 +45,12 @@ export const PwaUpdateModal: React.FC<PwaUpdateModalProps> = ({
 }) => {
   const isMandatory = level === 'mandatory';
   const isUpdating = progressStage !== 'idle';
-  const displayNotes = changelog.length > 0 ? changelog : DEFAULT_BENGALI_CHANGELOG;
+  const displayNotes =
+    changelog.length > 0
+      ? changelog
+      : whatsNew
+      ? [whatsNew]
+      : DEFAULT_BENGALI_CHANGELOG;
 
   return (
     <AnimatePresence>
@@ -75,10 +88,15 @@ export const PwaUpdateModal: React.FC<PwaUpdateModalProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-400/30 text-[11px] font-mono font-semibold text-amber-300">
-                    <span>v{runningVersion}</span>
+                  <div className="inline-flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-400/30 text-[11px] font-mono font-semibold text-amber-300">
+                    <span>v{runningVersion} (Build {runningBuild})</span>
                     <ArrowUpRight className="w-3 h-3" />
-                    <span>v{targetVersion}</span>
+                    <span>v{targetVersion} (Build {targetBuild})</span>
+                    {bumpType && (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-400/15 text-[9px] uppercase tracking-wider">
+                        {bumpType}
+                      </span>
+                    )}
                   </div>
 
                   <h2
@@ -89,7 +107,7 @@ export const PwaUpdateModal: React.FC<PwaUpdateModalProps> = ({
                   </h2>
 
                   <p className="text-xs text-slate-400">
-                    T.U.T. Private Lending Authority
+                    T.U.T. Private Lending Authority · {formatVersionDisplay(targetVersion, targetBuild)}
                   </p>
                 </div>
               </div>
@@ -143,7 +161,7 @@ export const PwaUpdateModal: React.FC<PwaUpdateModalProps> = ({
                     </div>
                   )}
 
-                  {/* Bengali Changelog List */}
+                  {/* Changelog / What's New List */}
                   <div className="rounded-xl bg-[#070E22] border border-white/10 p-4 space-y-2.5 text-left">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       নতুন যা যুক্ত হয়েছে
