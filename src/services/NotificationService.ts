@@ -1627,6 +1627,45 @@ export const EVENT_REGISTRY: Record<string, EventDefinition> = {
       accentTone: 'success',
     }),
   },
+
+  savings_reward_approved: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: `আপনার পুরস্কার অনুমোদিত হয়েছে — ${p.tx?.loanReason || 'Amanah Goal'}`,
+      subject: `T.U.T. — আপনার পুরস্কার অনুমোদিত হয়েছে (${p.tx?.subscriptionTier?.toUpperCase() || 'REWARD'})`,
+      summary: `আপনার পুরস্কার অনুমোদিত হয়েছে! আপনার "${p.tx?.loanReason || 'Amanah Goal'}" পরিকল্পনার পুরস্কার (${p.customNotes || 'Subscription Benefit'}) এখন সক্রিয় হয়েছে।`,
+      details: {
+        'Goal Plan': p.tx?.loanReason || 'Amanah Goal',
+        'Approved Reward': p.customNotes || 'Granted Benefit',
+        ...(p.tx?.subscriptionTier ? { 'Active Tier': p.tx.subscriptionTier.toUpperCase() } : {}),
+        ...(p.tx?.estimatedRepaymentDate ? { 'Valid Until': p.tx.estimatedRepaymentDate } : {}),
+        'Status': 'Approved & Active',
+      },
+      referenceId: p.loanId || p.tx?.id || 'SAV-REW-APR',
+      accentTone: 'success',
+      ctaLabel: 'Open Savings Hub',
+    }),
+  },
+
+  savings_reward_denied: {
+    category: 'Transaction',
+    recipients: ['member'],
+    generateMemberContent: (p) => ({
+      title: `পুরস্কার যাচাই আপডেট — ${p.tx?.loanReason || 'Amanah Goal'}`,
+      subject: `T.U.T. — Reward Claim Update for ${p.tx?.loanReason || 'Amanah Goal'}`,
+      summary: `আপনার "${p.tx?.loanReason || 'Amanah Goal'}" পরিকল্পনার বোনাস পুরস্কার অনুমোদিত হয়নি। কারণ: ${p.customNotes || 'Verification requirements not met.'} তবে আপনার সেভিংস পরিকল্পনা ও জমা সম্পূর্ণ নিরাপদ এবং সচল রয়েছে।`,
+      details: {
+        'Goal Plan': p.tx?.loanReason || 'Amanah Goal',
+        'Reward Status': 'Denied',
+        'Reason': p.customNotes || 'Verification requirements not met.',
+        'Savings Plan': 'Active & Unaffected',
+      },
+      referenceId: p.loanId || p.tx?.id || 'SAV-REW-DEN',
+      accentTone: 'warning',
+      ctaLabel: 'View Plan Details',
+    }),
+  },
 };
 
 export const PRIMARY_PUBLIC_APP_URL = 'https://t-u-t-money-lending-authority-apkma.vercel.app';

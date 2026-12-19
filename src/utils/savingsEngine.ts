@@ -192,6 +192,28 @@ export function getDefaultRewardChoiceForBracket(bracket: SavingsRewardBracket):
   return 'none';
 }
 
+export function formatRewardClaimLabel(params: {
+  rewardTier: 'silver' | 'gold';
+  rewardTierDays: number;
+  discountPercent?: number;
+  limitIncreaseAmount?: number;
+  choiceType?: 'none' | 'single' | 'or_choice' | 'both';
+  profileBadge?: string | null;
+}): string {
+  const tierLabel = params.rewardTier === 'gold' ? 'Gold' : 'Silver';
+  const parts: string[] = [`${tierLabel} ${params.rewardTierDays}d`];
+  const discount = Number(params.discountPercent) || 0;
+  const limit = Number(params.limitIncreaseAmount) || 0;
+  if (params.choiceType === 'or_choice' && limit > 0 && discount > 0) {
+    parts.push(`(৳${limit} limit / ${discount}% discount)`);
+  } else {
+    if (limit > 0) parts.push(`+৳${limit} limit`);
+    if (discount > 0) parts.push(`${discount}% discount`);
+  }
+  if (params.profileBadge) parts.push(params.profileBadge);
+  return parts.join(' + ').replace(' + (', ' · (');
+}
+
 /**
  * Withdrawal mode strictness ranking:
  * flexible_goal (1) -> date_unlock (2) -> goal_lock (3)

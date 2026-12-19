@@ -295,8 +295,8 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       addToast(
         res.activatedImmediately ? 'Amanah Goal Active!' : 'Plan Created — Pending Verification',
         res.activatedImmediately
-          ? `Week 1 (৳${parsedWeekly.toLocaleString()}) funded! ${res.isFirstPlan ? 'Your first-plan loyalty reward is unlocked.' : ''}`
-          : `Plan created. Your ৳${parsedWeekly.toLocaleString()} ${method} payment awaits Admin verification.`,
+          ? `Week 1 (৳${parsedWeekly.toLocaleString()}) funded! পুরস্কার যাচাই চলছে — Admin will verify and activate your reward shortly.`
+          : `Plan created. Your ৳${parsedWeekly.toLocaleString()} ${method} payment and reward claim await Admin verification.`,
         res.activatedImmediately ? 'success' : 'info'
       );
 

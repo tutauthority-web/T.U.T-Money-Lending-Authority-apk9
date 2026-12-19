@@ -21,6 +21,7 @@ import type { UserProfile } from '../../App';
 import {
   calculateTotalSaved,
   evaluateSavingsPlanState,
+  formatRewardClaimLabel,
   getSuggestedGoals,
   MAX_ACTIVE_SAVINGS_PLANS,
   WEEKDAY_NAMES
@@ -368,6 +369,45 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
                       {evalState.currentStreak}w streak
                     </div>
                   </div>
+
+                  {(() => {
+                    const rewardLabel = formatRewardClaimLabel({
+                      rewardTier: plan.rewardTier,
+                      rewardTierDays: plan.rewardTierDays,
+                      discountPercent: plan.rewardDiscountPercent,
+                      limitIncreaseAmount: plan.rewardLimitAmount,
+                      choiceType: plan.rewardChoiceType,
+                      profileBadge: plan.rewardProfileBadge
+                    });
+
+                    if (plan.rewardStatus === 'pending_verification') {
+                      return (
+                        <div className="rounded-xl px-3 py-2 bg-amber-400/10 border border-amber-400/25 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-amber-200">পুরস্কার যাচাই চলছে</span>
+                          <span className="text-amber-300/90 font-semibold text-right">{rewardLabel}</span>
+                        </div>
+                      );
+                    }
+                    if (plan.rewardStatus === 'approved' || plan.rewardStatus === 'active' || plan.rewardStatus === 'claimed') {
+                      return (
+                        <div className="rounded-xl px-3 py-2 bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-emerald-300">পুরস্কার অনুমোদিত হয়েছে</span>
+                          <span className="text-emerald-200 font-semibold text-right">{rewardLabel}</span>
+                        </div>
+                      );
+                    }
+                    if (plan.rewardStatus === 'denied') {
+                      return (
+                        <div className="rounded-xl px-3 py-2 bg-rose-500/10 border border-rose-400/25 text-[11px] space-y-0.5">
+                          <div className="font-bold text-rose-300">পুরস্কার অনুমোদিত হয়নি · {rewardLabel}</div>
+                          {plan.rewardSuspendedReason && (
+                            <div className="text-rose-200/80">{plan.rewardSuspendedReason}</div>
+                          )}
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
 
                   <div className="grid grid-cols-2 gap-2.5">
                     {evalState.isTargetReached ? (

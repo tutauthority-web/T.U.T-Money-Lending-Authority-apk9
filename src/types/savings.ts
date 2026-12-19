@@ -20,6 +20,9 @@ export type RewardOptionType = 'none' | 'single' | 'or_choice' | 'both';
 export type RewardChoiceSelection = 'limit_increase' | 'subscription_discount' | 'both' | 'none';
 
 export type SavingsRewardStatus =
+  | 'pending_verification'
+  | 'approved'
+  | 'denied'
   | 'locked'
   | 'active'
   | 'awaiting_choice'
@@ -111,6 +114,9 @@ export interface SavingsPlan {
   rewardCompletionCertificate?: boolean;
   rewardActivatedAtIso?: string | null;
   rewardSuspendedReason?: string | null;
+  rewardDecidedBy?: string | null;
+  rewardDecidedByName?: string | null;
+  rewardDecidedAt?: string | null;
   lastInstallmentPaidAtIso?: string | null;
   idempotencyKey?: string;
   createdAt: any;
@@ -181,10 +187,24 @@ export interface SavingsRewardGrant {
   id: string;
   userId: string;
   userName?: string;
+  memberId?: string;
   planId: string;
   planTitle: string;
   isFirstPlan: boolean;
   bracketWeeks: number;
+  planWeeklyAmount?: number;
+  planDurationWeeks?: number;
+  planTargetAmount?: number;
+  firstInstallmentMethod?: SavingsInstallmentMethod;
+  firstInstallmentAmount?: number;
+  balanceBefore?: number | null;
+  balanceAfter?: number | null;
+  accountNumber?: string;
+  transactionId?: string;
+  memoId?: string;
+  linkedTxId?: string;
+  linkedInstallmentId?: string;
+  paymentVerified?: boolean;
   rewardTier: RewardTier;
   rewardTierDays: number;
   selectedOption: RewardChoiceSelection;
@@ -197,8 +217,14 @@ export interface SavingsRewardGrant {
   discountExpiresAtIso?: string | null;
   profileBadge?: string | null;
   completionCertificate?: boolean;
+  subscriptionGrantedUntilIso?: string | null;
+  denialReason?: string | null;
+  decidedBy?: string | null;
+  decidedByName?: string | null;
+  decidedAt?: string | null;
   status: SavingsRewardStatus;
   grantedAtIso: string;
+  createdAt?: any;
   updatedAt?: any;
 }
 

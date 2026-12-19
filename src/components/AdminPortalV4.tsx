@@ -1313,6 +1313,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             <AdminSavingsView
               db={db}
               adminEmail={profile?.email || user?.email || 'Administrator'}
+              adminName={profile?.name || 'Administrator'}
               allUsers={allUsers}
               allTransactions={allTransactions}
               savingsPlans={savingsPlans}

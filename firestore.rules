@@ -534,6 +534,7 @@ service cloud.firestore {
                'rewardTier', 'rewardTierDays', 'rewardChoiceType', 'rewardChoiceSelected',
                'rewardLimitAmount', 'rewardDiscountPercent', 'rewardProfileBadge',
                'rewardCompletionCertificate', 'rewardActivatedAtIso', 'rewardSuspendedReason',
+               'rewardDecidedBy', 'rewardDecidedByName', 'rewardDecidedAt',
                'lastInstallmentPaidAtIso', 'idempotencyKey', 'createdAt', 'updatedAt'
              ]) &&
              data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
@@ -572,7 +573,7 @@ service cloud.firestore {
              (!('fundsMovedAtIso' in data) || data.fundsMovedAtIso == null || (data.fundsMovedAtIso is string && data.fundsMovedAtIso.size() <= 64)) &&
              (!('cancelledAtIso' in data) || data.cancelledAtIso == null || (data.cancelledAtIso is string && data.cancelledAtIso.size() <= 64)) &&
              data.emergencyUnlockUsed is bool &&
-             data.rewardStatus in ['locked', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
+             data.rewardStatus in ['locked', 'pending_verification', 'approved', 'denied', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
              isNumeric(data.rewardBracketWeeks) &&
              data.rewardTier in ['silver', 'gold'] &&
              isNumeric(data.rewardTierDays) && data.rewardTierDays >= 0 &&
@@ -584,6 +585,9 @@ service cloud.firestore {
              (!('rewardCompletionCertificate' in data) || data.rewardCompletionCertificate is bool) &&
              (!('rewardActivatedAtIso' in data) || data.rewardActivatedAtIso == null || (data.rewardActivatedAtIso is string && data.rewardActivatedAtIso.size() <= 64)) &&
              (!('rewardSuspendedReason' in data) || data.rewardSuspendedReason == null || (data.rewardSuspendedReason is string && data.rewardSuspendedReason.size() <= 240)) &&
+             (!('rewardDecidedBy' in data) || data.rewardDecidedBy == null || (data.rewardDecidedBy is string && data.rewardDecidedBy.size() <= 200)) &&
+             (!('rewardDecidedByName' in data) || data.rewardDecidedByName == null || (data.rewardDecidedByName is string && data.rewardDecidedByName.size() <= 120)) &&
+             (!('rewardDecidedAt' in data) || data.rewardDecidedAt == null || (data.rewardDecidedAt is string && data.rewardDecidedAt.size() <= 64)) &&
              (!('lastInstallmentPaidAtIso' in data) || data.lastInstallmentPaidAtIso == null || (data.lastInstallmentPaidAtIso is string && data.lastInstallmentPaidAtIso.size() <= 64)) &&
              (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 140)) &&
              (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt)) &&
@@ -676,19 +680,38 @@ service cloud.firestore {
                'limitIncreaseStatus', 'discountPercent', 'discountStatus', 'status', 'grantedAtIso'
              ]) &&
              data.keys().hasOnly([
-               'id', 'userId', 'userName', 'planId', 'planTitle', 'isFirstPlan',
-               'bracketWeeks', 'rewardTier', 'rewardTierDays', 'selectedOption',
+               'id', 'userId', 'userName', 'memberId', 'planId', 'planTitle', 'isFirstPlan',
+               'bracketWeeks', 'planWeeklyAmount', 'planDurationWeeks', 'planTargetAmount',
+               'firstInstallmentMethod', 'firstInstallmentAmount', 'balanceBefore', 'balanceAfter',
+               'accountNumber', 'transactionId', 'memoId', 'linkedTxId', 'linkedInstallmentId',
+               'paymentVerified', 'rewardTier', 'rewardTierDays', 'selectedOption',
                'limitIncreaseAmount', 'limitIncreaseStatus', 'limitActivatedAtIso',
                'limitExpiresAtIso', 'discountPercent', 'discountStatus', 'discountExpiresAtIso',
-               'profileBadge', 'completionCertificate', 'status', 'grantedAtIso', 'updatedAt'
+               'profileBadge', 'completionCertificate', 'subscriptionGrantedUntilIso',
+               'denialReason', 'decidedBy', 'decidedByName', 'decidedAt',
+               'status', 'grantedAtIso', 'createdAt', 'updatedAt'
              ]) &&
              data.id is string && data.id.size() > 0 && data.id.size() <= 120 &&
              data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+             (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 80)) &&
              data.planId is string && data.planId.size() > 0 && data.planId.size() <= 120 &&
              data.planTitle is string && data.planTitle.size() > 0 && data.planTitle.size() <= 100 &&
              data.isFirstPlan is bool &&
              isNumeric(data.bracketWeeks) &&
+             (!('planWeeklyAmount' in data) || (isNumeric(data.planWeeklyAmount) && data.planWeeklyAmount >= 0)) &&
+             (!('planDurationWeeks' in data) || (isNumeric(data.planDurationWeeks) && data.planDurationWeeks >= 4)) &&
+             (!('planTargetAmount' in data) || (isNumeric(data.planTargetAmount) && data.planTargetAmount >= 4)) &&
+             (!('firstInstallmentMethod' in data) || data.firstInstallmentMethod in ['Account Balance', 'Bkash', 'Nagad', 'Cash']) &&
+             (!('firstInstallmentAmount' in data) || (isNumeric(data.firstInstallmentAmount) && data.firstInstallmentAmount >= 0)) &&
+             (!('balanceBefore' in data) || isNumeric(data.balanceBefore)) &&
+             (!('balanceAfter' in data) || isNumeric(data.balanceAfter)) &&
+             (!('accountNumber' in data) || data.accountNumber == null || (data.accountNumber is string && data.accountNumber.size() <= 60)) &&
+             (!('transactionId' in data) || data.transactionId == null || (data.transactionId is string && data.transactionId.size() <= 100)) &&
+             (!('memoId' in data) || data.memoId == null || (data.memoId is string && data.memoId.size() <= 80)) &&
+             (!('linkedTxId' in data) || data.linkedTxId == null || (data.linkedTxId is string && data.linkedTxId.size() <= 120)) &&
+             (!('linkedInstallmentId' in data) || data.linkedInstallmentId == null || (data.linkedInstallmentId is string && data.linkedInstallmentId.size() <= 120)) &&
+             (!('paymentVerified' in data) || data.paymentVerified is bool) &&
              data.rewardTier in ['silver', 'gold'] &&
              isNumeric(data.rewardTierDays) && data.rewardTierDays >= 0 &&
              data.selectedOption in ['limit_increase', 'subscription_discount', 'both', 'none'] &&
@@ -701,8 +724,14 @@ service cloud.firestore {
              (!('discountExpiresAtIso' in data) || data.discountExpiresAtIso == null || (data.discountExpiresAtIso is string && data.discountExpiresAtIso.size() <= 64)) &&
              (!('profileBadge' in data) || data.profileBadge == null || (data.profileBadge is string && data.profileBadge.size() <= 80)) &&
              (!('completionCertificate' in data) || data.completionCertificate is bool) &&
-             data.status in ['locked', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
+             (!('subscriptionGrantedUntilIso' in data) || data.subscriptionGrantedUntilIso == null || (data.subscriptionGrantedUntilIso is string && data.subscriptionGrantedUntilIso.size() <= 64)) &&
+             (!('denialReason' in data) || data.denialReason == null || (data.denialReason is string && data.denialReason.size() <= 240)) &&
+             (!('decidedBy' in data) || data.decidedBy == null || (data.decidedBy is string && data.decidedBy.size() <= 200)) &&
+             (!('decidedByName' in data) || data.decidedByName == null || (data.decidedByName is string && data.decidedByName.size() <= 120)) &&
+             (!('decidedAt' in data) || data.decidedAt == null || (data.decidedAt is string && data.decidedAt.size() <= 64)) &&
+             data.status in ['locked', 'pending_verification', 'approved', 'denied', 'active', 'awaiting_choice', 'suspended', 'revoked', 'deferred_overdue', 'claimed', 'expired'] &&
              data.grantedAtIso is string && data.grantedAtIso.size() <= 64 &&
+             (!('createdAt' in data) || (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt))) &&
              (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
     }
 
@@ -718,9 +747,34 @@ service cloud.firestore {
                     ((!('role' in request.resource.data) || request.resource.data.role == 'member') || (request.resource.data.role == 'admin' && isAdmin()));
       allow update: if isAuthenticated() && isValidUser(request.resource.data) && (
         isAdmin() ||
-        (isOwner(userId) && 
-         (!('role' in request.resource.data) || request.resource.data.role == resource.data.role) && 
-         (!('status' in request.resource.data) || request.resource.data.status == resource.data.status)
+        (
+          isOwner(userId) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role', 'status', 'hasUsedFirstSavingsPlanBenefit', 'savingsProfileBadge',
+            'savingsLimitBonusAmount', 'savingsLimitBonusExpiresAt', 'savingsLimitBonusStatus',
+            'savingsDiscountPercent', 'savingsDiscountExpiresAt', 'savingsDiscountStatus'
+          ]) &&
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'subscriptionTier', 'subscriptionStatus', 'subscriptionExpiresAt', 'borrowingLimit'
+            ]) ||
+            (
+              request.resource.data.subscriptionTier == 'bronze' &&
+              request.resource.data.borrowingLimit <= 500 &&
+              (
+                !('subscriptionExpiresAt' in request.resource.data) ||
+                request.resource.data.subscriptionExpiresAt == '' ||
+                request.resource.data.subscriptionExpiresAt == null ||
+                (('subscriptionExpiresAt' in resource.data) && request.resource.data.subscriptionExpiresAt == resource.data.subscriptionExpiresAt)
+              )
+            ) ||
+            (
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                'subscriptionTier', 'subscriptionStatus', 'borrowingLimit'
+              ]) &&
+              (!('subscriptionExpiresAt' in resource.data) || resource.data.subscriptionExpiresAt == null || resource.data.subscriptionExpiresAt == '')
+            )
+          )
         ) ||
         (
           isOwner(userId) &&
@@ -1184,11 +1238,14 @@ service cloud.firestore {
           (!('fundsMovedToFlexible' in request.resource.data) || request.resource.data.fundsMovedToFlexible == false) &&
           (!('extraDepositsTotal' in request.resource.data) || request.resource.data.extraDepositsTotal == 0) &&
           request.resource.data.targetAmount == request.resource.data.weeklyAmount * request.resource.data.durationWeeks &&
+          request.resource.data.rewardStatus == 'pending_verification' &&
+          (!('rewardActivatedAtIso' in request.resource.data) || request.resource.data.rewardActivatedAtIso == null) &&
+          (!('rewardDecidedBy' in request.resource.data) || request.resource.data.rewardDecidedBy == null) &&
+          (!('rewardDecidedAt' in request.resource.data) || request.resource.data.rewardDecidedAt == null) &&
           (
             (
               request.resource.data.savedAmount == 0 &&
               request.resource.data.status == 'pending_first_deposit' &&
-              request.resource.data.rewardStatus == 'locked' &&
               (!('confirmedInstallmentsCount' in request.resource.data) || request.resource.data.confirmedInstallmentsCount == 0) &&
               (!('currentStreak' in request.resource.data) || request.resource.data.currentStreak == 0)
             ) ||
@@ -1199,20 +1256,7 @@ service cloud.firestore {
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount &&
-              (
-                (
-                  request.resource.data.isFirstPlan == false &&
-                  request.resource.data.rewardStatus == 'locked'
-                ) ||
-                (
-                  request.resource.data.isFirstPlan == true &&
-                  (!('hasUsedFirstSavingsPlanBenefit' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
-                   get(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFirstSavingsPlanBenefit != true) &&
-                  getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFirstSavingsPlanBenefit == true &&
-                  request.resource.data.rewardStatus in ['active', 'awaiting_choice', 'deferred_overdue']
-                )
-              )
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount
             )
           )
         )
@@ -1232,7 +1276,7 @@ service cloud.firestore {
           request.resource.data.rewardLimitAmount == resource.data.rewardLimitAmount &&
           request.resource.data.rewardDiscountPercent == resource.data.rewardDiscountPercent &&
           (
-            // Action 1: Instant payment or extra deposit from Flexible Balance
+            // Action 1: Instant payment or extra deposit from Flexible Balance (cannot self-approve rewards)
             (
               request.resource.data.savedAmount > resource.data.savedAmount &&
               request.resource.data.releasedAmount == resource.data.releasedAmount &&
@@ -1244,19 +1288,12 @@ service cloud.firestore {
               ) &&
               (
                 request.resource.data.rewardStatus == resource.data.rewardStatus ||
-                (resource.data.emergencyUnlockUsed == false && resource.data.rewardStatus == 'suspended' && request.resource.data.rewardStatus == 'active') ||
-                (
-                  resource.data.emergencyUnlockUsed == false &&
-                  resource.data.rewardStatus == 'locked' &&
-                  request.resource.data.rewardStatus in ['active', 'awaiting_choice', 'deferred_overdue'] &&
-                  (resource.data.isFirstPlan == true || request.resource.data.savedAmount >= request.resource.data.targetAmount)
-                )
+                (resource.data.rewardStatus == 'locked' && request.resource.data.rewardStatus == 'pending_verification')
               ) &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'savedAmount', 'status', 'confirmedInstallmentsCount', 'extraDepositsTotal',
                 'currentStreak', 'longestStreak', 'lastInstallmentPaidAtIso',
-                'completedAtIso', 'autoMoveAtIso', 'rewardStatus', 'rewardActivatedAtIso',
-                'rewardSuspendedReason', 'updatedAt'
+                'completedAtIso', 'autoMoveAtIso', 'rewardStatus', 'updatedAt'
               ]) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -1287,6 +1324,7 @@ service cloud.firestore {
               request.resource.data.fundsMovedToFlexible == true &&
               request.resource.data.status in ['completed', 'cancelled'] &&
               request.resource.data.releasedAmount == resource.data.savedAmount &&
+              (request.resource.data.rewardStatus == resource.data.rewardStatus || request.resource.data.rewardStatus == 'revoked') &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'status', 'fundsMovedToFlexible', 'fundsMovedAtIso', 'releasedAmount',
                 'cancelledAtIso', 'rewardStatus', 'rewardSuspendedReason', 'updatedAt'
@@ -1296,23 +1334,13 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (resource.data.savedAmount - resource.data.releasedAmount)
             ) ||
-            // Action 5: Claim / Select reward choice only when plan is funded/verified & eligible
-            (
-              resource.data.status in ['active', 'paused', 'completed'] &&
-              resource.data.savedAmount > 0 &&
-              resource.data.emergencyUnlockUsed == false &&
-              (resource.data.isFirstPlan == true || resource.data.savedAmount >= resource.data.targetAmount) &&
-              request.resource.data.rewardStatus in ['claimed', 'deferred_overdue'] &&
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'rewardStatus', 'rewardChoiceSelected', 'rewardActivatedAtIso', 'updatedAt'
-              ])
-            ) ||
-            // Action 6: Emergency OTP release updating releasedAmount atomically with Flexible Balance
+            // Action 5: Emergency OTP release updating releasedAmount atomically with Flexible Balance
             (
               resource.data.emergencyUnlockUsed == false &&
               request.resource.data.emergencyUnlockUsed == true &&
               request.resource.data.releasedAmount > resource.data.releasedAmount &&
               request.resource.data.releasedAmount <= resource.data.savedAmount &&
+              request.resource.data.rewardStatus == 'revoked' &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'releasedAmount', 'emergencyUnlockUsed', 'rewardStatus', 'rewardSuspendedReason',
                 'status', 'fundsMovedToFlexible', 'fundsMovedAtIso', 'updatedAt'
@@ -1445,28 +1473,26 @@ service cloud.firestore {
     match /savings_rewards/{rewardId} {
       allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
       allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create, update: if isAuthenticated() && hasValidSavingsReward(request.resource.data) && (
+      allow create: if isAuthenticated() && hasValidSavingsReward(request.resource.data) && (
         isAdmin() || (
           request.resource.data.userId == request.auth.uid &&
           request.resource.data.id == 'rew_' + request.resource.data.planId &&
           rewardId == request.resource.data.id &&
+          request.resource.data.status == 'pending_verification' &&
+          request.resource.data.limitIncreaseStatus == 'none' &&
+          request.resource.data.discountStatus == 'none' &&
+          (!('decidedBy' in request.resource.data) || request.resource.data.decidedBy == null) &&
+          (!('decidedAt' in request.resource.data) || request.resource.data.decidedAt == null) &&
+          (!('subscriptionGrantedUntilIso' in request.resource.data) || request.resource.data.subscriptionGrantedUntilIso == null) &&
           existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid &&
-          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.status in ['active', 'paused', 'completed'] &&
-          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.savedAmount > 0 &&
-          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.emergencyUnlockUsed == false &&
-          (
-            getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.isFirstPlan == true ||
-            getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.savedAmount >=
-              getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.targetAmount
-          ) &&
-          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardStatus == request.resource.data.status &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardStatus == 'pending_verification' &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTier == request.resource.data.rewardTier &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardBracketWeeks == request.resource.data.bracketWeeks &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTierDays == request.resource.data.rewardTierDays
         )
       );
-      allow delete: if isAdmin();
+      allow update, delete: if isAdmin() && (request.method == 'delete' || hasValidSavingsReward(request.resource.data));
     }
 
     match /test/{docId} {

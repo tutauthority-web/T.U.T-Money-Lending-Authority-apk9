@@ -30,6 +30,7 @@ import type {
 import type { UserProfile } from '../../App';
 import {
   evaluateSavingsPlanState,
+  formatRewardClaimLabel,
   getAllowedStricterModes,
   getWithdrawalModeMeta,
   MAX_PAUSE_WEEKS_PER_PLAN,
@@ -448,32 +449,94 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
           </div>
 
           {/* Loyalty Reward Status Card */}
-          <div className="rounded-2xl p-4 bg-gradient-to-r from-amber-500/15 via-[#181B2C] to-emerald-500/10 border border-amber-400/35 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/35 flex items-center justify-center text-amber-300">
-                  <Gift className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                    {bracket.label} Reward · Status: {plan.rewardStatus.replace('_', ' ')}
-                  </div>
-                  <div className="text-xs font-bold text-white">{bracket.summaryText}</div>
-                </div>
-              </div>
+          {(() => {
+            const rewardLabel = formatRewardClaimLabel({
+              rewardTier: plan.rewardTier,
+              rewardTierDays: plan.rewardTierDays,
+              discountPercent: plan.rewardDiscountPercent,
+              limitIncreaseAmount: plan.rewardLimitAmount,
+              choiceType: plan.rewardChoiceType,
+              profileBadge: plan.rewardProfileBadge
+            });
+            const isPendingVerify = plan.rewardStatus === 'pending_verification';
+            const isApproved =
+              plan.rewardStatus === 'approved' ||
+              plan.rewardStatus === 'active' ||
+              plan.rewardStatus === 'claimed';
+            const isDenied = plan.rewardStatus === 'denied';
 
-              {(plan.rewardStatus === 'awaiting_choice' || plan.rewardStatus === 'deferred_overdue') && (
-                <button
-                  type="button"
-                  onClick={onOpenRewardChoice}
-                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
-                >
-                  {plan.rewardStatus === 'awaiting_choice' ? 'Choose' : 'Activate'}
-                </button>
-              )}
-            </div>
-            <p className="text-[10px] text-slate-400">{SHARIAH_REWARD_DISCLAIMER}</p>
-          </div>
+            return (
+              <div
+                className={`rounded-2xl p-4 border space-y-2 ${
+                  isDenied
+                    ? 'bg-rose-500/10 border-rose-400/30'
+                    : isApproved
+                    ? 'bg-gradient-to-r from-emerald-500/15 via-[#111C33] to-amber-500/10 border-emerald-400/35'
+                    : 'bg-gradient-to-r from-amber-500/15 via-[#181B2C] to-emerald-500/10 border-amber-400/35'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                        isDenied
+                          ? 'bg-rose-500/20 border-rose-400/35 text-rose-300'
+                          : isApproved
+                          ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-300'
+                          : 'bg-amber-400/20 border-amber-300/35 text-amber-300'
+                      }`}
+                    >
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          isDenied
+                            ? 'text-rose-300'
+                            : isApproved
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {isPendingVerify
+                          ? 'পুরস্কার যাচাই চলছে'
+                          : isApproved
+                          ? 'পুরস্কার অনুমোদিত হয়েছে'
+                          : isDenied
+                          ? 'পুরস্কার অনুমোদিত হয়নি'
+                          : `${bracket.label} Reward · ${plan.rewardStatus.replace('_', ' ')}`}
+                      </div>
+                      <div className="text-xs font-bold text-white">{rewardLabel}</div>
+                    </div>
+                  </div>
+
+                  {(plan.rewardStatus === 'awaiting_choice' || plan.rewardStatus === 'deferred_overdue') && (
+                    <button
+                      type="button"
+                      onClick={onOpenRewardChoice}
+                      className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+                    >
+                      {plan.rewardStatus === 'awaiting_choice' ? 'Choose' : 'Activate'}
+                    </button>
+                  )}
+                </div>
+
+                {isPendingVerify && (
+                  <p className="text-[11px] text-amber-200/90">
+                    Not granted yet · No tier change until Admin verification completes.
+                  </p>
+                )}
+
+                {isDenied && (
+                  <p className="text-[11px] text-rose-200/90">
+                    {plan.rewardSuspendedReason || 'Denied after Admin verification.'} Your savings plan and balance remain active and safe.
+                  </p>
+                )}
+
+                <p className="text-[10px] text-slate-400">{SHARIAH_REWARD_DISCLAIMER}</p>
+              </div>
+            );
+          })()}
 
           {/* Pause Controls */}
           {plan.status !== 'cancelled' && !evalState.isTargetReached && !plan.fundsMovedToFlexible && (

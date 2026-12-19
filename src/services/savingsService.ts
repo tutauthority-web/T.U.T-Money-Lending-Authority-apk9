@@ -13,6 +13,7 @@ import type {
   SavingsEmergencyRequest,
   SavingsInstallmentMethod,
   SavingsPlan,
+  SavingsRewardGrant,
   WithdrawalMode
 } from '../types/savings';
 import type { UserProfile } from '../App';
@@ -23,6 +24,7 @@ import {
   canStrengthenWithdrawalMode,
   computeExtendedSubscriptionExpiry,
   EMERGENCY_MAX_WRONG_ATTEMPTS,
+  formatRewardClaimLabel,
   getDefaultRewardChoiceForBracket,
   getMinWeeklyAmountForPlan,
   MAX_ACTIVE_SAVINGS_PLANS,
@@ -189,60 +191,20 @@ export async function createSavingsPlan(
         );
       }
 
-      let rewardStatus: SavingsPlan['rewardStatus'] = 'locked';
-      let rewardActivatedAtIso: string | null = null;
+      const balanceBefore = roundMoney(liveDeposit);
+      const balanceAfter = payFromBalance ? roundMoney(liveDeposit - cleanWeekly) : balanceBefore;
+
+      // Rewards ALWAYS start as pending_verification; only Admin may approve & grant tier/benefits.
+      const rewardStatus: SavingsPlan['rewardStatus'] = 'pending_verification';
+      const rewardActivatedAtIso: string | null = null;
       const defaultChoice = getDefaultRewardChoiceForBracket(bracket);
 
-      const userUpdates: Record<string, any> = {
-        updatedAt: serverTimestamp()
-      };
-
       if (payFromBalance) {
-        userUpdates.totalDeposit = roundMoney(liveDeposit - cleanWeekly);
-        if (isFirstPlan) {
-          userUpdates.hasUsedFirstSavingsPlanBenefit = true;
-          const { newTier, newExpiresAtIso } = computeExtendedSubscriptionExpiry({
-            currentTier: liveUser.subscriptionTier,
-            currentStatus: liveUser.subscriptionStatus,
-            currentExpiresAt: liveUser.subscriptionExpiresAt,
-            rewardTier: bracket.tier,
-            rewardDays: bracket.tierDays,
-            now
-          });
-          const tierBaseLimit = newTier === 'gold' ? 2500 : 1500;
-          userUpdates.subscriptionTier = newTier;
-          userUpdates.subscriptionStatus = 'active';
-          userUpdates.subscriptionExpiresAt = newExpiresAtIso;
-          userUpdates.borrowingLimit = Math.max(Number(liveUser.borrowingLimit || 0), tierBaseLimit);
-          if (bracket.profileBadge) {
-            userUpdates.savingsProfileBadge = bracket.profileBadge;
-          }
-
-          rewardActivatedAtIso = nowIso;
-          if (bracket.optionType === 'or_choice') {
-            rewardStatus = 'awaiting_choice';
-          } else {
-            rewardStatus = 'active';
-            if (bracket.discountPercent > 0) {
-              userUpdates.savingsDiscountPercent = bracket.discountPercent;
-              userUpdates.savingsDiscountExpiresAt = addDaysIso(nowIso, bracket.discountExpiryDays || 60);
-              userUpdates.savingsDiscountStatus = 'available';
-            }
-            if (bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both') {
-              if (hasOverdueLoan) {
-                rewardStatus = 'deferred_overdue';
-                userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-                userUpdates.savingsLimitBonusStatus = 'deferred_overdue';
-              } else {
-                userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-                userUpdates.savingsLimitBonusExpiresAt = addDaysIso(nowIso, bracket.limitIncreaseDays || 30);
-                userUpdates.savingsLimitBonusStatus = 'active';
-              }
-            }
-          }
-        }
         traceStage(`users/${user.uid}`);
-        t.update(userRef, userUpdates);
+        t.update(userRef, {
+          totalDeposit: balanceAfter,
+          updatedAt: serverTimestamp()
+        });
       }
 
       finalRewardStatus = rewardStatus;
@@ -354,45 +316,43 @@ export async function createSavingsPlan(
       traceStage(`transactions/${txId}`);
       t.set(txRef, txDoc);
 
-      if (payFromBalance && isFirstPlan) {
-        traceStage(`savings_rewards/rew_${planId}`);
-        t.set(rewardRef, {
-          id: `rew_${planId}`,
-          userId: user.uid,
-          userName: cleanUserName,
-          planId,
-          planTitle: cleanTitle,
-          isFirstPlan: true,
-          bracketWeeks: bracket.bracketWeeks,
-          rewardTier: bracket.tier,
-          rewardTierDays: bracket.tierDays,
-          selectedOption: bracket.optionType === 'both' ? 'both' : 'none',
-          limitIncreaseAmount: bracket.limitIncreaseAmount,
-          limitIncreaseStatus:
-            bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both'
-              ? hasOverdueLoan
-                ? 'deferred_overdue'
-                : 'active'
-              : 'none',
-          limitActivatedAtIso:
-            bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both' && !hasOverdueLoan ? nowIso : null,
-          limitExpiresAtIso:
-            bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both' && !hasOverdueLoan
-              ? addDaysIso(nowIso, bracket.limitIncreaseDays || 30)
-              : null,
-          discountPercent: bracket.discountPercent,
-          discountStatus: bracket.discountPercent > 0 && bracket.optionType !== 'or_choice' ? 'available' : 'none',
-          discountExpiresAtIso:
-            bracket.discountPercent > 0 && bracket.optionType !== 'or_choice'
-              ? addDaysIso(nowIso, bracket.discountExpiryDays || 60)
-              : null,
-          profileBadge: bracket.profileBadge || null,
-          completionCertificate: Boolean(bracket.completionCertificate),
-          status: rewardStatus,
-          grantedAtIso: nowIso,
-          updatedAt: nowIso
-        });
-      }
+      const rewardClaimDoc: Record<string, any> = {
+        id: `rew_${planId}`,
+        userId: user.uid,
+        userName: cleanUserName,
+        ...(cleanMemberId ? { memberId: cleanMemberId } : {}),
+        planId,
+        planTitle: cleanTitle,
+        isFirstPlan,
+        bracketWeeks: bracket.bracketWeeks,
+        planWeeklyAmount: cleanWeekly,
+        planDurationWeeks: cleanWeeks,
+        planTargetAmount: targetAmount,
+        firstInstallmentMethod: firstDepositMethod,
+        firstInstallmentAmount: cleanWeekly,
+        ...(payFromBalance ? { balanceBefore, balanceAfter } : {}),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        ...(cleanTransactionId ? { transactionId: cleanTransactionId } : {}),
+        memoId,
+        linkedTxId: txId,
+        linkedInstallmentId: instId,
+        paymentVerified: payFromBalance,
+        rewardTier: bracket.tier,
+        rewardTierDays: bracket.tierDays,
+        selectedOption: defaultChoice,
+        limitIncreaseAmount: bracket.limitIncreaseAmount,
+        limitIncreaseStatus: 'none',
+        discountPercent: bracket.discountPercent,
+        discountStatus: 'none',
+        profileBadge: bracket.profileBadge || null,
+        completionCertificate: Boolean(bracket.completionCertificate),
+        status: 'pending_verification',
+        grantedAtIso: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      traceStage(`savings_rewards/rew_${planId}`);
+      t.set(rewardRef, rewardClaimDoc);
 
       traceStage(`audit_logs/${auditRef.id}`);
       t.set(auditRef, {
@@ -400,7 +360,7 @@ export async function createSavingsPlan(
         actorEmail: cleanUserEmail || 'member@tut.org',
         actorName: cleanUserName,
         action: 'SAVINGS_PLAN_CREATED',
-        details: `Created Amanah Goal "${cleanTitle}" (${cleanWeeks}w x ৳${cleanWeekly} = ৳${targetAmount}) via ${firstDepositMethod}.`,
+        details: `Created Amanah Goal "${cleanTitle}" (${cleanWeeks}w x ৳${cleanWeekly} = ৳${targetAmount}) via ${firstDepositMethod}. Reward claim rew_${planId} pending verification.`,
         severity: 'info'
       });
     });
@@ -451,7 +411,6 @@ export async function paySavingsInstallmentWithBalance(
   const txId = `tx_sav_${Date.now().toString(36)}_${makeShortCode(4).toLowerCase()}`;
   const instRef = doc(db, 'savings_installments', instId);
   const txRef = doc(db, 'transactions', txId);
-  const rewardRef = doc(db, 'savings_rewards', `rew_${params.plan.id}`);
   const memoId = `TUT-SAV-${Math.floor(100000 + Math.random() * 900000)}`;
 
   let newSavedAmount = 0;
@@ -460,10 +419,9 @@ export async function paySavingsInstallmentWithBalance(
 
   try {
     await runTransaction(db, async (t) => {
-      const [userSnap, planSnap, rewSnap] = await Promise.all([
+      const [userSnap, planSnap] = await Promise.all([
         t.get(userRef),
-        t.get(planRef),
-        t.get(rewardRef)
+        t.get(planRef)
       ]);
       if (!userSnap.exists() || !planSnap.exists()) {
         throw new Error('Plan or account record not found.');
@@ -482,7 +440,6 @@ export async function paySavingsInstallmentWithBalance(
 
       newSavedAmount = roundMoney((Number(livePlan.savedAmount) || 0) + cleanAmt);
       completedNow = newSavedAmount >= Number(livePlan.targetAmount || 0) && !livePlan.fundsMovedToFlexible;
-      const isDurationElapsed = now.getTime() >= new Date(livePlan.currentEndDateIso).getTime();
 
       const planUpdates: Record<string, any> = {
         savedAmount: newSavedAmount,
@@ -509,96 +466,15 @@ export async function paySavingsInstallmentWithBalance(
         planUpdates.autoMoveAtIso = addDaysIso(nowIso, AUTO_MOVE_COMPLETED_DAYS);
       }
 
-      if (livePlan.rewardStatus === 'suspended' && !livePlan.emergencyUnlockUsed) {
-        planUpdates.rewardStatus = 'active';
-        planUpdates.rewardSuspendedReason = null;
+      // Members NEVER self-grant tiers or approved reward statuses; keep existing rewardStatus unless transitioning legacy 'locked' to pending_verification
+      if (livePlan.rewardStatus === 'locked' && !livePlan.emergencyUnlockUsed) {
+        planUpdates.rewardStatus = 'pending_verification';
       }
 
       const userUpdates: Record<string, any> = {
         totalDeposit: roundMoney(liveDeposit - cleanAmt),
         updatedAt: serverTimestamp()
       };
-
-      const bracket = resolveRewardBracket(livePlan.durationWeeks);
-      const shouldActivateFirst =
-        livePlan.isFirstPlan && livePlan.rewardStatus === 'locked' && !livePlan.emergencyUnlockUsed;
-      const shouldUnlockSecond =
-        !livePlan.isFirstPlan &&
-        livePlan.rewardStatus === 'locked' &&
-        !livePlan.emergencyUnlockUsed &&
-        completedNow &&
-        isDurationElapsed;
-
-      if (shouldActivateFirst || shouldUnlockSecond) {
-        rewardUnlockedNow = true;
-        const { newTier, newExpiresAtIso } = computeExtendedSubscriptionExpiry({
-          currentTier: liveUser.subscriptionTier,
-          currentStatus: liveUser.subscriptionStatus,
-          currentExpiresAt: liveUser.subscriptionExpiresAt,
-          rewardTier: bracket.tier,
-          rewardDays: bracket.tierDays,
-          now
-        });
-        const tierBaseLimit = newTier === 'gold' ? 2500 : 1500;
-        userUpdates.subscriptionTier = newTier;
-        userUpdates.subscriptionStatus = 'active';
-        userUpdates.subscriptionExpiresAt = newExpiresAtIso;
-        userUpdates.borrowingLimit = Math.max(Number(liveUser.borrowingLimit || 0), tierBaseLimit);
-        userUpdates.hasUsedFirstSavingsPlanBenefit = true;
-        if (bracket.profileBadge) userUpdates.savingsProfileBadge = bracket.profileBadge;
-
-        planUpdates.rewardActivatedAtIso = nowIso;
-        if (bracket.optionType === 'or_choice') {
-          planUpdates.rewardStatus = 'awaiting_choice';
-        } else {
-          planUpdates.rewardStatus = 'active';
-          if (bracket.discountPercent > 0) {
-            userUpdates.savingsDiscountPercent = bracket.discountPercent;
-            userUpdates.savingsDiscountExpiresAt = addDaysIso(nowIso, bracket.discountExpiryDays || 60);
-            userUpdates.savingsDiscountStatus = 'available';
-          }
-          if (bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both') {
-            if (params.hasOverdueLoan) {
-              planUpdates.rewardStatus = 'deferred_overdue';
-              userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-              userUpdates.savingsLimitBonusStatus = 'deferred_overdue';
-            } else {
-              userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-              userUpdates.savingsLimitBonusExpiresAt = addDaysIso(nowIso, bracket.limitIncreaseDays || 30);
-              userUpdates.savingsLimitBonusStatus = 'active';
-            }
-          }
-        }
-
-        const rewardDoc = {
-          id: `rew_${livePlan.id}`,
-          userId: params.user.uid,
-          userName: liveUser.name || 'Member',
-          planId: livePlan.id,
-          planTitle: livePlan.title,
-          isFirstPlan: livePlan.isFirstPlan,
-          bracketWeeks: bracket.bracketWeeks,
-          rewardTier: bracket.tier,
-          rewardTierDays: bracket.tierDays,
-          selectedOption: bracket.optionType === 'both' ? 'both' : 'none',
-          limitIncreaseAmount: bracket.limitIncreaseAmount,
-          limitIncreaseStatus:
-            bracket.limitIncreaseAmount > 0 && bracket.optionType === 'both'
-              ? params.hasOverdueLoan
-                ? 'deferred_overdue'
-                : 'active'
-              : 'none',
-          discountPercent: bracket.discountPercent,
-          discountStatus: bracket.discountPercent > 0 && bracket.optionType !== 'or_choice' ? 'available' : 'none',
-          profileBadge: bracket.profileBadge || null,
-          completionCertificate: bracket.completionCertificate,
-          status: planUpdates.rewardStatus,
-          grantedAtIso: nowIso,
-          updatedAt: nowIso
-        };
-        if (rewSnap.exists()) t.update(rewardRef, rewardDoc);
-        else t.set(rewardRef, rewardDoc);
-      }
 
       t.update(userRef, userUpdates);
       t.update(planRef, planUpdates);
@@ -834,13 +710,8 @@ export async function cancelSavingsPlan(
 
       const userUpdates: Record<string, any> = {
         totalDeposit: nextFlexible,
-        hasUsedFirstSavingsPlanBenefit: true,
         updatedAt: serverTimestamp()
       };
-      if (livePlan.isFirstPlan && liveUser.savingsLimitBonusStatus === 'active') {
-        userUpdates.savingsLimitBonusAmount = 0;
-        userUpdates.savingsLimitBonusStatus = 'revoked';
-      }
 
       t.update(userRef, userUpdates);
       t.update(planRef, {
@@ -1383,4 +1254,325 @@ export async function verifyEmergencyOtpViaApi(
     throw new Error(data?.error || 'Invalid or expired unlock code.');
   }
   return data;
+}
+
+export async function adminApproveSavingsReward(
+  db: Firestore,
+  params: {
+    claim: SavingsRewardGrant;
+    adminEmail: string;
+    adminName: string;
+    hasOverdueLoan: boolean;
+    selectedChoice?: 'limit_increase' | 'subscription_discount';
+  }
+): Promise<{
+  rewardLabel: string;
+  newTier: 'silver' | 'gold';
+  newExpiresAtIso: string;
+  planTitle: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  memberId: string;
+}> {
+  const { claim, adminEmail, adminName, hasOverdueLoan, selectedChoice } = params;
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const rewardRef = doc(db, 'savings_rewards', claim.id);
+  const planRef = doc(db, 'savings_plans', claim.planId);
+  const userRef = doc(db, 'users', claim.userId);
+  const auditRef = doc(collection(db, 'audit_logs'));
+
+  let resultPayload: {
+    rewardLabel: string;
+    newTier: 'silver' | 'gold';
+    newExpiresAtIso: string;
+    planTitle: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
+    memberId: string;
+  } | null = null;
+
+  try {
+    await runTransaction(db, async (t) => {
+      const [rewardSnap, planSnap, userSnap] = await Promise.all([
+        t.get(rewardRef),
+        t.get(planRef),
+        t.get(userRef)
+      ]);
+
+      if (!rewardSnap.exists() || !planSnap.exists() || !userSnap.exists()) {
+        throw new Error('Reward claim, plan, or member record not found.');
+      }
+
+      const liveReward = rewardSnap.data() as SavingsRewardGrant;
+      const livePlan = planSnap.data() as SavingsPlan;
+      const liveUser = userSnap.data() as UserProfile;
+
+      if (liveReward.status !== 'pending_verification') {
+        throw new Error(`Reward claim has already been processed (${liveReward.status}).`);
+      }
+      if (livePlan.status === 'pending_first_deposit') {
+        throw new Error('Verify the Week 1 external payment before approving this reward.');
+      }
+      if (livePlan.status === 'cancelled' || livePlan.emergencyUnlockUsed) {
+        throw new Error('This savings plan was cancelled or had an emergency unlock; reward cannot be approved.');
+      }
+
+      const bracket = resolveRewardBracket(livePlan.durationWeeks);
+      const { newTier, newExpiresAtIso } = computeExtendedSubscriptionExpiry({
+        currentTier: liveUser.subscriptionTier,
+        currentStatus: liveUser.subscriptionStatus,
+        currentExpiresAt: liveUser.subscriptionExpiresAt,
+        rewardTier: bracket.tier,
+        rewardDays: bracket.tierDays,
+        now
+      });
+
+      const resolvedChoice: RewardChoiceSelection =
+        bracket.optionType === 'both'
+          ? 'both'
+          : bracket.optionType === 'or_choice'
+          ? selectedChoice === 'limit_increase' || selectedChoice === 'subscription_discount'
+            ? selectedChoice
+            : hasOverdueLoan
+            ? 'subscription_discount'
+            : 'subscription_discount'
+          : bracket.discountPercent > 0
+          ? 'subscription_discount'
+          : 'none';
+
+      const tierBaseLimit = newTier === 'gold' ? 2500 : 1500;
+      const userUpdates: Record<string, any> = {
+        subscriptionTier: newTier,
+        subscriptionStatus: 'active',
+        subscriptionExpiresAt: newExpiresAtIso,
+        borrowingLimit: Math.max(Number(liveUser.borrowingLimit || 0), tierBaseLimit),
+        hasUsedFirstSavingsPlanBenefit: true,
+        updatedAt: serverTimestamp()
+      };
+
+      if (bracket.profileBadge) {
+        userUpdates.savingsProfileBadge = bracket.profileBadge;
+      }
+
+      const applyDiscount =
+        bracket.discountPercent > 0 &&
+        (bracket.optionType !== 'or_choice' || resolvedChoice === 'subscription_discount');
+
+      const applyLimit =
+        bracket.limitIncreaseAmount > 0 &&
+        (bracket.optionType === 'both' || resolvedChoice === 'limit_increase');
+
+      let discountStatus: 'none' | 'available' = 'none';
+      let discountExpiresAtIso: string | null = null;
+      if (applyDiscount) {
+        discountStatus = 'available';
+        discountExpiresAtIso = addDaysIso(nowIso, bracket.discountExpiryDays || 60);
+        userUpdates.savingsDiscountPercent = bracket.discountPercent;
+        userUpdates.savingsDiscountExpiresAt = discountExpiresAtIso;
+        userUpdates.savingsDiscountStatus = 'available';
+      }
+
+      let limitIncreaseStatus: 'none' | 'active' | 'deferred_overdue' = 'none';
+      let limitActivatedAtIso: string | null = null;
+      let limitExpiresAtIso: string | null = null;
+      if (applyLimit) {
+        if (hasOverdueLoan) {
+          limitIncreaseStatus = 'deferred_overdue';
+          userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
+          userUpdates.savingsLimitBonusStatus = 'deferred_overdue';
+        } else {
+          limitIncreaseStatus = 'active';
+          limitActivatedAtIso = nowIso;
+          limitExpiresAtIso = addDaysIso(nowIso, bracket.limitIncreaseDays || 30);
+          userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
+          userUpdates.savingsLimitBonusExpiresAt = limitExpiresAtIso;
+          userUpdates.savingsLimitBonusStatus = 'active';
+        }
+      }
+
+      t.update(userRef, userUpdates);
+      t.update(planRef, {
+        rewardStatus: 'approved',
+        rewardActivatedAtIso: nowIso,
+        rewardChoiceSelected: resolvedChoice,
+        rewardSuspendedReason: null,
+        rewardDecidedBy: adminEmail,
+        rewardDecidedByName: adminName,
+        rewardDecidedAt: nowIso,
+        updatedAt: nowIso
+      });
+      t.update(rewardRef, {
+        status: 'approved',
+        paymentVerified: true,
+        selectedOption: resolvedChoice,
+        limitIncreaseStatus,
+        limitActivatedAtIso,
+        limitExpiresAtIso,
+        discountStatus,
+        discountExpiresAtIso,
+        subscriptionGrantedUntilIso: newExpiresAtIso,
+        decidedBy: adminEmail,
+        decidedByName: adminName,
+        decidedAt: nowIso,
+        grantedAtIso: nowIso,
+        updatedAt: nowIso
+      });
+
+      const rewardLabel = formatRewardClaimLabel({
+        rewardTier: bracket.tier,
+        rewardTierDays: bracket.tierDays,
+        discountPercent: applyDiscount ? bracket.discountPercent : 0,
+        limitIncreaseAmount: applyLimit ? bracket.limitIncreaseAmount : 0,
+        profileBadge: bracket.profileBadge || null
+      });
+
+      t.set(auditRef, {
+        timestamp: serverTimestamp(),
+        actorEmail: adminEmail,
+        actorName: adminName || 'Administrator',
+        action: 'SAVINGS_REWARD_APPROVED',
+        details: `Approved reward "${rewardLabel}" for ${liveUser.name || 'Member'} on plan "${livePlan.title}" (${claim.id}). Tier valid until ${newExpiresAtIso}.`,
+        severity: 'info'
+      });
+
+      resultPayload = {
+        rewardLabel,
+        newTier,
+        newExpiresAtIso,
+        planTitle: livePlan.title,
+        userId: livePlan.userId,
+        userName: liveUser.name || claim.userName || 'Member',
+        userEmail: liveUser.email || '',
+        memberId: liveUser.memberId || ''
+      };
+    });
+
+    if (!resultPayload) {
+      throw new Error('Reward approval did not complete.');
+    }
+    return resultPayload;
+  } catch (err) {
+    return logSavingsFirestoreError(err, 'update', `savings_rewards/${claim.id}`);
+  }
+}
+
+export async function adminDenySavingsReward(
+  db: Firestore,
+  params: {
+    claim: SavingsRewardGrant;
+    adminEmail: string;
+    adminName: string;
+    reason: string;
+  }
+): Promise<{
+  rewardLabel: string;
+  planTitle: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  memberId: string;
+  cleanReason: string;
+}> {
+  const cleanReason = params.reason.trim().slice(0, 240);
+  if (!cleanReason) {
+    throw new Error('A denial reason is required.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const rewardRef = doc(db, 'savings_rewards', params.claim.id);
+  const planRef = doc(db, 'savings_plans', params.claim.planId);
+  const userRef = doc(db, 'users', params.claim.userId);
+  const auditRef = doc(collection(db, 'audit_logs'));
+
+  let resultPayload: {
+    rewardLabel: string;
+    planTitle: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
+    memberId: string;
+    cleanReason: string;
+  } | null = null;
+
+  try {
+    await runTransaction(db, async (t) => {
+      const [rewardSnap, planSnap, userSnap] = await Promise.all([
+        t.get(rewardRef),
+        t.get(planRef),
+        t.get(userRef)
+      ]);
+
+      if (!rewardSnap.exists() || !planSnap.exists()) {
+        throw new Error('Reward claim or savings plan not found.');
+      }
+
+      const liveReward = rewardSnap.data() as SavingsRewardGrant;
+      const livePlan = planSnap.data() as SavingsPlan;
+      const liveUser = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+
+      if (liveReward.status !== 'pending_verification') {
+        throw new Error(`Reward claim has already been processed (${liveReward.status}).`);
+      }
+
+      // Denying the reward NEVER cancels the savings plan or refunds deposits.
+      t.update(planRef, {
+        rewardStatus: 'denied',
+        rewardSuspendedReason: cleanReason,
+        rewardDecidedBy: params.adminEmail,
+        rewardDecidedByName: params.adminName,
+        rewardDecidedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      t.update(rewardRef, {
+        status: 'denied',
+        denialReason: cleanReason,
+        limitIncreaseStatus: 'none',
+        discountStatus: 'none',
+        decidedBy: params.adminEmail,
+        decidedByName: params.adminName,
+        decidedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      const rewardLabel = formatRewardClaimLabel({
+        rewardTier: liveReward.rewardTier,
+        rewardTierDays: liveReward.rewardTierDays,
+        discountPercent: liveReward.discountPercent,
+        limitIncreaseAmount: liveReward.limitIncreaseAmount,
+        choiceType: livePlan.rewardChoiceType,
+        profileBadge: liveReward.profileBadge || null
+      });
+
+      t.set(auditRef, {
+        timestamp: serverTimestamp(),
+        actorEmail: params.adminEmail,
+        actorName: params.adminName || 'Administrator',
+        action: 'SAVINGS_REWARD_DENIED',
+        details: `Denied reward "${rewardLabel}" for ${livePlan.userName || params.claim.userName || 'Member'} on plan "${livePlan.title}". Reason: ${cleanReason}. Savings plan remains active.`,
+        severity: 'warning'
+      });
+
+      resultPayload = {
+        rewardLabel,
+        planTitle: livePlan.title,
+        userId: livePlan.userId,
+        userName: liveUser?.name || livePlan.userName || params.claim.userName || 'Member',
+        userEmail: liveUser?.email || livePlan.userEmail || '',
+        memberId: liveUser?.memberId || livePlan.memberId || '',
+        cleanReason
+      };
+    });
+
+    if (!resultPayload) {
+      throw new Error('Reward denial did not complete.');
+    }
+    return resultPayload;
+  } catch (err) {
+    return logSavingsFirestoreError(err, 'update', `savings_rewards/${params.claim.id}`);
+  }
 }
