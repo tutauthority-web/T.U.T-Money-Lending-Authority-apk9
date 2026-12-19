@@ -760,19 +760,13 @@ service cloud.firestore {
             ]) ||
             (
               request.resource.data.subscriptionTier == 'bronze' &&
-              request.resource.data.borrowingLimit <= 500 &&
+              (!('borrowingLimit' in request.resource.data) || request.resource.data.borrowingLimit <= 500) &&
               (
                 !('subscriptionExpiresAt' in request.resource.data) ||
                 request.resource.data.subscriptionExpiresAt == '' ||
                 request.resource.data.subscriptionExpiresAt == null ||
                 (('subscriptionExpiresAt' in resource.data) && request.resource.data.subscriptionExpiresAt == resource.data.subscriptionExpiresAt)
               )
-            ) ||
-            (
-              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                'subscriptionTier', 'subscriptionStatus', 'borrowingLimit'
-              ]) &&
-              (!('subscriptionExpiresAt' in resource.data) || resource.data.subscriptionExpiresAt == null || resource.data.subscriptionExpiresAt == '')
             )
           )
         ) ||
