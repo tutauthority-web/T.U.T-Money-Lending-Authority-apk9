@@ -102,9 +102,12 @@ self.addEventListener('fetch', (event) => {
 
   const pathname = url.pathname;
 
-  // Never cache dynamic backend APIs, service worker scripts, version metadata, or manifest
+  // Never cache dynamic backend APIs, Vite dev-server modules, service worker scripts, version metadata, or manifest
   if (
     pathname.startsWith('/api/') ||
+    pathname.startsWith('/@') ||
+    pathname.startsWith('/node_modules/') ||
+    pathname.startsWith('/src/') ||
     pathname === '/firebase-messaging-sw.js' ||
     pathname === '/sw.js' ||
     pathname === '/manifest.json' ||

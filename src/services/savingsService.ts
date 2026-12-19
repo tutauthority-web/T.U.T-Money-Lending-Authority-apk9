@@ -35,12 +35,19 @@ function roundMoney(v: number): number {
   return Math.round((Number(v) || 0) * 100) / 100;
 }
 
-function logSavingsFirestoreError(error: unknown, operation: string, path: string): never {
+function logSavingsFirestoreError(
+  error: unknown,
+  operation: string,
+  path: string,
+  attemptedWrites?: string[]
+): never {
   const auth = getAuth();
   const detail = {
     error: error instanceof Error ? error.message : String(error),
+    code: (error as any)?.code || null,
     operationType: operation,
     path,
+    attemptedWrites: attemptedWrites || [path],
     userId: auth.currentUser?.uid || null
   };
   console.error('[Savings Firestore Error]:', JSON.stringify(detail));
@@ -126,9 +133,11 @@ export async function createSavingsPlan(
     );
   }
 
-  if (firstDepositMethod !== 'Account Balance') {
-    if (!accountNumber.trim() || !transactionId.trim()) {
-      throw new Error('Sender account number and Transaction ID / reference are required for external payment.');
+  const cleanAccountNumber = accountNumber.trim().slice(0, 60);
+  const cleanTransactionId = transactionId.trim().slice(0, 100);
+  if (firstDepositMethod === 'Bkash' || firstDepositMethod === 'Nagad') {
+    if (!cleanAccountNumber || !cleanTransactionId) {
+      throw new Error('Sender account number and Transaction ID are required for bKash/Nagad payment.');
     }
   }
 
@@ -153,9 +162,19 @@ export async function createSavingsPlan(
 
   const payFromBalance = firstDepositMethod === 'Account Balance';
   let finalRewardStatus: SavingsPlan['rewardStatus'] = 'locked';
+  let lastAttemptedPath = `savings_plans/${planId}`;
+  const attemptedWrites: string[] = [];
+
+  const traceStage = (path: string) => {
+    lastAttemptedPath = path;
+    attemptedWrites.push(path);
+    console.info('[Savings Trace] Write queued:', path);
+  };
 
   try {
     await runTransaction(db, async (t) => {
+      attemptedWrites.length = 0;
+      lastAttemptedPath = `users/${user.uid}`;
       const userSnap = await t.get(userRef);
       if (!userSnap.exists()) {
         throw new Error('Member profile not found.');
@@ -222,20 +241,26 @@ export async function createSavingsPlan(
             }
           }
         }
+        traceStage(`users/${user.uid}`);
         t.update(userRef, userUpdates);
       }
 
       finalRewardStatus = rewardStatus;
 
+      const cleanTitle = (title.trim() || 'Amanah Goal').slice(0, 100);
+      const cleanUserName = String(liveUser.name || user.name || 'Member').trim().slice(0, 120) || 'Member';
+      const cleanUserEmail = String(liveUser.email || user.email || '').trim().slice(0, 160);
+      const cleanMemberId = String(liveUser.memberId || user.memberId || '').trim().slice(0, 80);
+
       const newPlan: SavingsPlan = {
         id: planId,
         userId: user.uid,
-        userName: liveUser.name || user.name || 'Member',
-        userEmail: liveUser.email || user.email || '',
-        memberId: liveUser.memberId || user.memberId || '',
-        goalType,
-        title: title.trim().slice(0, 100),
-        iconKey,
+        userName: cleanUserName,
+        userEmail: cleanUserEmail,
+        memberId: cleanMemberId,
+        goalType: String(goalType || 'custom').slice(0, 60),
+        title: cleanTitle,
+        iconKey: String(iconKey || 'target').slice(0, 40),
         weeklyAmount: cleanWeekly,
         durationWeeks: cleanWeeks,
         targetAmount,
@@ -272,8 +297,8 @@ export async function createSavingsPlan(
         rewardChoiceSelected: defaultChoice,
         rewardLimitAmount: bracket.limitIncreaseAmount,
         rewardDiscountPercent: bracket.discountPercent,
-        rewardProfileBadge: bracket.profileBadge || undefined,
-        rewardCompletionCertificate: bracket.completionCertificate,
+        ...(bracket.profileBadge ? { rewardProfileBadge: bracket.profileBadge } : {}),
+        rewardCompletionCertificate: Boolean(bracket.completionCertificate),
         rewardActivatedAtIso,
         rewardSuspendedReason: null,
         lastInstallmentPaidAtIso: payFromBalance ? nowIso : null,
@@ -282,35 +307,34 @@ export async function createSavingsPlan(
         updatedAt: nowIso
       };
 
+      traceStage(`savings_plans/${planId}`);
       t.set(planRef, newPlan);
 
-      t.set(instRef, {
+      const instDoc: Record<string, any> = {
         id: instId,
         planId,
         userId: user.uid,
-        userName: liveUser.name || user.name || 'Member',
-        planTitle: newPlan.title,
+        userName: cleanUserName,
+        planTitle: cleanTitle,
         weekIndex: 1,
         kind: 'installment',
         amount: cleanWeekly,
         method: firstDepositMethod,
-        ...(payFromBalance
-          ? {}
-          : {
-              accountNumber: accountNumber.trim(),
-              transactionId: transactionId.trim()
-            }),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        ...(cleanTransactionId ? { transactionId: cleanTransactionId } : {}),
         memoId,
         linkedTxId: txId,
         idempotencyKey: `first_inst_${planId}`,
         status: payFromBalance ? 'confirmed' : 'pending',
         createdAt: nowIso,
         updatedAt: nowIso
-      });
+      };
+      traceStage(`savings_installments/${instId}`);
+      t.set(instRef, instDoc);
 
-      t.set(txRef, {
+      const txDoc: Record<string, any> = {
         userId: user.uid,
-        userName: liveUser.name || user.name || 'Member',
+        userName: cleanUserName.slice(0, 99),
         type: payFromBalance ? 'savings_transfer' : 'savings_deposit',
         savingsPlanId: planId,
         savingsInstallmentId: instId,
@@ -318,27 +342,26 @@ export async function createSavingsPlan(
         amount: cleanWeekly,
         exactAmount: cleanWeekly,
         method: firstDepositMethod,
-        ...(payFromBalance
-          ? {}
-          : {
-              accountNumber: accountNumber.trim(),
-              transactionId: transactionId.trim()
-            }),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber.slice(0, 49) } : {}),
+        ...(cleanTransactionId ? { transactionId: cleanTransactionId.slice(0, 99) } : {}),
         status: payFromBalance ? 'confirmed' : 'pending',
         memoId,
-        reference: `Amanah Goal "${newPlan.title}" — Week 1`,
+        reference: `Amanah Goal "${cleanTitle}" — Week 1`.slice(0, 200),
         idempotencyKey: `tx_first_inst_${planId}`,
         timestamp: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
+      };
+      traceStage(`transactions/${txId}`);
+      t.set(txRef, txDoc);
 
       if (payFromBalance && isFirstPlan) {
+        traceStage(`savings_rewards/rew_${planId}`);
         t.set(rewardRef, {
           id: `rew_${planId}`,
           userId: user.uid,
-          userName: liveUser.name || user.name || 'Member',
+          userName: cleanUserName,
           planId,
-          planTitle: newPlan.title,
+          planTitle: cleanTitle,
           isFirstPlan: true,
           bracketWeeks: bracket.bracketWeeks,
           rewardTier: bracket.tier,
@@ -364,19 +387,20 @@ export async function createSavingsPlan(
               ? addDaysIso(nowIso, bracket.discountExpiryDays || 60)
               : null,
           profileBadge: bracket.profileBadge || null,
-          completionCertificate: bracket.completionCertificate,
+          completionCertificate: Boolean(bracket.completionCertificate),
           status: rewardStatus,
           grantedAtIso: nowIso,
           updatedAt: nowIso
         });
       }
 
+      traceStage(`audit_logs/${auditRef.id}`);
       t.set(auditRef, {
         timestamp: serverTimestamp(),
-        actorEmail: liveUser.email || 'member@tut.org',
-        actorName: liveUser.name || 'Member',
+        actorEmail: cleanUserEmail || 'member@tut.org',
+        actorName: cleanUserName,
         action: 'SAVINGS_PLAN_CREATED',
-        details: `Created Amanah Goal "${newPlan.title}" (${cleanWeeks}w x ৳${cleanWeekly} = ৳${targetAmount}) via ${firstDepositMethod}.`,
+        details: `Created Amanah Goal "${cleanTitle}" (${cleanWeeks}w x ৳${cleanWeekly} = ৳${targetAmount}) via ${firstDepositMethod}.`,
         severity: 'info'
       });
     });
@@ -392,7 +416,7 @@ export async function createSavingsPlan(
       rewardStatus: finalRewardStatus
     };
   } catch (err) {
-    return logSavingsFirestoreError(err, 'create', `savings_plans/${planId}`);
+    return logSavingsFirestoreError(err, 'create', lastAttemptedPath, attemptedWrites);
   }
 }
 

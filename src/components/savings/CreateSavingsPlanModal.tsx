@@ -224,6 +224,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
   };
 
   const handleCreate = async () => {
+    if (submitting) return;
     setErrorMsg(null);
     if (maxPlansReached) {
       setErrorMsg(`You already have ${MAX_ACTIVE_SAVINGS_PLANS} active plans.`);
@@ -235,12 +236,16 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       );
       return;
     }
-    if (paymentSource === 'external' && (!accountNumber.trim() || !trxId.trim())) {
-      setErrorMsg('Sender number and Transaction ID / receipt note are required.');
+
+    const isMobileBanking = paymentSource === 'external' && (extMethod === 'Bkash' || extMethod === 'Nagad');
+    if (isMobileBanking && (!accountNumber.trim() || !trxId.trim())) {
+      setErrorMsg(`Please enter your ${extMethod === 'Bkash' ? 'bKash' : 'Nagad'} number and Transaction ID.`);
       return;
     }
 
     const method: SavingsInstallmentMethod = paymentSource === 'balance' ? 'Account Balance' : extMethod;
+    const submittedAccountNumber = isMobileBanking ? accountNumber.trim() : '';
+    const submittedTrxId = isMobileBanking ? trxId.trim() : '';
 
     setSubmitting(true);
     try {
@@ -256,8 +261,8 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
         installmentWeekday,
         withdrawalMode,
         firstDepositMethod: method,
-        accountNumber,
-        transactionId: trxId
+        accountNumber: submittedAccountNumber,
+        transactionId: submittedTrxId
       });
 
       await dispatchSavingsEvent?.('savings_plan_created', {
@@ -281,7 +286,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
             amount: parsedWeekly,
             method,
             memoId: res.memoId,
-            transactionId: trxId.trim(),
+            ...(submittedTrxId ? { transactionId: submittedTrxId } : {}),
             loanReason: displayGoalName
           }
         });
@@ -298,7 +303,8 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       onPlanCreated(res.planId);
       onClose();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to create savings plan.');
+      console.error('[CreateSavingsPlanModal] Failed to start savings plan:', err);
+      setErrorMsg('দুঃখিত, এখন শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।');
     } finally {
       setSubmitting(false);
     }
@@ -772,7 +778,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                   </div>
                 )}
 
-                {/* External Mobile Banking Details */}
+                {/* External Payment Details */}
                 {paymentSource === 'external' && (
                   <div className="p-3.5 rounded-2xl bg-[#091228] border border-amber-400/25 space-y-2.5">
                     <div className="grid grid-cols-3 gap-2">
@@ -780,7 +786,10 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                         <button
                           key={m}
                           type="button"
-                          onClick={() => setExtMethod(m)}
+                          onClick={() => {
+                            setExtMethod(m);
+                            setErrorMsg(null);
+                          }}
                           className={`py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer ${
                             extMethod === m
                               ? 'bg-amber-400/20 border-amber-400 text-amber-200'
@@ -797,55 +806,63 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                       ))}
                     </div>
 
-                    {extMethod !== 'Cash' && (
-                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[10px] text-slate-400">
-                            Send Money ({extMethod === 'Bkash' ? 'bKash' : 'Nagad'})
+                    {extMethod !== 'Cash' ? (
+                      <>
+                        <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[10px] text-slate-400">
+                              Send Money ({extMethod === 'Bkash' ? 'bKash' : 'Nagad'})
+                            </div>
+                            <div className="text-xs font-mono font-bold text-amber-300">
+                              {extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT}
+                            </div>
                           </div>
-                          <div className="text-xs font-mono font-bold text-amber-300">
-                            {extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopy(
+                                extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT,
+                                extMethod
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {copiedKey === extMethod ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" /> Copy
+                              </>
+                            )}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopy(
-                              extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT,
-                              extMethod
-                            )
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          {copiedKey === extMethod ? (
-                            <>
-                              <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" /> Copy
-                            </>
-                          )}
-                        </button>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            required
+                            value={accountNumber}
+                            onChange={(e) => setAccountNumber(e.target.value)}
+                            placeholder={`${extMethod === 'Bkash' ? 'bKash' : 'Nagad'} Number`}
+                            className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                          />
+                          <input
+                            type="text"
+                            required
+                            value={trxId}
+                            onChange={(e) => setTrxId(e.target.value)}
+                            placeholder="Transaction ID (TrxID)"
+                            className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-300">
+                        Hand cash to the T.U.T. Operations Desk — no Transaction ID needed. Tap Start &amp; Pay below.
                       </div>
                     )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={accountNumber}
-                        onChange={(e) => setAccountNumber(e.target.value)}
-                        placeholder={extMethod === 'Cash' ? 'Payer Phone' : `${extMethod} Number`}
-                        className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                      />
-                      <input
-                        type="text"
-                        value={trxId}
-                        onChange={(e) => setTrxId(e.target.value)}
-                        placeholder={extMethod === 'Cash' ? 'Desk Receipt Note' : 'Transaction ID'}
-                        className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                      />
-                    </div>
                     <p className="text-[10px] text-amber-200/80">
                       Plan activates immediately after Admin verifies your payment.
                     </p>

@@ -32,7 +32,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
-        "type": { "type": "string", "enum": ["loan", "deposit", "refund", "pay_due", "subscription", "merchant_payment", "card_payment", "wallet_payment", "savings_deposit", "savings_transfer_in", "savings_transfer_out", "savings_complete_release", "savings_cancel_refund", "savings_emergency_release"] },
+        "type": { "type": "string", "enum": ["loan", "deposit", "refund", "pay_due", "subscription", "merchant_payment", "card_payment", "wallet_payment", "savings_deposit", "savings_transfer", "savings_goal_release", "savings_transfer_in", "savings_transfer_out", "savings_complete_release", "savings_cancel_refund", "savings_emergency_release"] },
         "amount": { "type": "number" },
         "method": { "type": "string", "enum": ["Cash", "Bkash", "Nagad", "Recharge", "Account Balance", "T.U.T. Card", "T.U.T. Wallet", "Savings Goal"] },
         "accountNumber": { "type": "string" },

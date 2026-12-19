@@ -773,6 +773,32 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
             )
+          )) &&
+          (request.resource.data.type != 'savings_deposit' || (
+            request.resource.data.status == 'pending' &&
+            request.resource.data.amount > 0 &&
+            request.resource.data.method in ['Bkash', 'Nagad', 'Cash'] &&
+            'savingsPlanId' in request.resource.data &&
+            request.resource.data.savingsPlanId is string &&
+            request.resource.data.savingsPlanId.size() > 0
+          )) &&
+          (request.resource.data.type != 'savings_transfer' || (
+            request.resource.data.status == 'confirmed' &&
+            request.resource.data.method == 'Account Balance' &&
+            request.resource.data.amount > 0 &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+          )) &&
+          (!(request.resource.data.type in ['savings_goal_release', 'savings_cancel_refund', 'savings_emergency_release']) || (
+            request.resource.data.status == 'confirmed' &&
+            request.resource.data.method == 'Account Balance' &&
+            request.resource.data.amount > 0 &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + request.resource.data.amount
           ))
         ) ||
         (request.resource.data.isTransfer == true && request.resource.data.transferType == 'in' && request.resource.data.status == 'confirmed')
@@ -1155,20 +1181,38 @@ service cloud.firestore {
           request.resource.data.releasedAmount == 0 &&
           request.resource.data.pauseWeeksUsed == 0 &&
           request.resource.data.emergencyUnlockUsed == false &&
+          (!('fundsMovedToFlexible' in request.resource.data) || request.resource.data.fundsMovedToFlexible == false) &&
+          (!('extraDepositsTotal' in request.resource.data) || request.resource.data.extraDepositsTotal == 0) &&
           request.resource.data.targetAmount == request.resource.data.weeklyAmount * request.resource.data.durationWeeks &&
           (
             (
               request.resource.data.savedAmount == 0 &&
               request.resource.data.status == 'pending_first_deposit' &&
-              request.resource.data.rewardStatus == 'locked'
+              request.resource.data.rewardStatus == 'locked' &&
+              (!('confirmedInstallmentsCount' in request.resource.data) || request.resource.data.confirmedInstallmentsCount == 0) &&
+              (!('currentStreak' in request.resource.data) || request.resource.data.currentStreak == 0)
             ) ||
             (
-              request.resource.data.savedAmount > 0 &&
+              request.resource.data.savedAmount == request.resource.data.weeklyAmount &&
               request.resource.data.status == 'active' &&
+              (!('confirmedInstallmentsCount' in request.resource.data) || request.resource.data.confirmedInstallmentsCount == 1) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount &&
+              (
+                (
+                  request.resource.data.isFirstPlan == false &&
+                  request.resource.data.rewardStatus == 'locked'
+                ) ||
+                (
+                  request.resource.data.isFirstPlan == true &&
+                  (!('hasUsedFirstSavingsPlanBenefit' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+                   get(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFirstSavingsPlanBenefit != true) &&
+                  getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFirstSavingsPlanBenefit == true &&
+                  request.resource.data.rewardStatus in ['active', 'awaiting_choice', 'deferred_overdue']
+                )
+              )
             )
           )
         )
@@ -1193,6 +1237,27 @@ service cloud.firestore {
               request.resource.data.savedAmount > resource.data.savedAmount &&
               request.resource.data.releasedAmount == resource.data.releasedAmount &&
               request.resource.data.emergencyUnlockUsed == resource.data.emergencyUnlockUsed &&
+              (!('fundsMovedToFlexible' in resource.data) || request.resource.data.fundsMovedToFlexible == resource.data.fundsMovedToFlexible) &&
+              (
+                (request.resource.data.savedAmount >= request.resource.data.targetAmount && request.resource.data.status == 'completed') ||
+                (request.resource.data.savedAmount < request.resource.data.targetAmount && request.resource.data.status in ['active', 'paused'])
+              ) &&
+              (
+                request.resource.data.rewardStatus == resource.data.rewardStatus ||
+                (resource.data.emergencyUnlockUsed == false && resource.data.rewardStatus == 'suspended' && request.resource.data.rewardStatus == 'active') ||
+                (
+                  resource.data.emergencyUnlockUsed == false &&
+                  resource.data.rewardStatus == 'locked' &&
+                  request.resource.data.rewardStatus in ['active', 'awaiting_choice', 'deferred_overdue'] &&
+                  (resource.data.isFirstPlan == true || request.resource.data.savedAmount >= request.resource.data.targetAmount)
+                )
+              ) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'savedAmount', 'status', 'confirmedInstallmentsCount', 'extraDepositsTotal',
+                'currentStreak', 'longestStreak', 'lastInstallmentPaidAtIso',
+                'completedAtIso', 'autoMoveAtIso', 'rewardStatus', 'rewardActivatedAtIso',
+                'rewardSuspendedReason', 'updatedAt'
+              ]) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
@@ -1231,9 +1296,13 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (resource.data.savedAmount - resource.data.releasedAmount)
             ) ||
-            // Action 5: Claim / Select reward choice only when eligible
+            // Action 5: Claim / Select reward choice only when plan is funded/verified & eligible
             (
+              resource.data.status in ['active', 'paused', 'completed'] &&
+              resource.data.savedAmount > 0 &&
+              resource.data.emergencyUnlockUsed == false &&
               (resource.data.isFirstPlan == true || resource.data.savedAmount >= resource.data.targetAmount) &&
+              request.resource.data.rewardStatus in ['claimed', 'deferred_overdue'] &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'rewardStatus', 'rewardChoiceSelected', 'rewardActivatedAtIso', 'updatedAt'
               ])
@@ -1266,8 +1335,14 @@ service cloud.firestore {
         isAdmin() || (
           request.resource.data.userId == request.auth.uid &&
           (
-            exists(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) ||
-            existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId))
+            (
+              exists(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
+              get(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid
+            ) ||
+            (
+              existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
+              getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid
+            )
           ) &&
           (
             (
@@ -1373,8 +1448,19 @@ service cloud.firestore {
       allow create, update: if isAuthenticated() && hasValidSavingsReward(request.resource.data) && (
         isAdmin() || (
           request.resource.data.userId == request.auth.uid &&
+          request.resource.data.id == 'rew_' + request.resource.data.planId &&
+          rewardId == request.resource.data.id &&
           existsAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)) &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.userId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.status in ['active', 'paused', 'completed'] &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.savedAmount > 0 &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.emergencyUnlockUsed == false &&
+          (
+            getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.isFirstPlan == true ||
+            getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.savedAmount >=
+              getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.targetAmount
+          ) &&
+          getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardStatus == request.resource.data.status &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTier == request.resource.data.rewardTier &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardBracketWeeks == request.resource.data.bracketWeeks &&
           getAfter(/databases/$(database)/documents/savings_plans/$(request.resource.data.planId)).data.rewardTierDays == request.resource.data.rewardTierDays
