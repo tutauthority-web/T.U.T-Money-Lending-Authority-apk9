@@ -11,7 +11,7 @@ import {
   User,
   Phone,
   Mail,
-  DollarSign,
+  Banknote,
   ShieldAlert,
   AlertTriangle,
   Plus,
@@ -299,7 +299,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
 
                 <div>
                   <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                    <DollarSign className="w-3 h-3 text-amber-400" />
+                    <Banknote className="w-3 h-3 text-amber-400" />
                     <span>{isRegistration ? 'Application Scope' : 'Requested Amount'}</span>
                   </div>
                   <div className="text-lg font-bold font-mono tabular-nums text-amber-400 mt-0.5">
@@ -638,7 +638,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
             {/* 2. Reserve Liquidity Impact Card */}
             <div className="bg-[#0B1326] border border-white/[0.08] rounded-xl p-4 space-y-3">
               <div className="text-xs font-bold text-white uppercase tracking-wider pb-2 border-b border-white/[0.06] flex items-center gap-1.5">
-                <DollarSign className="w-4 h-4 text-teal-400" />
+                <Banknote className="w-4 h-4 text-teal-400" />
                 <span>Reserve Liquidity Impact</span>
               </div>
 

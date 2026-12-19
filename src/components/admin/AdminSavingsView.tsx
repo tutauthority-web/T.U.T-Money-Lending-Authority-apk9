@@ -14,7 +14,7 @@ import {
   Sparkles,
   XCircle
 } from 'lucide-react';
-import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from '../icons/SavingsWalletIcon';
 import type { Firestore } from 'firebase/firestore';
 import type {
   SavingsEmergencyRequest,
@@ -604,7 +604,7 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <SavingsSproutIcon className="w-4 h-4 text-amber-300" />
+                          <SavingsWalletIcon className="w-4 h-4 text-amber-300" />
                           <span className="text-sm font-bold text-white">{p.title}</span>
                           <span className="px-2 py-0.5 rounded bg-white/[0.06] text-[10px] font-bold uppercase text-slate-300">
                             {p.status}

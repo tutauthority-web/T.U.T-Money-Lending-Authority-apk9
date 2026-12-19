@@ -7,10 +7,9 @@ import {
   ArrowRight, 
   Clock, 
   CheckCircle2,
-  DollarSign,
   HeartHandshake
 } from 'lucide-react';
-import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from '../icons/SavingsWalletIcon';
 import { format } from 'date-fns';
 
 interface AdminReserveViewProps {
@@ -138,7 +137,7 @@ export const AdminReserveView: React.FC<AdminReserveViewProps> = ({
         <div className="flex items-center justify-between pb-3.5 border-b border-[#16274E]/70">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/25 flex items-center justify-center text-blue-400">
-              <SavingsSproutIcon className="w-4 h-4" />
+              <SavingsWalletIcon className="w-4 h-4" />
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white tracking-normal">Member Deposit Reserve</h2>

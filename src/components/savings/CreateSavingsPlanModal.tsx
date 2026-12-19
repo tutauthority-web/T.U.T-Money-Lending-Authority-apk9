@@ -4,22 +4,23 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Award,
   Banknote,
   BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   Copy,
+  Gift,
   GraduationCap,
   Heart,
-  Lock,
   Moon,
+  Pencil,
   Shield,
   ShieldCheck,
   Smartphone,
   Sparkles,
   Target,
-  Unlock,
   Wallet,
   X
 } from 'lucide-react';
@@ -35,16 +36,16 @@ import {
   addDaysIso,
   alignToWeekdayIso,
   getMinWeeklyAmountForPlan,
-  getWithdrawalModeMeta,
   MAX_ACTIVE_SAVINGS_PLANS,
   MIN_SAVINGS_DURATION_WEEKS,
-  QUICK_DURATION_WEEKS,
   QUICK_WEEKLY_AMOUNTS,
   resolveRewardBracket,
   SHARIAH_REWARD_DISCLAIMER,
   WEEKDAY_NAMES
 } from '../../utils/savingsEngine';
 import { createSavingsPlan } from '../../services/savingsService';
+import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
+import { BkashMarkSVG, NagadMarkSVG } from '../PaymentBrandLogos';
 
 interface CreateSavingsPlanModalProps {
   isOpen: boolean;
@@ -59,14 +60,16 @@ interface CreateSavingsPlanModalProps {
   dispatchSavingsEvent?: (eventType: string, payload: any) => Promise<void>;
 }
 
-const GOAL_PRESETS = [
-  { goalType: 'eid', title: 'Eid Goal', subtitle: 'Save for upcoming Eid', iconKey: 'crescent' },
-  { goalType: 'ramadan', title: 'Ramadan Goal', subtitle: 'Blessed monthly prep', iconKey: 'crescent' },
-  { goalType: 'tuition', title: 'Tuition & Study', subtitle: 'Fees, books & semester', iconKey: 'graduation' },
-  { goalType: 'emergency', title: 'Emergency Buffer', subtitle: 'Private family safety net', iconKey: 'shield' },
-  { goalType: 'umrah', title: 'Umrah / Travel', subtitle: 'Purposeful sacred savings', iconKey: 'sparkles' },
-  { goalType: 'business', title: 'Small Business', subtitle: 'Halal micro-capital', iconKey: 'target' },
-  { goalType: 'custom', title: 'Custom Goal', subtitle: 'Name your own purpose', iconKey: 'heart' }
+const PRIMARY_DURATIONS = [4, 6, 8, 12] as const;
+const MORE_DURATIONS = [10, 15, 20, 24] as const;
+
+const GOAL_ICON_OPTIONS = [
+  { goalType: 'eid', iconKey: 'sparkles', label: 'Eid' },
+  { goalType: 'ramadan', iconKey: 'crescent', label: 'Ramadan' },
+  { goalType: 'tuition', iconKey: 'graduation', label: 'Study' },
+  { goalType: 'emergency', iconKey: 'shield', label: 'Safety' },
+  { goalType: 'exam_fee', iconKey: 'book', label: 'Exam' },
+  { goalType: 'custom', iconKey: 'heart', label: 'Personal' }
 ] as const;
 
 const BKASH_MERCHANT = '01713710607';
@@ -103,14 +106,18 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
   onPlanCreated,
   dispatchSavingsEvent
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [goalType, setGoalType] = useState<string>('eid');
-  const [title, setTitle] = useState<string>('Eid Goal');
-  const [iconKey, setIconKey] = useState<string>('crescent');
-  const [weeklyAmount, setWeeklyAmount] = useState<string>('100');
+  const [step, setStep] = useState<1 | 2>(1);
+  const [goalType, setGoalType] = useState<string>('custom');
+  const [title, setTitle] = useState<string>('Amanah Goal');
+  const [iconKey, setIconKey] = useState<string>('target');
+  const [weeklyAmount, setWeeklyAmount] = useState<string>('50');
   const [durationWeeks, setDurationWeeks] = useState<string>('12');
   const [installmentWeekday, setInstallmentWeekday] = useState<number>(0);
-  const [withdrawalMode, setWithdrawalMode] = useState<WithdrawalMode>('goal_lock');
+
+  const [showCustomAmount, setShowCustomAmount] = useState(false);
+  const [showMoreDurations, setShowMoreDurations] = useState(false);
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [editingDay, setEditingDay] = useState(false);
 
   const [paymentSource, setPaymentSource] = useState<'balance' | 'external'>('balance');
   const [extMethod, setExtMethod] = useState<'Bkash' | 'Nagad' | 'Cash'>('Bkash');
@@ -120,11 +127,18 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Default withdrawal mode is strictly Goal Lock during creation (can change later in Manage)
+  const withdrawalMode: WithdrawalMode = 'goal_lock';
+
   useEffect(() => {
     if (!isOpen) return;
     setStep(1);
     setErrorMsg(null);
     setTrxId('');
+    setShowCustomAmount(false);
+    setEditingGoal(false);
+    setEditingDay(false);
+
     if (initialTemplate) {
       setGoalType(initialTemplate.goalType);
       setTitle(initialTemplate.title);
@@ -132,16 +146,19 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       setWeeklyAmount(String(initialTemplate.weeklyAmount));
       setDurationWeeks(String(initialTemplate.durationWeeks));
       setInstallmentWeekday(initialTemplate.weekday ?? 0);
+      setShowMoreDurations(!(PRIMARY_DURATIONS as readonly number[]).includes(initialTemplate.durationWeeks));
     } else {
-      setGoalType('eid');
-      setTitle('Eid Goal');
-      setIconKey('crescent');
-      setWeeklyAmount('100');
+      setGoalType('custom');
+      setTitle('Amanah Goal');
+      setIconKey('target');
+      setWeeklyAmount('50');
       setDurationWeeks('12');
-      setInstallmentWeekday(0);
+      setInstallmentWeekday(0); // Sunday default
+      setShowMoreDurations(false);
     }
-    setWithdrawalMode('goal_lock');
+
     setPaymentSource('balance');
+    setExtMethod('Bkash');
     setAccountNumber(user.phone || '');
   }, [isOpen, initialTemplate, user.phone]);
 
@@ -172,22 +189,24 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
   const balanceShortfall = Math.max(0, parsedWeekly - flexibleBalance);
   const insufficientBalance = paymentSource === 'balance' && parsedWeekly > flexibleBalance;
 
+  const displayGoalName = title.trim() || 'Amanah Goal';
+
   const handleCopy = (val: string, key: string) => {
     navigator.clipboard.writeText(val).catch(() => {});
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1500);
   };
 
-  const handleNextFromStep1 = () => {
-    setErrorMsg(null);
-    if (!title.trim()) {
-      setErrorMsg('Please enter a name for your goal.');
-      return;
+  const handleSelectDuration = (w: number) => {
+    setDurationWeeks(String(w));
+    const nextMin = getMinWeeklyAmountForPlan(w, isFirstPlan);
+    if (parsedWeekly < nextMin) {
+      setWeeklyAmount(String(nextMin));
     }
-    setStep(2);
+    setErrorMsg(null);
   };
 
-  const handleNextFromStep2 = () => {
+  const handleNextToConfirm = () => {
     setErrorMsg(null);
     if (parsedWeeks < MIN_SAVINGS_DURATION_WEEKS || parsedWeeks > 104) {
       setErrorMsg(`Duration must be between ${MIN_SAVINGS_DURATION_WEEKS} and 104 weeks.`);
@@ -196,12 +215,12 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
     if (parsedWeekly < minWeeklyAllowed) {
       setErrorMsg(
         isFirstPlan
-          ? 'Please enter at least ৳1 per week.'
+          ? 'Please select at least ৳1 per week.'
           : `For a ${parsedWeeks}-week follow-up plan, minimum weekly amount is ৳${minWeeklyAllowed}.`
       );
       return;
     }
-    setStep(3);
+    setStep(2);
   };
 
   const handleCreate = async () => {
@@ -212,7 +231,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
     }
     if (paymentSource === 'balance' && insufficientBalance) {
       setErrorMsg(
-        `Insufficient Flexible Balance (short by ৳${balanceShortfall.toLocaleString()}). Choose External Payment or top up Flexible Deposit first.`
+        `Insufficient Flexible Balance (short by ৳${balanceShortfall.toLocaleString()}). Choose bKash / Nagad or top up Flexible Deposit first.`
       );
       return;
     }
@@ -230,7 +249,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
         existingPlans,
         hasOverdueLoan,
         goalType,
-        title: title.trim(),
+        title: displayGoalName,
         iconKey,
         weeklyAmount: parsedWeekly,
         durationWeeks: parsedWeeks,
@@ -249,7 +268,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
           amount: parsedWeekly,
           method,
           memoId: res.memoId,
-          loanReason: title.trim()
+          loanReason: displayGoalName
         }
       });
 
@@ -263,7 +282,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
             method,
             memoId: res.memoId,
             transactionId: trxId.trim(),
-            loanReason: title.trim()
+            loanReason: displayGoalName
           }
         });
       }
@@ -290,199 +309,86 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
-      className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#020612]/60 backdrop-blur-[3px]"
+      className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#020612]/65 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
-      aria-label="Create Your Plan"
+      aria-label={step === 1 ? 'Start Saving' : 'Confirm Savings Plan'}
     >
       <div className="relative w-full max-w-lg rounded-t-[28px] sm:rounded-[28px] bg-gradient-to-b from-[#0E1938] via-[#070F22] to-[#040916] border border-amber-400/25 shadow-[0_32px_90px_rgba(0,0,0,0.88)] overflow-hidden max-h-[90dvh] flex flex-col animate-slideUp">
-        {/* Top Bar */}
-        <div className="px-4 pt-3.5 pb-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => (step > 1 ? setStep((s) => (s - 1) as 1 | 2 | 3) : onClose())}
-            className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer"
-            aria-label={step > 1 ? 'Previous step' : 'Close'}
-          >
-            {step > 1 ? <ArrowLeft className="w-4 h-4" /> : <X className="w-4 h-4" />}
-          </button>
+        {/* Top Bar — ONE close/back control on left, never duplicate X buttons */}
+        <div className="px-4 pt-3.5 pb-3 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+          {step === 1 ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+              aria-label="Back to step 1"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
 
-          <div className="text-center">
-            <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">Create Your Plan</h2>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-amber-300/90">
-              {isFirstPlan ? 'First Plan Bonus · Any Amount' : 'Shariah-Compliant · 0% Interest'}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 flex items-center justify-center text-slate-300 cursor-pointer"
-            aria-label="Close wizard"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {step === 1 ? (
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <span className="w-7 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-4 h-1.5 rounded-full bg-white/15" />
+              </div>
+              <span className="text-xs font-semibold text-slate-300">Step 1 of 2</span>
+            </div>
+          ) : (
+            <>
+              <h2 className="text-base font-extrabold text-white tracking-tight">Confirm</h2>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-bold text-emerald-300 shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5" /> Shariah
+              </span>
+            </>
+          )}
         </div>
 
-        {/* 3-Step Indicator */}
-        <div className="px-5 py-2.5 bg-[#081026]/80 border-b border-white/[0.06] shrink-0">
-          <div className="flex items-center justify-between relative">
-            <div className="absolute left-6 right-6 top-4 h-[2px] bg-white/10" />
-            <div
-              className="absolute left-6 top-4 h-[2px] bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-300"
-              style={{ width: step === 1 ? '0%' : step === 2 ? '45%' : '88%' }}
-            />
-            {[
-              { num: 1, label: 'Goal' },
-              { num: 2, label: 'Amount' },
-              { num: 3, label: 'Withdrawal' }
-            ].map((item) => {
-              const active = step === item.num;
-              const done = step > item.num;
-              return (
-                <div key={item.num} className="relative z-10 flex flex-col items-center gap-1">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-extrabold border transition-all ${
-                      done
-                        ? 'bg-emerald-400 border-emerald-300 text-slate-950'
-                        : active
-                        ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                        : 'bg-[#0C1732] border-white/15 text-slate-400'
-                    }`}
-                  >
-                    {done ? <Check className="w-4 h-4 stroke-[3]" /> : item.num}
-                  </div>
-                  <span
-                    className={`text-[11px] font-semibold ${
-                      active || done ? 'text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    {item.label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Scrollable Body */}
-        <div className="px-4 py-3.5 sm:px-5 sm:py-4 overflow-y-auto space-y-3.5 min-h-0">
+        {/* Scrollable Body — fits content tightly, never hides under sticky footer */}
+        <div className="px-4 py-4 sm:px-5 overflow-y-auto space-y-4 min-h-0">
           {maxPlansReached && (
             <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-xs text-rose-200 flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               <span>
-                You already have {MAX_ACTIVE_SAVINGS_PLANS} active plans (maximum allowed). Complete or manage an existing plan before starting a new one.
+                You already have {MAX_ACTIVE_SAVINGS_PLANS} active plans (maximum allowed). Complete or manage an existing plan first.
               </span>
             </div>
           )}
 
-          {/* STEP 1: GOAL */}
+          {/* STEP 1 OF 2: WEEKLY AMOUNT & DURATION */}
           {step === 1 && (
-            <div className="space-y-3">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  Select Goal Purpose
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {GOAL_PRESETS.map((preset) => {
-                    const selected = goalType === preset.goalType;
-                    return (
-                      <button
-                        key={preset.goalType}
-                        type="button"
-                        onClick={() => {
-                          setGoalType(preset.goalType);
-                          if (preset.goalType !== 'custom') {
-                            setTitle(preset.title);
-                          } else {
-                            setTitle('');
-                          }
-                          setIconKey(preset.iconKey);
-                        }}
-                        className={`text-left px-3 py-2 rounded-2xl border transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-amber-500/15 border-amber-400/70 shadow-[0_0_24px_rgba(245,158,11,0.12)]'
-                            : 'bg-white/[0.03] border-white/10 hover:border-white/25'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                              selected
-                                ? 'bg-amber-400/20 text-amber-300 border border-amber-300/40'
-                                : 'bg-white/[0.05] text-slate-300 border border-white/10'
-                            }`}
-                          >
-                            {renderGoalIcon(preset.iconKey, 'w-3.5 h-3.5')}
-                          </div>
-                          {selected && (
-                            <div className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center">
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="mt-1.5 text-[13px] font-bold text-white leading-tight">{preset.title}</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">{preset.subtitle}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                  Goal Name
-                </label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Eid Family Gift"
-                  className="w-full px-4 py-3 rounded-2xl bg-[#071024] border border-white/15 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* STEP 2: AMOUNT & DURATION */}
-          {step === 2 && (
             <div className="space-y-4">
-              {/* Selected Goal Pill */}
-              <div className="p-3.5 rounded-2xl bg-[#0B1530] border border-white/10 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300">
-                    {renderGoalIcon(iconKey, 'w-5 h-5')}
-                  </div>
-                  <div>
-                    <div className="text-sm font-bold text-white">{title}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {isFirstPlan
-                        ? 'First plan: start with any weekly amount (৳1+)'
-                        : `Follow-up plan min: ৳${minWeeklyAllowed}/week for ${parsedWeeks}w`}
-                    </div>
-                  </div>
+              {/* Bengali Question + Sprout Artwork */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-extrabold text-white leading-tight">
+                    প্রতি সপ্তাহে কত?
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {isFirstPlan
+                      ? 'How much per week? (First plan: ৳1+)'
+                      : `How much per week? (Min ৳${minWeeklyAllowed})`}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  className="text-xs font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
-                >
-                  Change
-                </button>
+                <div className="w-12 h-12 rounded-2xl bg-amber-400/12 border border-amber-300/30 flex items-center justify-center text-amber-300 shrink-0">
+                  <SavingsSproutIcon className="w-8 h-8" strokeWidth={1.85} />
+                </div>
               </div>
 
-              {/* Weekly Amount */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Weekly Amount (BDT)
-                  </span>
-                  <span className="text-[11px] text-emerald-300 font-semibold">
-                    Min ৳{minWeeklyAllowed}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-2 mb-2.5">
+              {/* Preset Amount Chips */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-2">
                   {QUICK_WEEKLY_AMOUNTS.map((amt) => {
                     const disabled = amt < minWeeklyAllowed;
                     const active = parsedWeekly === amt;
@@ -491,244 +397,382 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                         key={amt}
                         type="button"
                         disabled={disabled}
-                        onClick={() => setWeeklyAmount(String(amt))}
-                        className={`py-2.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        onClick={() => {
+                          setWeeklyAmount(String(amt));
+                          setErrorMsg(null);
+                        }}
+                        className={`py-3 px-2 rounded-2xl border text-base font-extrabold tabular-nums flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                           active
-                            ? 'bg-emerald-500 border-emerald-300 text-slate-950 shadow-[0_0_18px_rgba(16,185,129,0.3)]'
-                            : 'bg-white/[0.04] border-white/10 text-white hover:border-white/25'
+                            ? 'bg-emerald-500 border-emerald-300 text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.3)]'
+                            : 'bg-[#0B152F] border-white/12 text-white hover:border-emerald-400/45'
                         }`}
                       >
-                        ৳{amt}
+                        <span>৳{amt}</span>
+                        {active && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomAmount((v) => !v)}
+                    className={`py-3 px-2 rounded-2xl border text-xs font-bold transition-all cursor-pointer ${
+                      showCustomAmount || !(QUICK_WEEKLY_AMOUNTS as readonly number[]).includes(parsedWeekly)
+                        ? 'bg-white/10 border-amber-400/50 text-amber-200'
+                        : 'bg-[#0B152F] border-white/12 text-slate-300 hover:border-white/30'
+                    }`}
+                  >
+                    Custom ৳
+                  </button>
+                </div>
+
+                {showCustomAmount && (
+                  <div className="relative pt-0.5">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-300 font-bold">৳</span>
+                    <input
+                      type="number"
+                      min={minWeeklyAllowed}
+                      value={weeklyAmount}
+                      onChange={(e) => setWeeklyAmount(e.target.value)}
+                      placeholder={`Min ৳${minWeeklyAllowed}`}
+                      className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-[#071024] border border-white/15 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Duration Chips */}
+              <div className="space-y-2">
+                <div className="flex items-end justify-between gap-2">
+                  <div>
+                    <h3 className="text-lg font-extrabold text-white leading-tight">কত সপ্তাহ?</h3>
+                    <p className="text-xs text-slate-400">How many weeks?</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreDurations((v) => !v)}
+                    className="text-xs font-semibold text-amber-300 hover:text-amber-200 cursor-pointer"
+                  >
+                    {showMoreDurations ? 'Fewer durations' : 'More durations'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 gap-2">
+                  {PRIMARY_DURATIONS.map((w) => {
+                    const active = parsedWeeks === w;
+                    return (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => handleSelectDuration(w)}
+                        className={`py-2.5 px-1.5 rounded-2xl border text-sm font-extrabold transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                          active
+                            ? 'bg-amber-400 border-amber-200 text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.28)]'
+                            : 'bg-[#0B152F] border-white/12 text-white hover:border-amber-400/45'
+                        }`}
+                      >
+                        <span>{active ? `${w}w` : w}</span>
+                        {active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
                       </button>
                     );
                   })}
                 </div>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-300 font-bold">৳</span>
-                  <input
-                    type="number"
-                    min={minWeeklyAllowed}
-                    value={weeklyAmount}
-                    onChange={(e) => setWeeklyAmount(e.target.value)}
-                    placeholder="Custom weekly amount"
-                    className="w-full pl-8 pr-4 py-2.5 rounded-xl bg-[#071024] border border-white/15 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-emerald-400"
-                  />
-                </div>
-              </div>
 
-              {/* Duration */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Duration (Weeks)
-                  </span>
-                  <span className="text-[11px] text-slate-400">Min 4 weeks</span>
-                </div>
-                <div className="grid grid-cols-5 gap-2 mb-2.5">
-                  {QUICK_DURATION_WEEKS.map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => setDurationWeeks(String(w))}
-                      className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                        parsedWeeks === w
-                          ? 'bg-amber-400 border-amber-200 text-slate-950'
-                          : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
-                      }`}
-                    >
-                      {w}w
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setDurationWeeks('26')}
-                    className={`py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      parsedWeeks > 24
-                        ? 'bg-amber-400 border-amber-200 text-slate-950'
-                        : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
-                    }`}
-                  >
-                    &gt;24w
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Custom Weeks (4–104)</label>
+                {showMoreDurations && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {MORE_DURATIONS.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => handleSelectDuration(w)}
+                          className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                            parsedWeeks === w
+                              ? 'bg-amber-400 border-amber-200 text-slate-950'
+                              : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
+                          }`}
+                        >
+                          {w}w
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDuration(26)}
+                        className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          parsedWeeks > 24
+                            ? 'bg-amber-400 border-amber-200 text-slate-950'
+                            : 'bg-white/[0.04] border-white/10 text-slate-200 hover:border-white/25'
+                        }`}
+                      >
+                        &gt;24w
+                      </button>
+                    </div>
                     <input
                       type="number"
                       min={4}
                       max={104}
                       value={durationWeeks}
                       onChange={(e) => setDurationWeeks(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl bg-[#071024] border border-white/15 text-sm font-bold text-white tabular-nums focus:outline-none focus:border-amber-400"
+                      placeholder="Custom weeks (4–104)"
+                      className="w-full px-3 py-2 rounded-xl bg-[#071024] border border-white/15 text-xs font-bold text-white tabular-nums focus:outline-none focus:border-amber-400"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Weekly Day</label>
-                    <select
-                      value={installmentWeekday}
-                      onChange={(e) => setInstallmentWeekday(Number(e.target.value))}
-                      className="w-full px-3 py-2.5 rounded-xl bg-[#071024] border border-white/15 text-sm font-semibold text-white focus:outline-none focus:border-amber-400"
-                    >
-                      {WEEKDAY_NAMES.map((day, idx) => (
-                        <option key={day} value={idx} className="bg-[#071024] text-white">
-                          Every {day}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                )}
               </div>
 
-              {/* Live Target & Reward Preview */}
-              <div className="relative rounded-2xl p-4 bg-gradient-to-br from-amber-500/18 via-[#121D38] to-emerald-500/12 border border-amber-400/35 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-xs text-slate-300">You will save</div>
-                    <div className="text-3xl font-extrabold text-amber-300 tabular-nums mt-0.5">
-                      ৳{targetAmount.toLocaleString()}
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-amber-300" />
-                      Completes around <strong className="text-slate-200">{endDateLabel}</strong>
-                    </div>
-                  </div>
-                  <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300">
-                    {renderGoalIcon(iconKey, 'w-6 h-6')}
-                  </div>
+              {/* Live Total & Reward Summary Card */}
+              <div className="rounded-[22px] p-4 bg-gradient-to-br from-amber-500/16 via-[#121D3A] to-[#0B172B] border border-amber-400/35 flex items-center gap-3.5">
+                <div className="w-13 h-13 rounded-2xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center text-amber-300 shrink-0 shadow-[0_0_24px_rgba(245,158,11,0.2)]">
+                  <Gift className="w-7 h-7" />
                 </div>
-
-                <div className="pt-2.5 border-t border-white/10 space-y-1">
-                  <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Loyalty Reward Preview ({bracket.label} bracket)
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-slate-300">You will save</div>
+                  <div className="text-3xl font-extrabold text-white tabular-nums leading-tight">
+                    ৳{targetAmount.toLocaleString()}
                   </div>
-                  <div className="text-xs font-semibold text-white">{bracket.summaryText}</div>
+                  <div className="text-xs font-bold text-amber-300 mt-0.5 leading-snug">
+                    {bracket.summaryText}
+                  </div>
                   {isUnmatchedBracket && (
-                    <div className="text-[10px] text-amber-200/90">
-                      {parsedWeeks} weeks uses the {bracket.bracketWeeks}-week lower reward tier automatically.
+                    <div className="text-[10px] text-amber-200/80 mt-0.5">
+                      {parsedWeeks} weeks uses the {bracket.bracketWeeks}-week reward tier.
                     </div>
                   )}
-                  <div className="text-[10px] text-slate-400 pt-0.5">{SHARIAH_REWARD_DISCLAIMER}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">{SHARIAH_REWARD_DISCLAIMER}</div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* STEP 3: WITHDRAWAL MODE + WEEK 1 FUNDING */}
-          {step === 3 && (
+          {/* STEP 2 OF 2: CONFIRM & PAY */}
+          {step === 2 && (
             <div className="space-y-4">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                  Withdrawal Discipline Mode
-                </div>
-                <div className="space-y-2">
-                  {(['goal_lock', 'date_unlock', 'flexible_goal'] as WithdrawalMode[]).map((mode) => {
-                    const meta = getWithdrawalModeMeta(mode);
-                    const selected = withdrawalMode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => setWithdrawalMode(mode)}
-                        className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-emerald-500/12 border-emerald-400/65'
-                            : 'bg-white/[0.03] border-white/10 hover:border-white/25'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-2.5">
-                            <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
-                              {mode === 'flexible_goal' ? (
-                                <Unlock className="w-4 h-4 text-emerald-300" />
-                              ) : (
-                                <Lock className="w-4 h-4 text-amber-300" />
-                              )}
-                            </div>
-                            <div>
-                              <div className="text-sm font-bold text-white flex items-center gap-2">
-                                {meta.label}
-                                {meta.recommended && (
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[9px] font-extrabold uppercase">
-                                    Recommended
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-slate-400 mt-0.5">{meta.shortDesc}</p>
-                            </div>
-                          </div>
-                          <div
-                            className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-1 ${
-                              selected ? 'bg-emerald-400 border-emerald-300 text-slate-950' : 'border-white/25'
+              {/* Confirmation Summary Card */}
+              <div className="rounded-[22px] bg-[#0B1530] border border-white/10 divide-y divide-white/[0.07] overflow-hidden">
+                {/* Goal Row — Editable & Optional */}
+                <div className="p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300 shrink-0">
+                        {renderGoalIcon(iconKey, 'w-4 h-4')}
+                      </div>
+                      <span className="text-xs font-medium text-slate-400">Goal</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGoal((v) => !v)}
+                      className="flex items-center gap-1.5 text-sm font-bold text-white hover:text-amber-300 cursor-pointer max-w-[65%]"
+                    >
+                      <span className="text-right break-words">{displayGoalName}</span>
+                      <Pencil className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+                  </div>
+
+                  {editingGoal && (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Optional goal name (e.g. Eid Gift)"
+                        className="w-full px-3 py-2 rounded-xl bg-[#060E20] border border-white/15 text-xs font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                      />
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {GOAL_ICON_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.goalType}
+                            type="button"
+                            onClick={() => {
+                              setGoalType(opt.goalType);
+                              setIconKey(opt.iconKey);
+                            }}
+                            title={opt.label}
+                            className={`py-1.5 rounded-lg border flex items-center justify-center cursor-pointer ${
+                              iconKey === opt.iconKey
+                                ? 'bg-amber-400/20 border-amber-400 text-amber-300'
+                                : 'bg-white/[0.03] border-white/10 text-slate-400'
                             }`}
                           >
-                            {selected && <Check className="w-3 h-3 stroke-[3]" />}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                            {renderGoalIcon(opt.iconKey, 'w-3.5 h-3.5')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1.5">
-                  Mid-plan mode changes can only tighten security (Flexible → Date → Goal Lock), never loosen.
-                </p>
-              </div>
 
-              {/* First Deposit Choice */}
-              <div className="space-y-2.5 pt-2 border-t border-white/10">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Fund Week 1 Deposit
-                  </span>
-                  <span className="text-sm font-extrabold text-amber-300 tabular-nums">
+                {/* Weekly Row */}
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center text-emerald-300 font-extrabold text-sm shrink-0">
+                      ৳
+                    </div>
+                    <span className="text-xs font-medium text-slate-400">Weekly</span>
+                  </div>
+                  <span className="text-sm font-extrabold text-white tabular-nums">
                     ৳{parsedWeekly.toLocaleString()}
                   </span>
                 </div>
 
+                {/* Duration Row + optional weekday changer */}
+                <div className="px-3.5 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/35 flex items-center justify-center text-sky-300 shrink-0">
+                        <Calendar className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-medium text-slate-400">Duration</span>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-sm font-extrabold text-white tabular-nums">
+                        {parsedWeeks} weeks
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingDay((v) => !v)}
+                        className="text-[11px] font-medium text-amber-300 hover:text-amber-200 cursor-pointer"
+                      >
+                        Every {WEEKDAY_NAMES[installmentWeekday]} · Change
+                      </button>
+                    </div>
+                  </div>
+                  {editingDay && (
+                    <select
+                      value={installmentWeekday}
+                      onChange={(e) => {
+                        setInstallmentWeekday(Number(e.target.value));
+                        setEditingDay(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#060E20] border border-white/15 text-xs font-semibold text-white focus:outline-none focus:border-amber-400"
+                    >
+                      {WEEKDAY_NAMES.map((day, idx) => (
+                        <option key={day} value={idx} className="bg-[#060E20] text-white">
+                          Every {day}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {/* Total Row */}
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
+                      <Wallet className="w-4 h-4" />
+                    </div>
+                    <span className="text-xs font-medium text-slate-400">Total</span>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-sm font-extrabold text-amber-300 tabular-nums">
+                      ৳{targetAmount.toLocaleString()}
+                    </div>
+                    <div className="text-[10px] text-slate-400">Ends ~{endDateLabel}</div>
+                  </div>
+                </div>
+
+                {/* Reward Row */}
+                <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300 shrink-0">
+                      <Award className="w-4 h-4" />
+                    </div>
+                    <span className="text-xs font-medium text-slate-400">Reward</span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-200 text-right leading-snug">
+                    {bracket.tier === 'gold' ? 'Gold' : 'Silver'} {bracket.tierDays}d
+                    {bracket.limitIncreaseAmount > 0 ? ` + ৳${bracket.limitIncreaseAmount} limit` : ''}
+                    {bracket.discountPercent > 0 ? ` · ${bracket.discountPercent}% off` : ''}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-400 px-1">
+                Goal Lock is active by default — you can adjust withdrawal rules later from Manage.
+              </p>
+
+              {/* Pay with: Two Big Cards */}
+              <div className="space-y-2.5">
+                <div className="text-sm font-bold text-white">Pay with</div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setPaymentSource('balance')}
-                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
+                    className={`relative p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
                       paymentSource === 'balance'
-                        ? 'bg-emerald-500/15 border-emerald-400/70'
-                        : 'bg-white/[0.03] border-white/10 hover:border-white/25'
+                        ? 'bg-emerald-500/15 border-emerald-400/75 shadow-[0_0_20px_rgba(16,185,129,0.16)]'
+                        : 'bg-[#0B1530] border-white/12 hover:border-white/25'
                     }`}
                   >
-                    <div className="flex items-center gap-2 text-xs font-bold text-white">
-                      <Wallet className="w-4 h-4 text-emerald-300" /> Flexible Balance
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center text-emerald-300">
+                        <Wallet className="w-5 h-5" />
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                          paymentSource === 'balance'
+                            ? 'bg-emerald-400 border-emerald-300 text-slate-950'
+                            : 'border-white/25'
+                        }`}
+                      >
+                        {paymentSource === 'balance' && <Check className="w-3 h-3 stroke-[3]" />}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
-                      Avail: ৳{flexibleBalance.toLocaleString()}
+                    <div className="mt-2.5 text-sm font-extrabold text-white leading-tight">
+                      Flexible Balance
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      ৳{flexibleBalance.toLocaleString()} available
                     </div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setPaymentSource('external')}
-                    className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
+                    className={`relative p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
                       paymentSource === 'external'
-                        ? 'bg-amber-500/15 border-amber-400/70'
-                        : 'bg-white/[0.03] border-white/10 hover:border-white/25'
+                        ? 'bg-amber-500/15 border-amber-400/75 shadow-[0_0_20px_rgba(245,158,11,0.16)]'
+                        : 'bg-[#0B1530] border-white/12 hover:border-white/25'
                     }`}
                   >
-                    <div className="flex items-center gap-2 text-xs font-bold text-white">
-                      <Smartphone className="w-4 h-4 text-amber-300" /> External Pay
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center -space-x-1.5 h-10">
+                        <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shadow">
+                          <BkashMarkSVG className="w-full h-full" />
+                        </div>
+                        <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shadow">
+                          <NagadMarkSVG className="w-full h-full" />
+                        </div>
+                      </div>
+                      <div
+                        className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                          paymentSource === 'external'
+                            ? 'bg-amber-400 border-amber-300 text-slate-950'
+                            : 'border-white/25'
+                        }`}
+                      >
+                        {paymentSource === 'external' && <Check className="w-3 h-3 stroke-[3]" />}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1">bKash · Nagad · Cash</div>
+                    <div className="mt-2.5 text-sm font-extrabold text-white leading-tight">
+                      bKash / Nagad
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">Mobile Banking</div>
                   </button>
                 </div>
 
+                {/* Insufficient Balance Warning */}
                 {paymentSource === 'balance' && insufficientBalance && (
-                  <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-400/35 text-xs text-rose-200 flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-400/40 text-xs text-rose-200 flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                     <span>
-                      Insufficient Flexible Balance (short by <strong>৳{balanceShortfall.toLocaleString()}</strong>). Switch to External Payment or deposit into Flexible Balance first.
+                      Insufficient Flexible Balance (short by{' '}
+                      <strong>৳{balanceShortfall.toLocaleString()}</strong>). Switch to bKash / Nagad or top up Flexible Deposit first.
                     </span>
                   </div>
                 )}
 
+                {/* External Mobile Banking Details */}
                 {paymentSource === 'external' && (
                   <div className="p-3.5 rounded-2xl bg-[#091228] border border-amber-400/25 space-y-2.5">
                     <div className="grid grid-cols-3 gap-2">
@@ -737,20 +781,24 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                           key={m}
                           type="button"
                           onClick={() => setExtMethod(m)}
-                          className={`py-1.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer ${
+                          className={`py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer ${
                             extMethod === m
                               ? 'bg-amber-400/20 border-amber-400 text-amber-200'
                               : 'bg-white/[0.03] border-white/10 text-slate-400'
                           }`}
                         >
-                          {m === 'Cash' ? <Banknote className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
+                          {m === 'Cash' ? (
+                            <Banknote className="w-3.5 h-3.5" />
+                          ) : (
+                            <Smartphone className="w-3.5 h-3.5" />
+                          )}
                           {m === 'Bkash' ? 'bKash' : m}
                         </button>
                       ))}
                     </div>
 
                     {extMethod !== 'Cash' && (
-                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between">
+                      <div className="p-2.5 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-2">
                         <div>
                           <div className="text-[10px] text-slate-400">
                             Send Money ({extMethod === 'Bkash' ? 'bKash' : 'Nagad'})
@@ -762,9 +810,12 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            handleCopy(extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT, extMethod)
+                            handleCopy(
+                              extMethod === 'Bkash' ? BKASH_MERCHANT : NAGAD_MERCHANT,
+                              extMethod
+                            )
                           }
-                          className="px-2 py-1 rounded-lg bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
                         >
                           {copiedKey === extMethod ? (
                             <>
@@ -785,18 +836,18 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
                         value={accountNumber}
                         onChange={(e) => setAccountNumber(e.target.value)}
                         placeholder={extMethod === 'Cash' ? 'Payer Phone' : `${extMethod} Number`}
-                        className="px-3 py-2 rounded-xl bg-[#050B18] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                        className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
                       />
                       <input
                         type="text"
                         value={trxId}
                         onChange={(e) => setTrxId(e.target.value)}
                         placeholder={extMethod === 'Cash' ? 'Desk Receipt Note' : 'Transaction ID'}
-                        className="px-3 py-2 rounded-xl bg-[#050B18] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                        className="px-3 py-2.5 rounded-xl bg-[#050B18] border border-white/15 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
                       />
                     </div>
                     <p className="text-[10px] text-amber-200/80">
-                      Plan activates immediately after Admin verifies your external deposit.
+                      Plan activates immediately after Admin verifies your payment.
                     </p>
                   </div>
                 )}
@@ -812,47 +863,38 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
         </div>
 
         {/* Sticky Footer Action */}
-        <div className="px-4 pt-2.5 pb-3.5 sm:px-5 border-t border-white/[0.08] bg-[#050B18] shrink-0 space-y-2 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-          {step === 1 && (
+        <div className="px-4 pt-3 border-t border-white/[0.08] bg-[#050B18] shrink-0 space-y-2 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+          {step === 1 ? (
             <button
               type="button"
               disabled={maxPlansReached}
-              onClick={handleNextFromStep1}
-              className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:opacity-45 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_10px_28px_rgba(16,185,129,0.28)]"
+              onClick={handleNextToConfirm}
+              className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_10px_28px_rgba(16,185,129,0.28)]"
             >
-              Continue <ArrowRight className="w-4 h-4" />
+              <span>Continue</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
-          )}
-
-          {step === 2 && (
+          ) : (
             <button
               type="button"
-              disabled={maxPlansReached}
-              onClick={handleNextFromStep2}
-              className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:opacity-45 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_10px_28px_rgba(16,185,129,0.28)]"
-            >
-              Continue <ArrowRight className="w-4 h-4" />
-            </button>
-          )}
-
-          {step === 3 && (
-            <button
-              type="button"
-              disabled={submitting || maxPlansReached || (paymentSource === 'balance' && insufficientBalance)}
+              disabled={submitting || maxPlansReached || insufficientBalance}
               onClick={handleCreate}
-              className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-400 to-emerald-400 hover:from-amber-300 hover:to-emerald-300 disabled:opacity-45 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_10px_28px_rgba(251,191,36,0.28)]"
+              className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 disabled:shadow-none disabled:cursor-not-allowed text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-[0_10px_28px_rgba(16,185,129,0.28)]"
             >
-              {submitting
-                ? 'Creating Plan...'
-                : paymentSource === 'balance'
-                ? `Start Goal & Pay ৳${parsedWeekly.toLocaleString()}`
-                : `Create Plan & Submit ৳${parsedWeekly.toLocaleString()}`}
+              {submitting ? (
+                <span>Starting Plan...</span>
+              ) : (
+                <>
+                  <span>Start &amp; Pay ৳{parsedWeekly.toLocaleString()}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
           )}
 
-          <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>No interest · No hidden fees</span>
+            <span>0% interest, no hidden fees</span>
           </div>
         </div>
       </div>

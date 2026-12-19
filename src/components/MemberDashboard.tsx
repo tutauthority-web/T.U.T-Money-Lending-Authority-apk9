@@ -59,7 +59,7 @@ import {
   ChevronLeft,
   Trophy
 } from 'lucide-react';
-import { SavingsSproutIcon } from './icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from './icons/SavingsWalletIcon';
 import type { PushPlatform, NativineSdkStatus } from '../services/nativinePushService';
 import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -6741,7 +6741,7 @@ export function MemberDashboard({
           { id: 'dashboard', label: 'Home', icon: Home },
           { id: 'memos', label: 'Vault', icon: FileText, badge: pendingTransactions.length },
           { id: 'subscription', label: 'Premium', icon: Award },
-          { id: 'savings', label: 'Savings', icon: SavingsSproutIcon },
+          { id: 'savings', label: 'Savings', icon: SavingsWalletIcon },
           { id: 'partners', label: 'Deals', icon: Briefcase },
           { id: 'profile', label: 'Profile', icon: User }
         ].map(item => {

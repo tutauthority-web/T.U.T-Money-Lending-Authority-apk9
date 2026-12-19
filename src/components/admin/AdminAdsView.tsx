@@ -13,7 +13,7 @@ import {
   Eye,
   MousePointerClick,
   TrendingUp,
-  DollarSign,
+  Banknote,
   Play,
   Pause,
   Trash2,
@@ -537,7 +537,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         <div className="bg-[#0B1326] border border-white/[0.08] rounded-xl p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             <span>Contract Value</span>
-            <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+            <Banknote className="w-3.5 h-3.5 text-emerald-400" />
           </div>
           <div className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-emerald-400 mt-1.5">
             ৳ {metrics.totalRevenue.toLocaleString()}

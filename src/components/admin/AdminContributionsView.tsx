@@ -5,7 +5,6 @@ import {
   Award,
   CheckCircle2,
   DatabaseBackup,
-  DollarSign,
   Eye,
   EyeOff,
   FileCheck2,

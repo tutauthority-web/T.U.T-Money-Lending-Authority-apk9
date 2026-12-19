@@ -8,7 +8,7 @@ import {
   User,
   FileText
 } from 'lucide-react';
-import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from '../icons/SavingsWalletIcon';
 import { Transaction, UserProfile } from '../../App';
 import { OfficialReceiptModal, OfficialReceiptData } from '../common/OfficialReceiptModal';
 
@@ -102,7 +102,7 @@ export const AdminDepositsView: React.FC<AdminDepositsViewProps> = ({
                 {/* Left: Icon, Member Name, Status, Date */}
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-                    <SavingsSproutIcon className="w-4 h-4" />
+                    <SavingsWalletIcon className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-white truncate group-hover:text-emerald-300 transition-colors">

@@ -9,7 +9,6 @@ import {
   MapPin, 
   Calendar, 
   CreditCard, 
-  DollarSign, 
   Wallet, 
   FileText, 
   ExternalLink, 

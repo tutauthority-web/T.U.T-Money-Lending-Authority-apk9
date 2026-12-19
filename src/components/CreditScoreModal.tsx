@@ -30,7 +30,7 @@ import {
   Layers,
   Scale
 } from 'lucide-react';
-import { SavingsSproutIcon } from './icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from './icons/SavingsWalletIcon';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   calculateComprehensiveCreditScore, 
@@ -653,7 +653,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 <div className="p-4 rounded-2xl bg-slate-950/80 border border-white/10 space-y-2 text-left">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <SavingsSproutIcon className="w-4 h-4 text-blue-400" />
+                      <SavingsWalletIcon className="w-4 h-4 text-blue-400" />
                       <span className="text-xs font-bold text-white">Simulate Vault Deposit Infusion</span>
                     </div>
                     <span className="font-mono text-xs font-bold text-blue-400">

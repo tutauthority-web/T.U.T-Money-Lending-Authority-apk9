@@ -191,7 +191,7 @@ import {
   WifiOff,
   RefreshCw
 } from 'lucide-react';
-import { SavingsSproutIcon } from './components/icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from './components/icons/SavingsWalletIcon';
 import { format } from 'date-fns';
 import { 
   BarChart, 
@@ -9588,7 +9588,7 @@ export default function App() {
                   { id: 'dashboard', label: 'Home', icon: Home },
                   { id: 'memos', label: 'Vault', icon: FileText, badge: pendingMemberTxCount },
                   { id: 'subscription', label: 'Premium', icon: Award },
-                  { id: 'savings', label: 'Savings', icon: SavingsSproutIcon },
+                  { id: 'savings', label: 'Savings', icon: SavingsWalletIcon },
                   { id: 'partners', label: 'Deals', icon: Briefcase },
                   { id: 'profile', label: 'Profile', icon: User },
                 ].map((item) => {

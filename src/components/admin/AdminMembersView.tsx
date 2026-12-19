@@ -14,7 +14,6 @@ import {
   AlertCircle,
   Edit3,
   Calendar,
-  DollarSign,
   FileText,
   Download,
   Award

@@ -25,7 +25,7 @@ import {
   ArrowUpRight,
   Filter
 } from 'lucide-react';
-import { SavingsSproutIcon } from './icons/SavingsSproutIcon';
+import { SavingsWalletIcon } from './icons/SavingsWalletIcon';
 import { format, formatDistanceToNow, addDays, isBefore, parseISO } from 'date-fns';
 import { UserProfile, Transaction } from '../App';
 
@@ -868,7 +868,7 @@ export const ReserveManagement: React.FC<ReserveManagementProps> = ({
           <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
             <div className="flex items-center gap-2">
               <div className="p-1.5 bg-purple-500/20 text-purple-400 rounded-lg">
-                <SavingsSproutIcon className="w-4 h-4" />
+                <SavingsWalletIcon className="w-4 h-4" />
               </div>
               <h3 className="text-sm font-bold text-white">3. Member Deposit Reserve</h3>
             </div>
