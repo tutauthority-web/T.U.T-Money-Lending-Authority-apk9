@@ -5,6 +5,12 @@
   "installCommand": "npm install",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "crons": [
+    {
+      "path": "/api/promotions/cron",
+      "schedule": "0 * * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/firebase-messaging-sw.js",

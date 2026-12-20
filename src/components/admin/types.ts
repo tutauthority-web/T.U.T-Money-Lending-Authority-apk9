@@ -21,6 +21,7 @@ export type AdminSection =
   | 'savings'
   | 'contributions'
   | 'ads'
+  | 'promotions'
   | 'notifications'
   | 'email_hub'
   | 'gateway'

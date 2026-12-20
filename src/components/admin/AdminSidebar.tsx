@@ -61,6 +61,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     { id: 'deposits' as AdminSection, label: 'Deposits', icon: SavingsWalletIcon },
     { id: 'contributions' as AdminSection, label: 'Contributions', icon: Trophy },
     { id: 'ads' as AdminSection, label: 'Ad Control', icon: Megaphone, badge: activeAdsCount },
+    { id: 'promotions' as AdminSection, label: 'Promotions', icon: Bell },
     { id: 'workforce' as AdminSection, label: 'AI Officers (2)', icon: Sparkles },
     { id: 'notifications' as AdminSection, label: 'Notifications', icon: Bell, badge: unreadNotificationsCount },
     { id: 'email_hub' as AdminSection, label: 'Email System', icon: Mail, badge: failedEmailsCount },

@@ -104,6 +104,7 @@ service cloud.firestore {
              (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 5000)) &&
              (!('assignedModerator' in data) || (data.assignedModerator is string && data.assignedModerator.size() <= 200)) &&
              (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool) &&
+             (!('promoNotificationsEnabled' in data) || data.promoNotificationsEnabled is bool) &&
              (!('email' in data) || (data.email is string && data.email.size() < 100)) &&
              (!('facebook' in data) || data.facebook is string) &&
              (!('whatsapp' in data) || data.whatsapp is string) &&
@@ -1489,6 +1490,36 @@ service cloud.firestore {
       );
       allow update: if isAdmin();
       allow delete: if isAdmin();
+    }
+
+    match /promo_settings/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /promo_offers/{offerId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /promo_sent_log/{logId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /promo_inbox/{inboxId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (
+        isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'clicked', 'dismissed'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /promo_stats/{statId} {
+      allow read, write: if isAdmin();
     }
 
     match /test/{docId} {

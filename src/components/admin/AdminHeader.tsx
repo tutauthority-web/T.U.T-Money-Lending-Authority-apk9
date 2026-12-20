@@ -65,6 +65,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         return { title: 'Subscriptions & Contributions', subtitle: 'Contribution ledger, Bronze Support Reserve & historical migration' };
       case 'ads':
         return { title: 'Advertisement Control', subtitle: 'Partner perks, placements, targeting & ROI' };
+      case 'promotions':
+        return { title: 'Promotional Notifications', subtitle: 'Automated Bangla push, time-bound offers & rich cards' };
       case 'notifications':
         return { title: 'Notifications', subtitle: 'Pending requests, overdue alerts, member activity & system logs' };
       case 'email_hub':

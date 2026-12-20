@@ -292,6 +292,29 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
         });
       }
 
+      // Admin-only push alert for pending reward verification claim (zero member write to admin collections)
+      try {
+        const { getAuth } = await import('firebase/auth');
+        const idToken = await getAuth().currentUser?.getIdToken().catch(() => null);
+        if (idToken) {
+          fetch('/api/promotions/admin-reward-alert', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`
+            },
+            body: JSON.stringify({
+              planId: res.planId,
+              memberName: user.name || 'Member',
+              weeklyAmount: parsedWeekly,
+              rewardLabel: bracket?.tier ? `${bracket.tier === 'gold' ? 'Gold' : 'Silver'} ${bracket.tierDays || ''}d`.trim() : 'Reward'
+            })
+          }).catch(() => {});
+        }
+      } catch {
+        // Non-blocking alert
+      }
+
       addToast(
         res.activatedImmediately ? 'Amanah Goal Active!' : 'Plan Created — Pending Verification',
         res.activatedImmediately

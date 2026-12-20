@@ -76,6 +76,14 @@ export const AdminMoreMenuModal: React.FC<AdminMoreMenuModalProps> = ({
       }
     },
     {
+      label: 'Automated Promotions',
+      icon: Bell,
+      action: () => {
+        onSelectSection('promotions');
+        onClose();
+      }
+    },
+    {
       label: 'Reserve Pool Management',
       icon: Landmark,
       action: () => {

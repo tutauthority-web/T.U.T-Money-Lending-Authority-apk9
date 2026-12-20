@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import type { Firestore } from 'firebase/firestore';
+import { PromoCard } from './common/PromoCard';
+import { usePromoInbox } from '../hooks/usePromoInbox';
 import {
   Bell,
   BellOff,
@@ -60,6 +63,8 @@ interface UserNotificationsModalProps {
   onDismissPushPrompt?: () => void;
   addToast?: (title: string, msg: string, type: 'success' | 'warning' | 'info') => void;
   onUpdateEmailNotifications?: (enabled: boolean) => Promise<void>;
+  onUpdatePromoNotifications?: (enabled: boolean) => Promise<void>;
+  db?: Firestore | null;
   onSendTestEmail?: (email: string) => Promise<boolean>;
   inlinePage?: boolean;
 }
@@ -121,6 +126,8 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   onDismissPushPrompt,
   addToast,
   onUpdateEmailNotifications,
+  onUpdatePromoNotifications,
+  db,
   onSendTestEmail,
   inlinePage = true
 }) => {
@@ -129,16 +136,23 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [isUpdatingPromo, setIsUpdatingPromo] = useState(false);
 
   const [emailEnabled, setEmailEnabled] = useState<boolean>(() => {
     return profile?.emailNotificationsEnabled !== false;
   });
+  const [promoEnabled, setPromoEnabled] = useState<boolean>(() => {
+    return profile?.promoNotificationsEnabled !== false;
+  });
+
+  const { promoItems, handlePromoAction, handlePromoDismiss } = usePromoInbox(db, profile);
 
   useEffect(() => {
     if (profile) {
       setEmailEnabled(profile.emailNotificationsEnabled !== false);
+      setPromoEnabled(profile.promoNotificationsEnabled !== false);
     }
-  }, [profile?.emailNotificationsEnabled]);
+  }, [profile?.emailNotificationsEnabled, profile?.promoNotificationsEnabled]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -357,6 +371,18 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
       }
     } finally {
       setIsUpdatingEmail(false);
+    }
+  };
+
+  const handleTogglePromoDispatch = async (newVal: boolean) => {
+    setIsUpdatingPromo(true);
+    setPromoEnabled(newVal);
+    try {
+      if (onUpdatePromoNotifications) {
+        await onUpdatePromoNotifications(newVal);
+      }
+    } finally {
+      setIsUpdatingPromo(false);
     }
   };
 
@@ -664,6 +690,47 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                 Tip: If a statement doesn&apos;t appear in your main inbox, check Spam or Promotions and mark <code className="text-slate-300">noreply@tut.org</code> as safe.
               </p>
             </div>
+
+            {/* Promotional Offers Opt-Out (Transactional Alerts Stay Enabled) */}
+            {onUpdatePromoNotifications && (
+              <div className="p-4 sm:p-5 space-y-3 border-t border-white/[0.06]">
+                <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                      promoEnabled
+                        ? 'bg-[#D4AF37]/15 border-[#D4AF37]/30 text-[#D4AF37]'
+                        : 'bg-slate-800/80 border-white/10 text-slate-400'
+                    }`}>
+                      <Award className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-white">Promotional Offers</span>
+                        <span className={`text-[11px] font-medium ${promoEnabled ? 'text-emerald-400' : 'text-slate-400'}`}>
+                          {promoEnabled ? 'Active' : 'Muted'}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-400 mt-0.5 leading-relaxed">
+                        Subscription discounts, renewal reminders &amp; savings tips. Loan, deposit, and security alerts always remain active.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={promoEnabled}
+                    disabled={isUpdatingPromo}
+                    onClick={() => handleTogglePromoDispatch(!promoEnabled)}
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer ${
+                      promoEnabled ? 'bg-[#D4AF37] justify-end' : 'bg-slate-800 justify-start'
+                    } ${isUpdatingPromo ? 'opacity-50 cursor-wait' : ''}`}
+                  >
+                    <motion.div layout className="w-5 h-5 rounded-full bg-white shadow-sm" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Device Push Alerts */}
             <div className="p-4 sm:p-5 space-y-3">
@@ -991,6 +1058,35 @@ export const UserNotificationsModal: React.FC<UserNotificationsModalProps> = ({
                     <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Rich Promotional Notification Cards (Hidden if opted out) */}
+            {promoEnabled && promoItems.length > 0 && activeFilter === 'all' && !searchQuery.trim() && (
+              <div className="px-4 py-3 space-y-3 border-b border-white/[0.06] bg-[#060c1a]/60">
+                {promoItems.map((promo) => (
+                  <PromoCard
+                    key={promo.id}
+                    id={promo.id}
+                    campaignId={promo.campaignId}
+                    title={promo.title}
+                    body={promo.body}
+                    ctaLabel={promo.ctaLabel}
+                    bannerUrl={promo.bannerUrl}
+                    targetUrl={promo.targetUrl}
+                    tierAccent={promo.tierAccent}
+                    originalPrice={promo.originalPrice}
+                    discountedPrice={promo.discountedPrice}
+                    discountPercent={promo.discountPercent}
+                    offerEndAt={promo.offerEndAt}
+                    compact
+                    onAction={(url, id) => {
+                      handlePromoAction(url, id);
+                      onClose();
+                    }}
+                    onDismiss={handlePromoDismiss}
+                  />
+                ))}
               </div>
             )}
 

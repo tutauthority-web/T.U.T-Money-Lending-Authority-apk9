@@ -370,6 +370,8 @@ export async function sendClosedAppWebPush(params: {
   eventType?: string;
   readId?: string;
   requireInteraction?: boolean;
+  image?: string;
+  actions?: Array<{ action: string; title: string }>;
 }): Promise<{ sentCount: number; skippedDuplicate?: boolean; expiredCount?: number } | null> {
   try {
     if (typeof window === "undefined") return null;
@@ -395,7 +397,9 @@ export async function sendClosedAppWebPush(params: {
         tag: params.tag || buildPushTag(cleanTitle, cleanBody),
         eventId: params.eventId || undefined,
         readId: params.readId || undefined,
-        requireInteraction: Boolean(params.requireInteraction)
+        requireInteraction: Boolean(params.requireInteraction),
+        ...(params.image ? { image: params.image } : {}),
+        ...(params.actions && params.actions.length > 0 ? { actions: params.actions } : {})
       })
     });
 
@@ -480,6 +484,8 @@ export async function showForegroundSystemNotification(
     readId?: string;
     eventId?: string;
     requireInteraction?: boolean;
+    image?: string;
+    actions?: Array<{ action: string; title: string }>;
   }
 ) {
   const cleanTitle = (title || "").trim();
@@ -489,17 +495,26 @@ export async function showForegroundSystemNotification(
 
   const targetUrl = options?.url || "/notifications";
   const resolvedTag = tag || buildPushTag(cleanTitle, cleanBody);
-  const actions = getNotificationActions(cleanTitle, cleanBody, targetUrl);
+  const actions =
+    options?.actions && options.actions.length > 0
+      ? options.actions.slice(0, 2)
+      : getNotificationActions(cleanTitle, cleanBody, targetUrl);
+  const safeImage =
+    options?.image && options.image.startsWith("/") && !options.image.startsWith("//")
+      ? options.image
+      : undefined;
   const swOptions: NotificationOptions & {
     data?: Record<string, string | undefined>;
     renotify?: boolean;
     requireInteraction?: boolean;
     vibrate?: number[];
+    image?: string;
     actions?: Array<{ action: string; title: string }>;
   } = {
     body: cleanBody,
     icon: "/icon-192.png",
     badge: "/tut-notification-badge-v2.png",
+    ...(safeImage ? { image: safeImage } : {}),
     tag: resolvedTag,
     renotify: false,
     requireInteraction: Boolean(options?.requireInteraction),

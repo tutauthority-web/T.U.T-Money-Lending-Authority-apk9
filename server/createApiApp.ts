@@ -9,6 +9,7 @@ import { generateHumanEmployeeResponse } from "../src/utils/workforceKnowledge";
 import embeddedFirebaseConfig from "../firebase-applet-config.json";
 import { mountContributionRoutes } from "./contributionRoutes";
 import { mountSavingsRoutes } from "./savingsRoutes";
+import { mountPromoRoutes } from "./promoRoutes";
 import { sendNotification as sendWebPushNotification, type PushSubscription as WebPushSubscription } from "web-push";
 
 dotenv.config();
@@ -2381,12 +2382,33 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
         });
       }
 
+      const rawImage = typeof req.body?.image === "string" ? req.body.image.trim() : "";
+      const safeImage = rawImage.startsWith("/") && !rawImage.startsWith("//") ? rawImage.slice(0, 200) : undefined;
+      const safeActions = Array.isArray(req.body?.actions)
+        ? req.body.actions
+            .filter(
+              (a: any) =>
+                a &&
+                typeof a.action === "string" &&
+                typeof a.title === "string" &&
+                a.action.trim() &&
+                a.title.trim()
+            )
+            .slice(0, 2)
+            .map((a: any) => ({
+              action: a.action.trim().slice(0, 40),
+              title: a.title.trim().slice(0, 40)
+            }))
+        : [];
+
       const payload = JSON.stringify({
         title,
         body,
         url: safeUrl,
         tag,
         requireInteraction,
+        ...(safeImage ? { image: safeImage } : {}),
+        ...(safeActions.length > 0 ? { actions: safeActions } : {}),
         ...(eventId ? { eventId } : {}),
         ...(readId ? { readId } : {})
       });
@@ -2499,6 +2521,20 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
       });
     })
   );
+
+  mountPromoRoutes({
+    app,
+    safeAsync,
+    verifyFirebaseIdToken,
+    verifyCallerIsAdmin: verifyCallerIsPushAdmin,
+    firebaseConfig: FIREBASE_PUBLIC_CONFIG,
+    getWebPushConfig,
+    decryptPushRelay,
+    normalizePushSub,
+    extractPushSubscriptions,
+    readFirestoreDocWithUserToken,
+    checkRateLimit: checkGatewayRateLimit
+  });
 
   // Guard unmatched /api/* endpoints from returning SPA HTML
   app.all("/api/*", (_req, res) => {

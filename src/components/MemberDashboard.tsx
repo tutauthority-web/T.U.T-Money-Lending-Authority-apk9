@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { PromoCard } from './common/PromoCard';
+import { usePromoInbox } from '../hooks/usePromoInbox';
 import { 
   Wallet, 
   Shield, 
@@ -575,9 +577,21 @@ export function MemberDashboard({
         navigateTab(customEvent.detail);
       }
     };
+    const handleTierDeepLink = (e: Event) => {
+      const customEvent = e as CustomEvent<'bronze' | 'silver' | 'gold'>;
+      if (customEvent.detail === 'bronze' || customEvent.detail === 'silver' || customEvent.detail === 'gold') {
+        setTargetSubscriptionTier(customEvent.detail);
+      }
+    };
     window.addEventListener('tut-navigate-member-tab', handleExternalTabNav);
-    return () => window.removeEventListener('tut-navigate-member-tab', handleExternalTabNav);
+    window.addEventListener('tut-navigate-subscription-tier', handleTierDeepLink);
+    return () => {
+      window.removeEventListener('tut-navigate-member-tab', handleExternalTabNav);
+      window.removeEventListener('tut-navigate-subscription-tier', handleTierDeepLink);
+    };
   }, [navigateTab]);
+
+  const { promoItems: activePromoItems, handlePromoAction, handlePromoDismiss } = usePromoInbox(db, profile);
   
   // Memoized transaction splits for high-performance zero-lag rendering
   const pendingTransactions = useMemo(() => transactions.filter(t => t.status === 'pending'), [transactions]);
@@ -1847,6 +1861,25 @@ export function MemberDashboard({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5 xl:gap-6 items-start">
             {/* Left Executive Column: Virtual Balance Card & Borrowing Limits */}
             <div className="md:col-span-5 xl:col-span-4 space-y-4">
+              {activePromoItems.length > 0 && (
+                <PromoCard
+                  id={activePromoItems[0].id}
+                  campaignId={activePromoItems[0].campaignId}
+                  title={activePromoItems[0].title}
+                  body={activePromoItems[0].body}
+                  ctaLabel={activePromoItems[0].ctaLabel}
+                  bannerUrl={activePromoItems[0].bannerUrl}
+                  targetUrl={activePromoItems[0].targetUrl}
+                  tierAccent={activePromoItems[0].tierAccent}
+                  originalPrice={activePromoItems[0].originalPrice}
+                  discountedPrice={activePromoItems[0].discountedPrice}
+                  discountPercent={activePromoItems[0].discountPercent}
+                  offerEndAt={activePromoItems[0].offerEndAt}
+                  compact
+                  onAction={handlePromoAction}
+                  onDismiss={handlePromoDismiss}
+                />
+              )}
 
             {/* Balance Card & Interactive Finish Selector */}
             {(() => {

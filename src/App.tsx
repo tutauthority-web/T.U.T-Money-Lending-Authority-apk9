@@ -757,6 +757,7 @@ export interface UserProfile {
   occupation: string;
   phone: string;
   emailNotificationsEnabled?: boolean;
+  promoNotificationsEnabled?: boolean;
   pushNotificationsEnabled?: boolean;
   pushProvider?: string;
   pushPlanTag?: string;
@@ -2357,6 +2358,22 @@ export default function App() {
       return;
     }
 
+    if (viewParam === 'subscription' || viewParam === 'premium' || cleanPath === '/premium' || cleanPath === '/subscription') {
+      const tierParamRaw = (parsed.searchParams.get('tier') || '').toLowerCase();
+      const validTier = tierParamRaw === 'bronze' || tierParamRaw === 'silver' || tierParamRaw === 'gold'
+        ? tierParamRaw
+        : undefined;
+      setShowProfileModal(false);
+      setShowNotificationCenter(false);
+      setActiveTransactionView(null);
+      setActiveMemberTab('subscription');
+      window.dispatchEvent(new CustomEvent('tut-navigate-member-tab', { detail: 'subscription' }));
+      if (validTier) {
+        window.dispatchEvent(new CustomEvent('tut-navigate-subscription-tier', { detail: validTier }));
+      }
+      return;
+    }
+
     if (action === 'pay_due' || action === 'loan' || action === 'deposit' || action === 'refund') {
       setShowProfileModal(false);
       setShowNotificationCenter(false);
@@ -3693,7 +3710,8 @@ export default function App() {
     permanentAddress: '',
     referenceContact: '',
     adminNotes: '',
-    emailNotificationsEnabled: true
+    emailNotificationsEnabled: true,
+    promoNotificationsEnabled: true
   });
 
   // Registration State
@@ -3740,7 +3758,8 @@ export default function App() {
         permanentAddress: profile.permanentAddress || '',
         referenceContact: profile.referenceContact || '',
         adminNotes: profile.adminNotes || '',
-        emailNotificationsEnabled: profile.emailNotificationsEnabled !== false
+        emailNotificationsEnabled: profile.emailNotificationsEnabled !== false,
+        promoNotificationsEnabled: profile.promoNotificationsEnabled !== false
       });
     }
   }, [profile]);
@@ -3772,7 +3791,8 @@ export default function App() {
         permanentAddress: profileData.permanentAddress,
         referenceContact: profileData.referenceContact,
         adminNotes: profileData.adminNotes,
-        emailNotificationsEnabled: profileData.emailNotificationsEnabled !== false
+        emailNotificationsEnabled: profileData.emailNotificationsEnabled !== false,
+        promoNotificationsEnabled: profileData.promoNotificationsEnabled !== false
       });
       addToast('Profile Updated', 'Your profile details have been updated successfully.', 'success');
       setShowProfileModal(false);
@@ -10031,6 +10051,34 @@ export default function App() {
                               {profileData.emailNotificationsEnabled ? 'Enabled' : 'Disabled'}
                             </button>
                           </div>
+
+                          {/* Promotional Offers & Reminders Opt-Out (Transactional alerts remain active) */}
+                          <div className="p-2.5 bg-slate-900/60 border border-white/5 rounded-xl flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
+                                <Bell className="w-3.5 h-3.5 text-amber-400" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-[11px] font-semibold text-slate-200 block leading-tight">Promotional Offers &amp; Reminders</span>
+                                <span className="text-[10px] text-slate-400 block leading-tight truncate">Tier offers &amp; reminders (loan alerts always stay on)</span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setProfileData({
+                                ...profileData,
+                                promoNotificationsEnabled: !profileData.promoNotificationsEnabled
+                              })}
+                              className={cn(
+                                "px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border transition-colors shrink-0 cursor-pointer",
+                                profileData.promoNotificationsEnabled !== false
+                                  ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20"
+                                  : "bg-slate-800 text-slate-400 border-white/10 hover:bg-slate-700"
+                              )}
+                            >
+                              {profileData.promoNotificationsEnabled !== false ? 'Enabled' : 'Muted'}
+                            </button>
+                          </div>
                         </div>
                       )}
 
@@ -10303,6 +10351,21 @@ export default function App() {
                 addToast('Save Failed', 'Unable to sync preferences with server.', 'warning');
               }
             }}
+            onUpdatePromoNotifications={async (enabled) => {
+              if (!profile?.uid) return;
+              try {
+                await updateDoc(doc(db, 'users', profile.uid), {
+                  promoNotificationsEnabled: enabled,
+                  updatedAt: serverTimestamp()
+                });
+                setProfile(prev => prev ? ({ ...prev, promoNotificationsEnabled: enabled }) : null);
+                addToast('Preferences Saved', `Promotional offers & reminders set to: ${enabled ? 'ACTIVE' : 'MUTED'}`, 'success');
+              } catch (err: any) {
+                console.error("Failed to update promotional notification preferences:", err);
+                addToast('Save Failed', 'Unable to sync promotional preferences.', 'warning');
+              }
+            }}
+            db={db}
             onSendTestEmail={async (targetEmail) => {
               return await sendEmail(
                 targetEmail,

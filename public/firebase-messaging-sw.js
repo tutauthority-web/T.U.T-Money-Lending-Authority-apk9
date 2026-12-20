@@ -237,7 +237,20 @@ function buildNotificationPayload(raw) {
     targetUrl.includes('admin_section') ||
     targetUrl.includes('action=pay_due')
   );
-  const actions = getNotificationActions(title, body, targetUrl);
+  const rawActions = Array.isArray(raw?.actions)
+    ? raw.actions
+    : Array.isArray(raw?.data?.actions)
+    ? raw.data.actions
+    : null;
+  const customActions = rawActions
+    ? rawActions
+        .filter((a) => a && typeof a.action === 'string' && typeof a.title === 'string' && a.action.trim() && a.title.trim())
+        .slice(0, 2)
+        .map((a) => ({ action: a.action.trim().slice(0, 40), title: a.title.trim().slice(0, 40) }))
+    : [];
+  const actions = customActions.length > 0 ? customActions : getNotificationActions(title, body, targetUrl);
+  const rawImage = String(raw?.image || raw?.notification?.image || raw?.data?.image || '').trim();
+  const safeImage = rawImage && rawImage.startsWith('/') && !rawImage.startsWith('//') ? rawImage : '';
 
   return {
     title,
@@ -246,6 +259,7 @@ function buildNotificationPayload(raw) {
       body,
       icon: "/icon-192.png",
       badge: "/tut-notification-badge-v2.png",
+      ...(safeImage ? { image: safeImage } : {}),
       tag,
       renotify: Boolean(raw?.renotify || raw?.data?.renotify === true),
       requireInteraction,
@@ -301,6 +315,9 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  if (event.action === 'dismiss_later') {
+    return;
+  }
   const notifData = event.notification.data || {};
   let targetUrl = notifData.url || '/notifications';
   let legacyType = 'OPEN_NOTIFICATIONS';

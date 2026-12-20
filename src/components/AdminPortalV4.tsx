@@ -25,6 +25,7 @@ import { AdminTransactionsView } from './admin/AdminTransactionsView';
 import { AdminReserveView } from './admin/AdminReserveView';
 import { AdminDepositsView } from './admin/AdminDepositsView';
 import { AdminAdsView } from './admin/AdminAdsView';
+import { AdminPromotionsView } from './admin/AdminPromotionsView';
 import { AdminNotificationsView, AdminNotificationItem } from './admin/AdminNotificationsView';
 import { AdminAllNotificationsView } from './admin/AdminAllNotificationsView';
 import { AdminSettingsView } from './admin/AdminSettingsView';
@@ -1390,6 +1391,17 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
               adminEmail={profile?.email || user?.email || 'Administrator'}
               logAuditEvent={logAuditEvent}
               addToast={addToast}
+            />
+          )}
+
+          {/* AUTOMATED PROMOTIONAL NOTIFICATIONS CONSOLE */}
+          {activeSection === 'promotions' && (
+            <AdminPromotionsView
+              db={db}
+              currentUser={user}
+              adminName={profile?.name || user?.displayName || 'Administrator'}
+              addToast={addToast}
+              logAuditEvent={logAuditEvent}
             />
           )}
 
