@@ -189,6 +189,14 @@ service cloud.firestore {
              (!('savingsPlanId' in data) || (data.savingsPlanId is string && data.savingsPlanId.size() <= 120)) &&
              (!('savingsInstallmentId' in data) || (data.savingsInstallmentId is string && data.savingsInstallmentId.size() <= 120)) &&
              (!('savingsKind' in data) || (data.savingsKind is string && data.savingsKind.size() <= 60)) &&
+             (!('offerId' in data) || data.offerId == null || (data.offerId is string && data.offerId.size() <= 120)) &&
+             (!('offerTitle' in data) || data.offerTitle == null || (data.offerTitle is string && data.offerTitle.size() <= 200)) &&
+             (!('basePrice' in data) || (isNumeric(data.basePrice) && data.basePrice >= 0 && data.basePrice < 10000000)) &&
+             (!('discountPercent' in data) || (isNumeric(data.discountPercent) && data.discountPercent >= 0 && data.discountPercent <= 90)) &&
+             (!('discountAmount' in data) || (isNumeric(data.discountAmount) && data.discountAmount >= 0 && data.discountAmount < 10000000)) &&
+             (!('payableAmount' in data) || (isNumeric(data.payableAmount) && data.payableAmount >= 0 && data.payableAmount < 10000000)) &&
+             (!('offerEndAt' in data) || data.offerEndAt == null || (data.offerEndAt is string && data.offerEndAt.size() <= 80)) &&
+             (!('pricingSnapshotAt' in data) || data.pricingSnapshotAt == null || (data.pricingSnapshotAt is string && data.pricingSnapshotAt.size() <= 80)) &&
              (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 140));
     }
 

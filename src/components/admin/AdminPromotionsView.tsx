@@ -140,6 +140,7 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
   const [offerDescBn, setOfferDescBn] = useState("");
   const [offerDiscount, setOfferDiscount] = useState<number>(20);
   const [offerEligibleTiers, setOfferEligibleTiers] = useState<MemberTierKey[]>(["bronze", "silver"]);
+  const [offerAppliesTo, setOfferAppliesTo] = useState<"silver" | "gold" | "all">("all");
   const [offerTargetTier, setOfferTargetTier] = useState<"silver" | "gold">("silver");
   const [offerStartAt, setOfferStartAt] = useState(() => new Date().toISOString().slice(0, 16));
   const [offerEndAt, setOfferEndAt] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16));
@@ -279,6 +280,7 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
     setOfferDescBn("");
     setOfferDiscount(20);
     setOfferEligibleTiers(["bronze", "silver"]);
+    setOfferAppliesTo("all");
     setOfferTargetTier("silver");
     setOfferStartAt(new Date().toISOString().slice(0, 16));
     setOfferEndAt(new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16));
@@ -309,7 +311,8 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
       descriptionBn: offerDescBn.trim() || undefined,
       discountPercent: Math.max(1, Math.min(90, Number(offerDiscount || 0))),
       eligibleTiers: offerEligibleTiers,
-      targetTier: offerTargetTier,
+      appliesTo: offerAppliesTo,
+      targetTier: offerAppliesTo === "gold" ? "gold" : offerAppliesTo === "silver" ? "silver" : offerTargetTier,
       startAt: startIso,
       endAt: endIso,
       active: offerActive,
@@ -790,7 +793,7 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
                 rows={2}
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"
               />
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="block space-y-1">
                   <span className="text-slate-400">Discount %</span>
                   <input
@@ -803,16 +806,52 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-slate-400">Promoted Tier</span>
+                  <span className="text-slate-400">Applies To (Pricing)</span>
+                  <select
+                    value={offerAppliesTo}
+                    onChange={(e) => {
+                      const val = e.target.value === "silver" ? "silver" : e.target.value === "gold" ? "gold" : "all";
+                      setOfferAppliesTo(val);
+                      if (val === "silver" || val === "gold") setOfferTargetTier(val);
+                    }}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="all">All Subscriptions (Silver &amp; Gold)</option>
+                    <option value="silver">Silver Only (৳50/mo)</option>
+                    <option value="gold">Gold Only (৳100/mo)</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-slate-400">Promoted Tier (Notification)</span>
                   <select
                     value={offerTargetTier}
                     onChange={(e) => setOfferTargetTier(e.target.value === "gold" ? "gold" : "silver")}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                    disabled={offerAppliesTo !== "all"}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
                   >
                     <option value="silver">Silver (৳50/mo)</option>
                     <option value="gold">Gold (৳100/mo)</option>
                   </select>
                 </label>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300 tabular-nums">
+                Price Preview:{" "}
+                {(offerAppliesTo === "all" || offerAppliesTo === "silver") && (
+                  <span className="mr-3">
+                    Silver ৳{TIER_PRICING.silver.monthly} →{" "}
+                    <strong className="text-emerald-300">
+                      ৳{computeDiscountedPrice(TIER_PRICING.silver.monthly, offerDiscount)}
+                    </strong>
+                  </span>
+                )}
+                {(offerAppliesTo === "all" || offerAppliesTo === "gold") && (
+                  <span>
+                    Gold ৳{TIER_PRICING.gold.monthly} →{" "}
+                    <strong className="text-amber-300">
+                      ৳{computeDiscountedPrice(TIER_PRICING.gold.monthly, offerDiscount)}
+                    </strong>
+                  </span>
+                )}
               </div>
               <div className="space-y-1">
                 <span className="text-slate-400">Eligible Member Tiers</span>
@@ -895,13 +934,20 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
               offers.map((offer) => {
                 const expired = new Date(offer.endAt).getTime() <= Date.now();
                 const isLive = offer.active && !expired;
-                const orig = TIER_PRICING[offer.targetTier || "silver"].monthly;
-                const disc = computeDiscountedPrice(orig, offer.discountPercent);
+                const appliesTo = offer.appliesTo || offer.targetTier || "all";
+                const silverDisc = computeDiscountedPrice(TIER_PRICING.silver.monthly, offer.discountPercent);
+                const goldDisc = computeDiscountedPrice(TIER_PRICING.gold.monthly, offer.discountPercent);
+                const appliesLabel =
+                  appliesTo === "all"
+                    ? `All Subscriptions (Silver ৳${TIER_PRICING.silver.monthly}→৳${silverDisc}, Gold ৳${TIER_PRICING.gold.monthly}→৳${goldDisc})`
+                    : appliesTo === "gold"
+                    ? `Gold (৳${TIER_PRICING.gold.monthly}→৳${goldDisc})`
+                    : `Silver (৳${TIER_PRICING.silver.monthly}→৳${silverDisc})`;
                 return (
                   <div key={offer.id} className="rounded-2xl border border-slate-800 bg-[#0b1426] p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-bold text-white">{offer.title}</span>
                           <span
                             className={`rounded px-2 py-0.5 text-[10px] font-bold ${
@@ -915,8 +961,11 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
                             {isLive ? "LIVE" : expired ? "EXPIRED" : "PAUSED"}
                           </span>
                         </div>
-                        <div className="mt-1 text-xs text-slate-400 tabular-nums">
-                          {offer.discountPercent}% off · ৳{orig} → ৳{disc} · Tiers: {(offer.eligibleTiers || []).join(", ")}
+                        <div className="mt-1 text-xs text-slate-300 tabular-nums">
+                          {offer.discountPercent}% off · {appliesLabel}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          Eligible: {(offer.eligibleTiers || []).join(", ")} · Notification Focus: {(offer.targetTier || "silver").toUpperCase()}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
                           {new Date(offer.startAt).toLocaleString()} → {new Date(offer.endAt).toLocaleString()}
@@ -939,6 +988,7 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
                             setOfferDescBn(offer.descriptionBn || "");
                             setOfferDiscount(offer.discountPercent);
                             setOfferEligibleTiers(offer.eligibleTiers || ["bronze"]);
+                            setOfferAppliesTo(offer.appliesTo || offer.targetTier || "all");
                             setOfferTargetTier(offer.targetTier || "silver");
                             setOfferStartAt(new Date(offer.startAt).toISOString().slice(0, 16));
                             setOfferEndAt(new Date(offer.endAt).toISOString().slice(0, 16));

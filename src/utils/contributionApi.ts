@@ -151,6 +151,7 @@ export async function purchaseSubscriptionWithBalanceViaApi(params: {
   tier: string;
   durationMonths: number;
   idempotencyKey?: string;
+  expectedAmount?: number;
 }): Promise<{
   success: boolean;
   idempotentReplay?: boolean;
@@ -159,6 +160,16 @@ export async function purchaseSubscriptionWithBalanceViaApi(params: {
   transactionRef: string;
   newDeposit: number;
   newBorrowLimit: number;
+  pricingSnapshot?: {
+    offerId: string | null;
+    offerTitle: string | null;
+    basePrice: number;
+    discountPercent: number;
+    discountAmount: number;
+    payableAmount: number;
+    offerEndAt: string | null;
+    pricingSnapshotAt: string;
+  };
   record: ContributionRecord;
   member: ContributionMemberPrivate;
   bronzeReserveAvailable: number;
@@ -175,6 +186,7 @@ export async function submitExternalSubscriptionSlipViaApi(params: {
   paymentMethod: 'bkash' | 'nagad' | 'desk' | 'Bkash' | 'Nagad' | 'Cash';
   accountNumber: string;
   transactionId?: string;
+  expectedAmount?: number;
 }): Promise<{
   success: boolean;
   txId: string;
@@ -182,6 +194,16 @@ export async function submitExternalSubscriptionSlipViaApi(params: {
   transactionId: string;
   status: 'pending';
   amount: number;
+  pricingSnapshot?: {
+    offerId: string | null;
+    offerTitle: string | null;
+    basePrice: number;
+    discountPercent: number;
+    discountAmount: number;
+    payableAmount: number;
+    offerEndAt: string | null;
+    pricingSnapshotAt: string;
+  };
   message: string;
 }> {
   return apiRequest('/api/contributions/submit-external-slip', {
@@ -200,6 +222,20 @@ export async function verifySubscriptionTransactionViaApi(txId: string, notes?: 
   memoId: string;
   verifiedContribution: number;
   bronzeReserveAdded: number;
+  pricingVerification?: {
+    expectedPayable: number;
+    basePrice: number;
+    discountPercent: number;
+    discountAmount: number;
+    offerId: string | null;
+    offerTitle: string | null;
+    offerEndAt: string | null;
+    paidAmount: number;
+    delta: number;
+    isUnderpaid: boolean;
+    honoredSnapshot: boolean;
+    offerExpiredSinceSubmit: boolean;
+  };
 }> {
   return apiRequest('/api/admin/contributions/verify-transaction', {
     method: 'POST',

@@ -23,6 +23,12 @@ import {
   type LeaderboardCategory,
   type MigrationRecordDetail
 } from "../src/utils/contributionTypes";
+import {
+  buildPricingSnapshot,
+  computeSubscriptionPricing,
+  resolveExpectedPayableFromSnapshot,
+  type PricingOfferLike
+} from "../src/utils/subscriptionPricing";
 
 export interface ContributionRoutesDeps {
   app: express.Express;
@@ -667,9 +673,11 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
       const rawTier = String(req.body?.tier || "bronze").toLowerCase();
       const rawMonths = Number(req.body?.durationMonths) || 1;
       const idempotencyKey = String(req.body?.idempotencyKey || "").trim();
+      const hasClientExpectedAmount =
+        req.body?.expectedAmount !== undefined && req.body?.expectedAmount !== null && req.body?.expectedAmount !== "";
+      const clientExpectedAmount = hasClientExpectedAmount ? Math.round(Number(req.body.expectedAmount)) : null;
 
-      const pricing = computeCanonicalPackagePrice(rawTier, rawMonths, true);
-      if (pricing.tier === "bronze" || pricing.finalPayable <= 0) {
+      if (rawTier === "bronze") {
         return res.status(400).json({
           success: false,
           error: "Bronze Basic is free and does not process monetary contributions."
@@ -687,11 +695,12 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         }
       }
 
-      const [userDoc, policy, reserve, memberDoc] = await Promise.all([
+      const [userDoc, policy, reserve, memberDoc, rawOffers] = await Promise.all([
         getDoc("users", uid, idToken),
         getPolicy(idToken),
         getReserveSummary(idToken),
-        getDoc("contribution_members", uid, idToken).catch(() => null)
+        getDoc("contribution_members", uid, idToken).catch(() => null),
+        listCollection("promo_offers", idToken, 100).catch(() => [])
       ]);
 
       if (!userDoc || userDoc.status !== "approved") {
@@ -700,6 +709,44 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
           error: "Membership must be approved before purchasing a subscription."
         });
       }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const computedPricing = computeSubscriptionPricing({
+        targetTier: rawTier,
+        memberTier: userDoc.subscriptionTier || "bronze",
+        offers: rawOffers as PricingOfferLike[],
+        durationMonths: rawMonths,
+        includeLateBuffer: false,
+        now
+      });
+      const pricing = {
+        tier: computedPricing.tier,
+        durationMonths: computedPricing.durationMonths,
+        netSubscriptionFee: computedPricing.discountedPrice,
+        finalPayable: computedPricing.payableAmount
+      };
+      if (pricing.tier === "bronze" || pricing.finalPayable <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Bronze Basic is free and does not process monetary contributions."
+        });
+      }
+
+      // Guard against stale or tampered client price
+      if (
+        hasClientExpectedAmount &&
+        (!Number.isFinite(clientExpectedAmount) || clientExpectedAmount !== pricing.finalPayable)
+      ) {
+        return res.status(409).json({
+          success: false,
+          error: `Subscription price updated to ৳${pricing.finalPayable.toLocaleString()}. Please review the latest price before confirming.`,
+          expectedAmount: pricing.finalPayable,
+          pricing: computedPricing
+        });
+      }
+
+      const pricingSnapshot = buildPricingSnapshot(computedPricing, nowIso);
 
       const currentDeposit = Number(userDoc.totalDeposit) || 0;
       if (currentDeposit < pricing.finalPayable) {
@@ -710,8 +757,6 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
       }
 
       const newDeposit = roundMoney(currentDeposit - pricing.finalPayable);
-      const now = new Date();
-      const nowIso = now.toISOString();
       const period = getPeriodKeys(now);
 
       let expiresAt = new Date();
@@ -794,7 +839,8 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         verifiedAt: nowIso,
         monthKey: period.monthKey,
         yearKey: period.yearKey,
-        updatedAt: nowIso
+        updatedAt: nowIso,
+        ...pricingSnapshot
       };
 
       const ledgerEntryId = `bsl_alloc_${txId}`;
@@ -854,6 +900,7 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
             status: "confirmed",
             subscriptionTier: pricing.tier,
             subscriptionMonths: pricing.durationMonths,
+            ...pricingSnapshot,
             approvedAt: nowIso,
             timestamp: now
           },
@@ -915,6 +962,7 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         transactionRef: trxRef,
         newDeposit,
         newBorrowLimit: baseLimit,
+        pricingSnapshot,
         record: contribRecord,
         member: updatedMember,
         bronzeReserveAvailable: nextReserve.availableBalance
@@ -948,15 +996,54 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         return res.status(400).json({ success: false, error: "Valid payment TrxID required." });
       }
 
-      const pricing = computeCanonicalPackagePrice(String(tier || "silver"), Number(durationMonths) || 1, true);
+      const hasClientExpectedAmount =
+        req.body?.expectedAmount !== undefined && req.body?.expectedAmount !== null && req.body?.expectedAmount !== "";
+      const clientExpectedAmount = hasClientExpectedAmount ? Math.round(Number(req.body.expectedAmount)) : null;
+
+      if (String(tier || "").toLowerCase() === "bronze") {
+        return res.status(400).json({ success: false, error: "Free Bronze does not require external payment." });
+      }
+
+      const [userDoc, rawOffers] = await Promise.all([
+        getDoc("users", uid, idToken),
+        listCollection("promo_offers", idToken, 100).catch(() => [])
+      ]);
+      if (!userDoc || userDoc.status !== "approved") {
+        return res.status(403).json({ success: false, error: "Approved membership required." });
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const computedPricing = computeSubscriptionPricing({
+        targetTier: String(tier || "silver"),
+        memberTier: userDoc.subscriptionTier || "bronze",
+        offers: rawOffers as PricingOfferLike[],
+        durationMonths: Number(durationMonths) || 1,
+        includeLateBuffer: false,
+        now
+      });
+      const pricing = {
+        tier: computedPricing.tier,
+        durationMonths: computedPricing.durationMonths,
+        finalPayable: computedPricing.payableAmount
+      };
       if (pricing.tier === "bronze" || pricing.finalPayable <= 0) {
         return res.status(400).json({ success: false, error: "Free Bronze does not require external payment." });
       }
 
-      const userDoc = await getDoc("users", uid, idToken);
-      if (!userDoc || userDoc.status !== "approved") {
-        return res.status(403).json({ success: false, error: "Approved membership required." });
+      // Guard against stale or tampered client price
+      if (
+        hasClientExpectedAmount &&
+        (!Number.isFinite(clientExpectedAmount) || clientExpectedAmount !== pricing.finalPayable)
+      ) {
+        return res.status(409).json({
+          success: false,
+          error: `Subscription price updated to ৳${pricing.finalPayable.toLocaleString()}. Please review the latest price before submitting.`,
+          expectedAmount: pricing.finalPayable,
+          pricing: computedPricing
+        });
       }
+      const pricingSnapshot = buildPricingSnapshot(computedPricing, nowIso);
 
       // Check duplicate TrxID for this user's pending/confirmed txs
       if (cleanTrx) {
@@ -977,7 +1064,6 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         }
       }
 
-      const now = new Date();
       const txId = `SUB_EXT_${uid.slice(0, 6)}_${Date.now()}`;
       const memoId = `TUT-${Date.now().toString().slice(-6)}`;
       const effectiveTrx = cleanTrx || `CASH-${Date.now().toString().slice(-6)}`;
@@ -999,6 +1085,7 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
               status: "pending",
               subscriptionTier: pricing.tier,
               subscriptionMonths: pricing.durationMonths,
+              ...pricingSnapshot,
               timestamp: now
             },
             { exists: false }
@@ -1014,6 +1101,7 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         transactionId: effectiveTrx,
         status: "pending",
         amount: pricing.finalPayable,
+        pricingSnapshot,
         message: "Payment slip submitted to Clearing Desk. Contribution & Reserve allocation credit once verified."
       });
     })
@@ -1206,14 +1294,28 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
       const grossAmount = roundMoney(Number(txDoc.amount) || 0);
       const tier = String(txDoc.subscriptionTier || "bronze").toLowerCase();
       const months = Number(txDoc.subscriptionMonths) || 1;
-      const pricing = computeCanonicalPackagePrice(tier, months, true);
+      const rawOffers = await listCollection("promo_offers", idToken, 100).catch(() => []);
+      const pricingVerification = resolveExpectedPayableFromSnapshot(
+        txDoc,
+        rawOffers as PricingOfferLike[],
+        userDoc.subscriptionTier || "bronze",
+        now
+      );
+
+      if (pricingVerification.isUnderpaid) {
+        return res.status(400).json({
+          success: false,
+          error: `Underpaid subscription: received ৳${pricingVerification.paidAmount.toLocaleString()}, expected ৳${pricingVerification.expectedPayable.toLocaleString()}.`,
+          pricingVerification
+        });
+      }
 
       const contributableAmount =
         grossAmount <= 0
           ? 0
           : policy.lateBufferIncludedInContribution
           ? grossAmount
-          : Math.min(grossAmount, pricing.netSubscriptionFee || grossAmount);
+          : Math.min(grossAmount, pricingVerification.expectedPayable || grossAmount);
       const split = calculateAllocationSplit(contributableAmount, policy);
 
       // Update User Subscription State
@@ -1300,7 +1402,15 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
           verifiedAt: nowIso,
           monthKey: period.monthKey,
           yearKey: period.yearKey,
-          updatedAt: nowIso
+          updatedAt: nowIso,
+          offerId: pricingVerification.offerId,
+          offerTitle: pricingVerification.offerTitle,
+          basePrice: pricingVerification.basePrice,
+          discountPercent: pricingVerification.discountPercent,
+          discountAmount: pricingVerification.discountAmount,
+          payableAmount: pricingVerification.expectedPayable,
+          offerEndAt: pricingVerification.offerEndAt,
+          pricingSnapshotAt: typeof txDoc.pricingSnapshotAt === "string" ? txDoc.pricingSnapshotAt : nowIso
         };
 
         const balanceBefore = reserve.availableBalance;
@@ -1364,7 +1474,7 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
           actorEmail: adminEmail,
           actorName: "Administrator",
           action: "ADMIN_VERIFIED_SUBSCRIPTION_CONTRIBUTION",
-          details: `Verified subscription tx ${txId} (৳${grossAmount}) -> Contribution ৳${contributableAmount}, Bronze Reserve +৳${split.bronzeSupportAmount}.`,
+          details: `Verified subscription tx ${txId} (paid ৳${grossAmount}, expected ৳${pricingVerification.expectedPayable}${pricingVerification.discountPercent > 0 ? `, base ৳${pricingVerification.basePrice} −${pricingVerification.discountPercent}%` : ""}${pricingVerification.offerExpiredSinceSubmit ? " [offer expired after submit — snapshot honored]" : ""}) -> Contribution ৳${contributableAmount}, Bronze Reserve +৳${split.bronzeSupportAmount}.`,
           severity: "info"
         })
       );
@@ -1376,7 +1486,8 @@ export function mountContributionRoutes(deps: ContributionRoutesDeps): void {
         txId,
         memoId: cleanMemoId,
         verifiedContribution: contributableAmount,
-        bronzeReserveAdded: split.bronzeSupportAmount
+        bronzeReserveAdded: split.bronzeSupportAmount,
+        pricingVerification
       });
     })
   );

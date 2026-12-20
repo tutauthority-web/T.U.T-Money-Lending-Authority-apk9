@@ -174,6 +174,14 @@ export interface ContributionRecord {
   monthKey: string;
   yearKey: string;
   updatedAt?: string;
+  offerId?: string | null;
+  offerTitle?: string | null;
+  basePrice?: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  payableAmount?: number;
+  offerEndAt?: string | null;
+  pricingSnapshotAt?: string | null;
 }
 
 export interface BronzeSupportReserveSummary {

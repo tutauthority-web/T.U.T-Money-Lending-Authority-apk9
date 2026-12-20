@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { UnifiedRequestItem } from './types';
 import { BkashLogo, NagadLogo } from '../PaymentBrandLogos';
+import { resolveExpectedPayableFromSnapshot } from '../../utils/subscriptionPricing';
 
 interface AdminRequestsViewProps {
   requests: UnifiedRequestItem[];
@@ -300,13 +301,58 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
                 <div>
                   <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                     <Banknote className="w-3 h-3 text-amber-400" />
-                    <span>{isRegistration ? 'Application Scope' : 'Requested Amount'}</span>
+                    <span>{isRegistration ? 'Application Scope' : isSubscription ? 'Payable / Received' : 'Requested Amount'}</span>
                   </div>
                   <div className="text-lg font-bold font-mono tabular-nums text-amber-400 mt-0.5">
                     {isRegistration
                       ? 'KYC Onboarding'
                       : `৳ ${selectedRequest.requestedAmount.toLocaleString()}`}
                   </div>
+                  {isSubscription && (() => {
+                    const ver = resolveExpectedPayableFromSnapshot(
+                      {
+                        amount: selectedRequest.requestedAmount,
+                        subscriptionTier: selectedRequest.subscriptionTier,
+                        subscriptionMonths: selectedRequest.subscriptionMonths,
+                        offerId: selectedRequest.offerId,
+                        offerTitle: selectedRequest.offerTitle,
+                        basePrice: selectedRequest.basePrice,
+                        discountPercent: selectedRequest.discountPercent,
+                        discountAmount: selectedRequest.discountAmount,
+                        payableAmount: selectedRequest.payableAmount,
+                        offerEndAt: selectedRequest.offerEndAt
+                      },
+                      [],
+                      selectedRequest.memberTier || 'bronze'
+                    );
+                    return (
+                      <div className="mt-1 space-y-0.5 text-[11px] tabular-nums">
+                        <div className="text-slate-300">
+                          Base: <span className="font-mono">৳{ver.basePrice.toLocaleString()}</span>
+                          {ver.discountPercent > 0 && (
+                            <span className="ml-1.5 text-emerald-300 font-semibold">
+                              −{ver.discountPercent}% ({ver.offerTitle || 'Offer'})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-slate-200">
+                          Expected: <strong className="font-mono text-emerald-300">৳{ver.expectedPayable.toLocaleString()}</strong>
+                          {ver.isUnderpaid ? (
+                            <span className="ml-1.5 text-rose-400 font-semibold">
+                              (Underpaid by ৳{Math.abs(ver.delta).toLocaleString()})
+                            </span>
+                          ) : ver.discountPercent > 0 ? (
+                            <span className="ml-1.5 text-emerald-400 font-semibold">✓ Amount matches</span>
+                          ) : null}
+                        </div>
+                        {ver.offerExpiredSinceSubmit && ver.honoredSnapshot && (
+                          <div className="text-[10.5px] text-amber-300">
+                            Offer ended after submit — snapshotted price honored
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -999,8 +1045,13 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
                         ৳ {req.requestedAmount.toLocaleString()}
                       </div>
                       {isSub && (
-                        <div className="text-[10.5px] font-semibold text-sky-300 capitalize">
-                          {(req.subscriptionTier || 'bronze').toUpperCase()} • {req.subscriptionMonths || 1} mo
+                        <div className="text-[10.5px] font-semibold text-sky-300 capitalize space-y-0.5">
+                          <div>{(req.subscriptionTier || 'bronze').toUpperCase()} • {req.subscriptionMonths || 1} mo</div>
+                          {typeof req.discountPercent === 'number' && req.discountPercent > 0 && typeof req.basePrice === 'number' && (
+                            <div className="text-[10px] text-emerald-300 normal-case tabular-nums">
+                              Base ৳{req.basePrice} · −{req.discountPercent}% · Expected ৳{(req.payableAmount ?? req.requestedAmount).toLocaleString()}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

@@ -43,6 +43,7 @@ import type {
   ContributionMigrationReport,
   ContributionRecord
 } from '../../utils/contributionTypes';
+import { resolveExpectedPayableFromSnapshot } from '../../utils/subscriptionPricing';
 
 interface AdminContributionsViewProps {
   addToast: (title: string, body: string, type?: 'info' | 'success' | 'warning') => void;
@@ -563,7 +564,9 @@ export const AdminContributionsView: React.FC<AdminContributionsViewProps> = ({
                   </div>
 
                   <div className="space-y-2">
-                    {dashboard.pendingSubscriptionTransactions.map((tx) => (
+                    {dashboard.pendingSubscriptionTransactions.map((tx) => {
+                      const ver = resolveExpectedPayableFromSnapshot(tx);
+                      return (
                       <div
                         key={tx.id}
                         className="p-3 rounded-xl bg-[#090F24] border border-[#16274E] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
@@ -572,9 +575,28 @@ export const AdminContributionsView: React.FC<AdminContributionsViewProps> = ({
                           <div className="font-bold text-white">
                             {tx.userName} · <span className="uppercase text-amber-300">{tx.subscriptionTier || 'silver'}</span> ({tx.subscriptionMonths || 1}mo)
                           </div>
-                          <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                          <div className="text-[11px] font-mono text-slate-400 mt-0.5 tabular-nums">
                             ৳{(Number(tx.amount) || 0).toLocaleString()} via {tx.method} · Trx: {tx.transactionId} · Memo: {tx.memoId || '—'}
                           </div>
+                          {ver.honoredSnapshot && (
+                            <div className="text-[10.5px] text-slate-300 mt-0.5 tabular-nums">
+                              Base ৳{ver.basePrice.toLocaleString()}
+                              {ver.discountPercent > 0 && (
+                                <span className="text-emerald-300 font-semibold">
+                                  {' '}· −{ver.discountPercent}% ({ver.offerTitle || 'Offer'})
+                                </span>
+                              )}
+                              {' '}· Expected <strong className="text-emerald-300">৳{ver.expectedPayable.toLocaleString()}</strong>
+                              {ver.isUnderpaid ? (
+                                <span className="text-rose-400 font-semibold ml-1.5">Underpaid</span>
+                              ) : (
+                                <span className="text-emerald-400 font-semibold ml-1.5">✓ Exact</span>
+                              )}
+                              {ver.offerExpiredSinceSubmit && (
+                                <span className="text-amber-300 ml-1.5">(Expired after submit — honored)</span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -597,7 +619,8 @@ export const AdminContributionsView: React.FC<AdminContributionsViewProps> = ({
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

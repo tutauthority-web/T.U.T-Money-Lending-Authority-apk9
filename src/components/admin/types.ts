@@ -121,6 +121,14 @@ export interface UnifiedRequestItem {
   proofUrl?: string;
   subscriptionTier?: 'bronze' | 'silver' | 'gold' | string;
   subscriptionMonths?: number;
+  offerId?: string | null;
+  offerTitle?: string | null;
+  basePrice?: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  payableAmount?: number;
+  offerEndAt?: string | null;
+  pricingSnapshotAt?: string | null;
   
   // Raw references
   rawTx?: Transaction;

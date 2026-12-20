@@ -89,6 +89,7 @@ import { SubscriptionHubView } from './SubscriptionHubView';
 import { SavingsHubView } from './savings/SavingsHubView';
 import type { SavingsEmergencyRequest, SavingsInstallment, SavingsPlan } from '../types/savings';
 import { purchaseSubscriptionWithBalanceViaApi } from '../utils/contributionApi';
+import { useActivePromoOffers } from '../hooks/useActivePromoOffers';
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
 import { db, auth } from '../firebase';
 import tutLogo from '../assets/images/tut-logo-main.png';
@@ -695,10 +696,12 @@ export function MemberDashboard({
   const [selectedDealMemo, setSelectedDealMemo] = useState<any | null>(null);
   const featuredDropsScrollRef = useRef<HTMLDivElement>(null);
 
+  const { offers: activePromoOffers, nowMs: promoPricingNowMs } = useActivePromoOffers(db);
+
   // Instant 100% working subscription purchase with account deposit balance
   const handleInstantBalancePurchase = async (tier: 'bronze' | 'silver' | 'gold', monthsCount: number) => {
     if (!profile?.uid) return;
-    const pricing = getSubscriptionPricing(tier, profile, monthsCount);
+    const pricing = getSubscriptionPricing(tier, profile, monthsCount, activePromoOffers, promoPricingNowMs);
     
     if ((profile.totalDeposit || 0) < pricing.price) {
       setInstantBuyError(`Insufficient account balance. Required: ৳${pricing.price.toLocaleString()} BDT, Available: ৳${(profile.totalDeposit || 0).toLocaleString()} BDT. Please deposit balance or use mobile banking.`);
@@ -725,7 +728,8 @@ export function MemberDashboard({
       const result = await purchaseSubscriptionWithBalanceViaApi({
         tier,
         durationMonths: monthsCount,
-        idempotencyKey
+        idempotencyKey,
+        expectedAmount: pricing.price
       });
 
       if (sendWorkflowNotification) {

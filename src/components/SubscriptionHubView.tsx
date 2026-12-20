@@ -57,6 +57,13 @@ import {
   DEFAULT_CONTRIBUTION_POLICY,
   calculateAllocationSplit
 } from '../utils/contributionTypes';
+import {
+  SUBSCRIPTION_DURATION_OPTIONS,
+  VERIFIED_TIER_BASE_PRICES,
+  VERIFIED_TIER_LIMITS,
+  computeSubscriptionPricing
+} from '../utils/subscriptionPricing';
+import { useActivePromoOffers } from '../hooks/useActivePromoOffers';
 
 interface SubscriptionHubViewProps {
   profile: UserProfile;
@@ -91,8 +98,8 @@ const TIER_CATALOG: TierCatalogItem[] = [
     name: "Bronze Basic",
     tier: "BRONZE RESERVE",
     short: "BRONZE",
-    limit: 500,
-    monthly: 0,
+    limit: VERIFIED_TIER_LIMITS.bronze,
+    monthly: VERIFIED_TIER_BASE_PRICES.bronze,
     color: "#B67C52",
     accent: "#E2B794",
     glow: "rgba(182,124,82,0.20)",
@@ -111,8 +118,8 @@ const TIER_CATALOG: TierCatalogItem[] = [
     name: "Silver Executive",
     tier: "EXECUTIVE SILVER",
     short: "SILVER",
-    limit: 1500,
-    monthly: 50,
+    limit: VERIFIED_TIER_LIMITS.silver,
+    monthly: VERIFIED_TIER_BASE_PRICES.silver,
     color: "#94A3B8",
     accent: "#E2E8F0",
     glow: "rgba(203,213,225,0.18)",
@@ -131,8 +138,8 @@ const TIER_CATALOG: TierCatalogItem[] = [
     name: "Gold Sovereign Elite",
     tier: "SOVEREIGN GOLD",
     short: "GOLD",
-    limit: 2500,
-    monthly: 100,
+    limit: VERIFIED_TIER_LIMITS.gold,
+    monthly: VERIFIED_TIER_BASE_PRICES.gold,
     color: "#C59F52",
     accent: "#EAD39C",
     glow: "rgba(197,159,82,0.22)",
@@ -148,18 +155,7 @@ const TIER_CATALOG: TierCatalogItem[] = [
   }
 ];
 
-interface DurationOption {
-  dur: number;
-  name: string;
-  off: number;
-}
-
-const DURATION_OPTIONS: DurationOption[] = [
-  { dur: 1, name: 'Monthly', off: 0 },
-  { dur: 3, name: 'Quarter', off: 10 },
-  { dur: 6, name: 'Semi Annual', off: 15 },
-  { dur: 12, name: 'Annual', off: 20 }
-];
+const DURATION_OPTIONS = SUBSCRIPTION_DURATION_OPTIONS;
 
 const TIER_SURFACE_THEMES: Record<'bronze' | 'silver' | 'gold', {
   shellBg: string;
@@ -223,6 +219,9 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 }) => {
   // Subscription page ALWAYS opens on its main catalog page ("Update Tier")
   const [selectedPackage, setSelectedPackage] = useState<TierCatalogItem | null>(null);
+
+  // Live promotional offers + auto-expiry ticker
+  const { offers: activeOffers, nowMs: pricingNowMs } = useActivePromoOffers(db);
 
   // Flow step: 1 = Duration, 2 = Review / Invoice Summary, 3 = Payment
   const [purchaseStep, setPurchaseStep] = useState<1 | 2 | 3>(1);
@@ -305,38 +304,51 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
     desk: { counter: 'Counter #2', branch: 'T.U.T. Head Office Cashier', hours: '10:00 AM - 6:00 PM' }
   };
 
-  // Financial Calculations
+  // Authoritative Financial Calculations (single shared pricing source)
   const calculations = useMemo(() => {
-    if (!selectedPackage) return { baseRateTotal: 0, discountPercent: 0, discountAmount: 0, lateBuffer: 0, netReserveContribution: 0, finalPayable: 0 };
-    
-    if (selectedPackage.id === 'bronze') {
+    if (!selectedPackage) {
       return {
         baseRateTotal: 0,
         discountPercent: 0,
         discountAmount: 0,
         lateBuffer: 0,
         netReserveContribution: 0,
-        finalPayable: 0
+        finalPayable: 0,
+        hasActiveOffer: false,
+        discountSource: 'none' as const,
+        offerId: null as string | null,
+        offerTitle: null as string | null,
+        offerEndAt: null as string | null,
+        discountBadgeBn: '',
+        offerEndBn: ''
       };
     }
 
-    const durOpt = DURATION_OPTIONS.find(d => d.dur === durationMonths) || DURATION_OPTIONS[0];
-    const baseRateTotal = selectedPackage.monthly * durationMonths;
-    const discountPercent = durOpt.off;
-    const discountAmount = Math.round(baseRateTotal * (discountPercent / 100));
-    const lateBuffer = 10; // Refundable late renewal buffer
-    const netReserveContribution = Math.max(0, baseRateTotal - discountAmount);
-    const finalPayable = Math.max(0, netReserveContribution + lateBuffer);
+    const priced = computeSubscriptionPricing({
+      targetTier: selectedPackage.id,
+      memberTier: profile.subscriptionTier || 'bronze',
+      offers: activeOffers,
+      durationMonths,
+      includeLateBuffer: false,
+      now: pricingNowMs
+    });
 
     return {
-      baseRateTotal,
-      discountPercent,
-      discountAmount,
-      lateBuffer,
-      netReserveContribution,
-      finalPayable
+      baseRateTotal: priced.basePrice,
+      discountPercent: priced.discountPercent,
+      discountAmount: priced.discountAmount,
+      lateBuffer: priced.lateBuffer,
+      netReserveContribution: priced.discountedPrice,
+      finalPayable: priced.payableAmount,
+      hasActiveOffer: priced.hasActiveOffer,
+      discountSource: priced.discountSource,
+      offerId: priced.offerId,
+      offerTitle: priced.offerTitle,
+      offerEndAt: priced.offerEndAt,
+      discountBadgeBn: priced.discountBadgeBn,
+      offerEndBn: priced.offerEndBn
     };
-  }, [selectedPackage, durationMonths]);
+  }, [selectedPackage, durationMonths, profile.subscriptionTier, activeOffers, pricingNowMs]);
 
   const activePolicy = contribOverview?.policy || DEFAULT_CONTRIBUTION_POLICY;
 
@@ -446,7 +458,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
         const result = await purchaseSubscriptionWithBalanceViaApi({
           tier: selectedPackage.id,
           durationMonths,
-          idempotencyKey: purchaseIdempotencyKey
+          idempotencyKey: purchaseIdempotencyKey,
+          expectedAmount: calculations.finalPayable
         });
 
         setSubmittedMemoId(result.memoId || fallbackMemoId);
@@ -500,7 +513,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           durationMonths,
           paymentMethod,
           accountNumber: senderPhone.trim(),
-          transactionId: trxId.trim().toUpperCase()
+          transactionId: trxId.trim().toUpperCase(),
+          expectedAmount: calculations.finalPayable
         });
 
         setSubmittedMemoId(res.memoId);
@@ -550,7 +564,8 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           durationMonths,
           paymentMethod: 'Cash',
           accountNumber: cashPayerPhone.trim(),
-          transactionId: cashTrx
+          transactionId: cashTrx,
+          expectedAmount: calculations.finalPayable
         });
 
         setSubmittedMemoId(res.memoId);
@@ -586,14 +601,18 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
     }
   };
 
-  // Helper to calculate total for any duration option
-  const getDurationTotal = (dur: number) => {
-    if (!selectedPackage || selectedPackage.id === 'bronze') return 0;
-    const durOpt = DURATION_OPTIONS.find(d => d.dur === dur) || DURATION_OPTIONS[0];
-    const base = selectedPackage.monthly * dur;
-    const disc = Math.round(base * (durOpt.off / 100));
-    return Math.max(0, base - disc + 10);
+  // Helper to calculate total for any duration option (uses shared pricing source)
+  const getDurationPricing = (dur: number) => {
+    return computeSubscriptionPricing({
+      targetTier: selectedPackage?.id || 'bronze',
+      memberTier: profile.subscriptionTier || 'bronze',
+      offers: activeOffers,
+      durationMonths: dur,
+      includeLateBuffer: false,
+      now: pricingNowMs
+    });
   };
+  const getDurationTotal = (dur: number) => getDurationPricing(dur).payableAmount;
 
   // =========================================================================
   // VIEW A: SUCCESS SCREEN / RECEIPT SLIP (From Meta AI design)
@@ -657,20 +676,22 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
             </div>
 
             <div className="relative z-10 flex justify-between items-center text-[11px] text-slate-400 font-mono">
-              <span>DISCOUNT</span>
+              <span>{calculations.hasActiveOffer ? `OFFER (${calculations.offerTitle})` : 'DISCOUNT'}</span>
               <span className="font-semibold text-emerald-300 tabular-nums">
                 {calculations.discountAmount > 0 
-                  ? `-৳${calculations.discountAmount} (${calculations.discountPercent}% OFF)` 
+                  ? `-৳${calculations.discountAmount} (${calculations.discountBadgeBn || `${calculations.discountPercent}% OFF`})` 
                   : '—'}
               </span>
             </div>
 
-            <div className="relative z-10 flex justify-between items-center text-[11px] text-slate-400 font-mono">
-              <span>LATE BUFFER</span>
-              <span className="font-semibold text-amber-200 tabular-nums">
-                {calculations.lateBuffer > 0 ? `+৳${calculations.lateBuffer}` : '৳0'}
-              </span>
-            </div>
+            {calculations.lateBuffer > 0 && (
+              <div className="relative z-10 flex justify-between items-center text-[11px] text-slate-400 font-mono">
+                <span>LATE BUFFER</span>
+                <span className="font-semibold text-amber-200 tabular-nums">
+                  +৳{calculations.lateBuffer}
+                </span>
+              </div>
+            )}
 
             <div className="relative z-10 flex justify-between items-center text-[11px] text-slate-400 font-mono">
               <span>BRONZE SUPPORT ({allocationPreview.allocationPercent}%)</span>
@@ -973,11 +994,10 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
                     {DURATION_OPTIONS.map((opt) => {
                       const isSelected = durationMonths === opt.dur;
-                      const isBronze = selectedPackage.id === 'bronze';
-                      const baseCost = selectedPackage.monthly * opt.dur;
-                      const discountAmount = Math.round(baseCost * (opt.off / 100));
-                      const fullPrice = isBronze ? 0 : baseCost + 10;
-                      const total = getDurationTotal(opt.dur);
+                      const optPricing = getDurationPricing(opt.dur);
+                      const discountAmount = optPricing.discountAmount;
+                      const fullPrice = optPricing.basePrice;
+                      const total = optPricing.payableAmount;
 
                       return (
                         <motion.button
@@ -1054,9 +1074,13 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                                 <span
                                   className="text-[11px] font-bold tabular-nums"
-                                  style={{ color: opt.off > 0 ? (isSelected ? selectedPackage.accent : '#6EE7B7') : '#94A3B8' }}
+                                  style={{ color: optPricing.discountPercent > 0 ? (isSelected ? selectedPackage.accent : '#6EE7B7') : '#94A3B8' }}
                                 >
-                                  {opt.off > 0 ? `${opt.off}% OFF` : 'Standard'}
+                                  {optPricing.hasActiveOffer
+                                    ? optPricing.discountBadgeBn
+                                    : optPricing.discountPercent > 0
+                                    ? `${optPricing.discountPercent}% OFF`
+                                    : 'Standard'}
                                 </span>
                                 {discountAmount > 0 && (
                                   <span
@@ -1182,17 +1206,23 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
 
                         <div className="flex justify-between items-center">
                           <div>
-                            <div className="text-[12.5px] font-semibold flex items-center gap-1.5 text-white">
-                              <span>Duration Discount</span>
+                            <div className="text-[12.5px] font-semibold flex items-center gap-1.5 text-white flex-wrap">
+                              <span>
+                                {calculations.hasActiveOffer
+                                  ? calculations.offerTitle || 'Special Offer Discount'
+                                  : 'Duration Discount'}
+                              </span>
                               {calculations.discountPercent > 0 && (
-                                <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold font-mono">
-                                  {calculations.discountPercent}% OFF
+                                <span className="text-[9.5px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                                  {calculations.hasActiveOffer
+                                    ? calculations.discountBadgeBn
+                                    : `${calculations.discountPercent}% OFF`}
                                 </span>
                               )}
                             </div>
                             <div className="text-[10px] text-slate-400 tabular-nums">
                               {calculations.discountPercent > 0
-                                ? `You save ৳${calculations.discountAmount}`
+                                ? `You save ৳${calculations.discountAmount}${calculations.hasActiveOffer && calculations.offerEndBn ? ` • ${calculations.offerEndBn}` : ''}`
                                 : 'No discount for 1 month'}
                             </div>
                           </div>
@@ -1201,15 +1231,17 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                           </span>
                         </div>
 
-                        <div className="flex justify-between items-center">
-                          <div>
-                            <div className="text-[12.5px] font-semibold text-white">Late Renewal Buffer</div>
-                            <div className="text-[10px] text-slate-400">Refundable if renewed on time</div>
+                        {calculations.lateBuffer > 0 && (
+                          <div className="flex justify-between items-center">
+                            <div>
+                              <div className="text-[12.5px] font-semibold text-white">Late Renewal Buffer</div>
+                              <div className="text-[10px] text-slate-400">Refundable if renewed on time</div>
+                            </div>
+                            <span className="font-mono text-[13px] font-semibold text-amber-200 tabular-nums">
+                              + ৳{calculations.lateBuffer}
+                            </span>
                           </div>
-                          <span className="font-mono text-[13px] font-semibold text-amber-200 tabular-nums">
-                            {calculations.lateBuffer > 0 ? `+ ৳${calculations.lateBuffer}` : '৳0'}
-                          </span>
-                        </div>
+                        )}
 
                         {/* Dual-Segment Horizontal Allocation Bar (Matching Screenshot 1) */}
                         {calculations.finalPayable > 0 && (
@@ -1356,7 +1388,13 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                         Payment Method
                       </h2>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        Transfer <span className="text-white font-bold font-mono tabular-nums">৳{calculations.finalPayable.toLocaleString()} BDT</span> • Verified in &lt;60 min
+                        Transfer <span className="text-white font-bold font-mono tabular-nums">৳{calculations.finalPayable.toLocaleString()} BDT</span>
+                        {calculations.hasActiveOffer && (
+                          <span className="text-emerald-300 font-semibold">
+                            {' '}({calculations.discountBadgeBn} • {calculations.offerTitle})
+                          </span>
+                        )}
+                        {' '}• Verified in &lt;60 min
                       </p>
                     </div>
                     <span className="text-[10px] font-mono font-bold text-slate-400 tabular-nums shrink-0">
@@ -1933,6 +1971,14 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
           const isCurrent = (profile.subscriptionTier || 'bronze').toLowerCase() === tierItem.id;
           const isGold = tierItem.id === 'gold';
           const cardTheme = TIER_SURFACE_THEMES[tierItem.id];
+          const tierPricing = computeSubscriptionPricing({
+            targetTier: tierItem.id,
+            memberTier: profile.subscriptionTier || 'bronze',
+            offers: activeOffers,
+            durationMonths: 1,
+            includeLateBuffer: false,
+            now: pricingNowMs
+          });
 
           return (
             <div
@@ -1987,12 +2033,41 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
               </div>
 
               {/* Price & Monthly Commitment */}
-              <div className="relative z-10 p-3.5 rounded-2xl bg-[#050811]/90 border border-white/[0.07] mb-4 text-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]">
-                <div className="text-xl sm:text-2xl font-black font-mono tabular-nums tracking-tight" style={{ color: tierItem.accent }}>
-                  {tierItem.monthly === 0 ? 'Free' : `৳${tierItem.monthly}`}
-                  {tierItem.monthly > 0 && <span className="text-xs text-slate-400 font-normal"> / month</span>}
-                </div>
-                <div className="text-[11px] text-slate-400 font-mono mt-0.5 tabular-nums">
+              <div className="relative z-10 p-3.5 rounded-2xl bg-[#050811]/90 border border-white/[0.07] mb-4 text-center shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)] space-y-1">
+                {tierPricing.hasActiveOffer && tierPricing.discountPercent > 0 ? (
+                  <>
+                    <div className="flex items-center justify-center gap-2 flex-wrap">
+                      <span className="text-sm font-mono font-bold text-rose-400 line-through decoration-rose-400 decoration-[1.6px] tabular-nums">
+                        ৳{tierPricing.basePrice}
+                      </span>
+                      <span
+                        className="text-2xl sm:text-[26px] font-black font-mono tabular-nums tracking-tight leading-none"
+                        style={{ color: tierItem.accent }}
+                      >
+                        ৳{tierPricing.payableAmount}
+                      </span>
+                      <span className="text-xs text-slate-400 font-normal">/ month</span>
+                      <span className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                        {tierPricing.discountBadgeBn}
+                      </span>
+                    </div>
+                    <div className="text-[11.5px] font-semibold text-amber-200 leading-snug">
+                      {tierPricing.offerTitle}
+                    </div>
+                    {tierPricing.offerEndBn && (
+                      <div className="flex items-center justify-center gap-1 text-[10.5px] text-slate-300">
+                        <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                        <span>{tierPricing.offerEndBn}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-xl sm:text-2xl font-black font-mono tabular-nums tracking-tight" style={{ color: tierItem.accent }}>
+                    {tierPricing.payableAmount === 0 ? 'Free' : `৳${tierPricing.payableAmount}`}
+                    {tierPricing.payableAmount > 0 && <span className="text-xs text-slate-400 font-normal"> / month</span>}
+                  </div>
+                )}
+                <div className="text-[11px] text-slate-400 font-mono pt-0.5 tabular-nums">
                   Borrowing cap: <strong className="text-slate-100">৳{tierItem.limit.toLocaleString()} BDT</strong>
                 </div>
               </div>

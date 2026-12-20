@@ -1,3 +1,13 @@
+import {
+  VERIFIED_TIER_BASE_PRICES,
+  VERIFIED_TIER_LIMITS,
+  computeRoundedDiscountedAmount,
+  computeSubscriptionPricing,
+  resolveApplicableOffer,
+  type PromoOfferAppliesTo
+} from "./subscriptionPricing";
+
+export type { PromoOfferAppliesTo };
 export type MemberTierKey = "bronze" | "silver" | "gold";
 
 export type PromoCampaignId =
@@ -34,7 +44,7 @@ export interface TierPricingInfo {
 }
 
 /**
- * Exact real pricing & borrowing limits matching src/components/SubscriptionHubView.tsx.
+ * Exact real pricing & borrowing limits sourced from src/utils/subscriptionPricing.ts.
  * Never invent fake prices or fake limits.
  */
 export const TIER_PRICING: Record<MemberTierKey, TierPricingInfo> = {
@@ -42,8 +52,8 @@ export const TIER_PRICING: Record<MemberTierKey, TierPricingInfo> = {
     key: "bronze",
     label: "Bronze",
     labelBn: "Bronze",
-    monthly: 0,
-    limit: 500,
+    monthly: VERIFIED_TIER_BASE_PRICES.bronze,
+    limit: VERIFIED_TIER_LIMITS.bronze,
     accentHex: "#CD7F32",
     badgeBgClass: "bg-amber-900/30 text-amber-300 border-amber-500/30"
   },
@@ -51,8 +61,8 @@ export const TIER_PRICING: Record<MemberTierKey, TierPricingInfo> = {
     key: "silver",
     label: "Silver",
     labelBn: "Silver",
-    monthly: 50,
-    limit: 1500,
+    monthly: VERIFIED_TIER_BASE_PRICES.silver,
+    limit: VERIFIED_TIER_LIMITS.silver,
     accentHex: "#CBD5E1",
     badgeBgClass: "bg-slate-400/20 text-slate-200 border-slate-300/30"
   },
@@ -60,8 +70,8 @@ export const TIER_PRICING: Record<MemberTierKey, TierPricingInfo> = {
     key: "gold",
     label: "Gold",
     labelBn: "Gold",
-    monthly: 100,
-    limit: 2500,
+    monthly: VERIFIED_TIER_BASE_PRICES.gold,
+    limit: VERIFIED_TIER_LIMITS.gold,
     accentHex: "#D4AF37",
     badgeBgClass: "bg-amber-500/20 text-amber-300 border-amber-400/40"
   }
@@ -100,6 +110,9 @@ export interface PromoOffer {
   descriptionBn?: string;
   discountPercent: number;
   eligibleTiers: MemberTierKey[];
+  /** Which subscription tier(s) this offer actually discounts (separate from notification focus). */
+  appliesTo?: PromoOfferAppliesTo;
+  /** Which tier the promotional notification highlights when appliesTo === "all". */
   targetTier?: "silver" | "gold";
   startAt: string; // ISO
   endAt: string;   // ISO
@@ -562,32 +575,27 @@ export function getStaggeredSlotHour(userId: string, segmentId: PromoSegmentId):
 export function getActiveOfferForMember(
   offers: PromoOffer[],
   tier: MemberTierKey,
-  now: Date | number | string = new Date()
+  now: Date | number | string = new Date(),
+  targetTier?: "silver" | "gold"
 ): PromoOffer | null {
-  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-  const eligible = (offers || []).filter((offer) => {
-    if (!offer || !offer.active) return false;
-    const startMs = new Date(offer.startAt).getTime();
-    const endMs = new Date(offer.endAt).getTime();
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return false;
-    if (nowMs < startMs || nowMs >= endMs) return false;
-    if (!Array.isArray(offer.eligibleTiers) || !offer.eligibleTiers.includes(tier)) return false;
-    const pct = Number(offer.discountPercent || 0);
-    return Number.isFinite(pct) && pct > 0 && pct <= 90;
-  });
-  if (eligible.length === 0) return null;
-  eligible.sort((a, b) => {
+  if (targetTier) {
+    return resolveApplicableOffer(offers, tier, targetTier, now) as PromoOffer | null;
+  }
+  // When no specific target tier is requested, check both Silver and Gold (Gold-only for Gold members)
+  const silverOffer = tier === "gold" ? null : resolveApplicableOffer(offers, tier, "silver", now);
+  const goldOffer = resolveApplicableOffer(offers, tier, "gold", now);
+  const candidates = [silverOffer, goldOffer].filter(Boolean) as PromoOffer[];
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
     const pctDiff = Number(b.discountPercent || 0) - Number(a.discountPercent || 0);
     if (pctDiff !== 0) return pctDiff;
     return new Date(a.endAt).getTime() - new Date(b.endAt).getTime();
   });
-  return eligible[0];
+  return candidates[0];
 }
 
 export function computeDiscountedPrice(originalPrice: number, discountPercent: number): number {
-  const pct = Math.max(0, Math.min(90, Number(discountPercent || 0)));
-  if (pct <= 0) return Math.round(originalPrice);
-  return Math.max(0, Math.round(originalPrice * (1 - pct / 100)));
+  return computeRoundedDiscountedAmount(originalPrice, discountPercent);
 }
 
 // ============================================================================
@@ -807,13 +815,21 @@ export function evaluateMemberPromos(params: {
   ) {
     const segmentId: PromoSegmentId =
       daysLeft === 3 ? "expiry_3d" : daysLeft === 1 ? "expiry_1d" : "expiry_0d";
-    const activeOffer = getActiveOfferForMember(offers, currentTier, now);
-    const originalPrice = currentTierInfo.monthly;
-    const discountPct = activeOffer ? Number(activeOffer.discountPercent || 0) : 0;
-    const finalPrice = computeDiscountedPrice(originalPrice, discountPct);
+    const pricing = computeSubscriptionPricing({
+      targetTier: currentTier,
+      memberTier: currentTier,
+      offers,
+      durationMonths: 1,
+      includeLateBuffer: false,
+      now
+    });
+    const originalPrice = pricing.basePrice;
+    const discountPct = pricing.hasActiveOffer ? pricing.discountPercent : 0;
+    const finalPrice = pricing.payableAmount;
+    const activeOffer = pricing.offerId ? offers.find((o) => o.id === pricing.offerId) || null : null;
     const discountText =
       discountPct > 0
-        ? ` এখন ${discountPct}% ছাড়ে (আসল ৳${originalPrice})।${formatDhakaDeadlineBn(activeOffer?.endAt)}`
+        ? ` এখন ${discountPct}% ছাড়ে (আসল ৳${originalPrice})।${formatDhakaDeadlineBn(pricing.offerEndAt)}`
         : "";
     const variants =
       settings.templates?.[segmentId]?.length
@@ -868,17 +884,30 @@ export function evaluateMemberPromos(params: {
     const activeOffer = getActiveOfferForMember(offers, currentTier, now);
     if (activeOffer) {
       // Never promote Silver to a Gold member
+      const appliesTo = activeOffer.appliesTo || activeOffer.targetTier || "all";
       const recommendedTier: "silver" | "gold" =
         currentTier === "gold"
           ? "gold"
+          : appliesTo === "gold"
+          ? "gold"
+          : appliesTo === "silver"
+          ? "silver"
           : activeOffer.targetTier === "gold"
           ? "gold"
           : "silver";
       const targetInfo = TIER_PRICING[recommendedTier];
-      const originalPrice = targetInfo.monthly;
-      const discountPct = Number(activeOffer.discountPercent || 0);
-      const finalPrice = computeDiscountedPrice(originalPrice, discountPct);
-      const deadlineText = formatDhakaDeadlineBn(activeOffer.endAt);
+      const pricing = computeSubscriptionPricing({
+        targetTier: recommendedTier,
+        memberTier: currentTier,
+        offers,
+        durationMonths: 1,
+        includeLateBuffer: false,
+        now
+      });
+      const originalPrice = pricing.basePrice;
+      const discountPct = pricing.hasActiveOffer ? pricing.discountPercent : 0;
+      const finalPrice = pricing.payableAmount;
+      const deadlineText = formatDhakaDeadlineBn(pricing.offerEndAt || activeOffer.endAt);
       const variants =
         settings.templates?.offer_active?.length
           ? settings.templates.offer_active
@@ -939,17 +968,21 @@ export function evaluateMemberPromos(params: {
   if (settings.campaigns.subscription_purchase && currentTier === "bronze") {
     const segmentId = classifySubscriptionSegment(member, now);
     const nextTierInfo = TIER_PRICING.silver;
-    const activeOffer = getActiveOfferForMember(offers, "bronze", now);
-    const welcomePct =
-      segmentId === "new_member" ? Math.max(0, Math.min(90, Number(settings.welcomeDiscountPercent || 0))) : 0;
-    const discountPct = activeOffer
-      ? Math.max(Number(activeOffer.discountPercent || 0), welcomePct)
-      : welcomePct;
-    const originalPrice = nextTierInfo.monthly;
-    const finalPrice = computeDiscountedPrice(originalPrice, discountPct);
+    const pricing = computeSubscriptionPricing({
+      targetTier: "silver",
+      memberTier: "bronze",
+      offers,
+      durationMonths: 1,
+      includeLateBuffer: false,
+      now
+    });
+    const activeOffer = pricing.offerId ? offers.find((o) => o.id === pricing.offerId) || null : null;
+    const originalPrice = pricing.basePrice;
+    const discountPct = pricing.hasActiveOffer ? pricing.discountPercent : 0;
+    const finalPrice = pricing.payableAmount;
     const discountSuffix =
       discountPct > 0
-        ? ` এখন ${discountPct}% ছাড়ে (আসল ৳${originalPrice})।${activeOffer ? formatDhakaDeadlineBn(activeOffer.endAt) : ""}`
+        ? ` এখন ${discountPct}% ছাড়ে (আসল ৳${originalPrice})।${pricing.offerEndAt ? formatDhakaDeadlineBn(pricing.offerEndAt) : ""}`
         : "";
 
     const variants =

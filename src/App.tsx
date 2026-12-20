@@ -58,6 +58,10 @@ import type {
   SavingsPlan,
   SavingsRewardGrant
 } from './types/savings';
+import {
+  computeSubscriptionPricing,
+  type PricingOfferLike
+} from './utils/subscriptionPricing';
 import { AdminSection, AutoEmailEngineState } from './components/admin/types';
 import {
   ADMIN_PRIMARY_UID,
@@ -859,6 +863,14 @@ export interface Transaction {
   lastReminderSent?: string;
   subscriptionTier?: 'bronze' | 'silver' | 'gold';
   subscriptionMonths?: number;
+  offerId?: string | null;
+  offerTitle?: string | null;
+  basePrice?: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  payableAmount?: number;
+  offerEndAt?: string | null;
+  pricingSnapshotAt?: string | null;
   isTransfer?: boolean;
   transferType?: 'in' | 'out';
   transferRecipientName?: string;
@@ -1383,86 +1395,41 @@ const getSubscriptionStatusInfo = (profile: UserProfile | null) => {
 };
 
 export const getSubscriptionPricing = (
-  tier: 'bronze' | 'silver' | 'gold', 
+  tier: 'bronze' | 'silver' | 'gold',
   profile: UserProfile | null,
-  billingMonths: number = 1
+  billingMonths: number = 1,
+  offers: PricingOfferLike[] = [],
+  now: Date | number | string = new Date()
 ) => {
-  // Bronze tier is completely FREE for everyone until further notice
-  if (tier === 'bronze') {
-    return {
-      basePrice: 0,
-      rawPrice: 0,
-      price: 0,
-      label: "Bronze Basic (100% Free Tier)",
-      months: billingMonths || 1,
-      discountApplied: 0,
-      discountReason: "100% Free Tier for All Members (৳500 Limit)",
-      isLate: false
-    };
-  }
-
-  const basePrices = {
-    bronze: 0,
-    silver: 50,
-    gold: 100
-  };
-  
-  const basePrice = basePrices[tier] || 50;
-  const today = new Date();
-  const currentDay = today.getDate();
-  const isLate = currentDay >= 6;
-  
-  let months = billingMonths || 1;
-  let label = "1-Month standard fee";
-  let multiMonthDiscountPercent = 0;
-  
-  if (months === 3) {
-    multiMonthDiscountPercent = 0.10; // 10% off
-    label = "3-Month Quarterly Tier (10% Off)";
-  } else if (months === 6) {
-    multiMonthDiscountPercent = 0.15; // 15% off
-    label = "6-Month Biannual Tier (15% Off)";
-  } else if (months === 12) {
-    multiMonthDiscountPercent = 0.20; // 20% off
-    label = "12-Month Annual VIP Tier (20% Off)";
-  } else {
-    months = 1;
-    if (isLate) {
-      months = 2;
-      label = "2-Month Late Renewal Catch-up fee";
-    } else {
-      label = "1-Month standard fee";
-    }
-  }
-
-  const rawPrice = basePrice * months;
-  let price = rawPrice;
-  let discountApplied = 0;
-  let discountReason = "";
-
-  if (multiMonthDiscountPercent > 0) {
-    discountApplied = Math.round(rawPrice * multiMonthDiscountPercent);
-    price = rawPrice - discountApplied;
-    discountReason = `${Math.round(multiMonthDiscountPercent * 100)}% Multi-Month Saver Discount Applied!`;
-  } else if ((profile?.consecutiveNoLoanMonths || 0) >= 2) {
-    discountApplied = Math.round(price * 0.5);
-    price = price - discountApplied;
-    discountReason = "50% No-Loan Reward Discount Applied! (0 loans taken in the last 2 billing cycles)";
-  } else if ((profile?.continuousSubscriptionMonths || 0) >= 3 && !isLate) {
-    discountApplied = Math.round(price * 0.1);
-    price = price - discountApplied;
-    discountReason = "10% Loyalty Streak Discount Applied! (3+ months consecutive on-time renewals)";
-  }
+  const priced = computeSubscriptionPricing({
+    targetTier: tier,
+    memberTier: profile?.subscriptionTier || 'bronze',
+    offers,
+    durationMonths: billingMonths || 1,
+    includeLateBuffer: false,
+    now
+  });
 
   return {
-    basePrice,
-    rawPrice,
-    price: Math.max(0, price),
-    label,
-    months,
-    discountApplied,
-    discountReason,
-    isLate: months === 2 && isLate
+    basePrice: priced.baseMonthly,
+    rawPrice: priced.basePrice,
+    price: priced.payableAmount,
+    label: priced.label,
+    months: priced.durationMonths,
+    discountApplied: priced.discountAmount,
+    discountPercent: priced.discountPercent,
+    discountReason: priced.hasActiveOffer
+      ? `${priced.offerTitle || 'Special Offer'} (${priced.discountBadgeBn})`
+      : priced.discountPercent > 0
+      ? `${priced.discountPercent}% Multi-Month Saver Discount`
+      : '',
+    hasActiveOffer: priced.hasActiveOffer,
+    offerId: priced.offerId,
+    offerTitle: priced.offerTitle,
+    offerEndAt: priced.offerEndAt,
+    discountBadgeBn: priced.discountBadgeBn,
+    offerEndBn: priced.offerEndBn,
+    isLate: false
   };
 };
 

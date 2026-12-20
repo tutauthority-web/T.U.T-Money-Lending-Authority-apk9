@@ -55,6 +55,7 @@ import {
   validateRepaymentDate
 } from '../utils/repaymentTermEngine';
 import { submitExternalSubscriptionSlipViaApi } from '../utils/contributionApi';
+import { useActivePromoOffers } from '../hooks/useActivePromoOffers';
 
 interface SecureTransactionPortalProps {
   type: 'loan' | 'deposit' | 'pay_due' | 'refund' | 'transfer' | 'subscription';
@@ -320,6 +321,11 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
   }, [type]);
 
   // Compute Step 1 Limit & Utilization
+  const { offers: activePromoOffers, nowMs: promoPricingNowMs } = useActivePromoOffers(db);
+  const subPricing = useMemo(
+    () => getSubscriptionPricing(selectedSubTier || 'bronze', profile, 1, activePromoOffers, promoPricingNowMs),
+    [selectedSubTier, profile, activePromoOffers, promoPricingNowMs]
+  );
   const userTier = profile.subscriptionTier || 'bronze';
   const defaultTierLimit = userTier === 'gold' ? 2500 : userTier === 'silver' ? 1500 : 500;
   const borrowingLimit = profile.borrowingLimit ?? defaultTierLimit;
@@ -787,7 +793,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
 
     setLoading(true);
     try {
-      const pricing = getSubscriptionPricing(selectedSubTier || 'bronze', profile);
+      const pricing = subPricing;
       const months = pricing.months || 1;
       const safeUserName = profile?.name || auth.currentUser.displayName || 'Member';
       const safeAccountNumber = subSenderMobile || profile?.phone || '01XXXXXXXXX';
@@ -810,7 +816,8 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
         durationMonths: months,
         paymentMethod: methodKey,
         accountNumber: safeAccountNumber,
-        transactionId: subTrxId || `SUB-${Date.now().toString().slice(-6)}`
+        transactionId: subTrxId || `SUB-${Date.now().toString().slice(-6)}`,
+        expectedAmount: pricing.price
       });
 
       if (sendWorkflowNotification) {
@@ -1484,16 +1491,28 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                           </div>
                         </div>
                       ) : (
-                        <div className="p-3.5 bg-[#060C1A] rounded-xl border border-white/[0.08] flex justify-between items-center">
-                          <div>
+                        <div className="p-3.5 bg-[#060C1A] rounded-xl border border-white/[0.08] flex justify-between items-center gap-3">
+                          <div className="min-w-0">
                             <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Selected Tier</p>
-                            <h4 className="text-xs font-bold text-white mt-0.5">
-                              {getSubscriptionPricing(selectedSubTier || 'bronze', profile).label}
+                            <h4 className="text-xs font-bold text-white mt-0.5 truncate">
+                              {subPricing.label}
                             </h4>
+                            {subPricing.hasActiveOffer && subPricing.offerEndBn && (
+                              <p className="text-[10.5px] text-emerald-300 mt-0.5 font-medium">
+                                {subPricing.discountBadgeBn} · {subPricing.offerEndBn}
+                              </p>
+                            )}
                           </div>
-                          <span className="text-base font-extrabold text-[#EAD39C] font-mono tabular-nums">
-                            ৳{getSubscriptionPricing(selectedSubTier || 'bronze', profile).price.toLocaleString()}
-                          </span>
+                          <div className="text-right shrink-0">
+                            {subPricing.hasActiveOffer && subPricing.discountApplied > 0 && (
+                              <span className="text-xs font-mono text-rose-400 line-through mr-1.5 tabular-nums">
+                                ৳{subPricing.rawPrice.toLocaleString()}
+                              </span>
+                            )}
+                            <span className="text-base font-extrabold text-[#EAD39C] font-mono tabular-nums">
+                              ৳{subPricing.price.toLocaleString()}
+                            </span>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -2354,10 +2373,17 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                         <p className="text-3xl font-black font-mono tabular-nums text-white mt-0.5">
                           ৳
                           {type === 'subscription'
-                            ? getSubscriptionPricing(selectedSubTier || 'bronze', profile).price.toLocaleString()
+                            ? subPricing.price.toLocaleString()
                             : parsedAmount.toLocaleString()}
                           <span className="text-xs font-bold text-[#EAD39C] ml-1.5">BDT</span>
                         </p>
+                        {type === 'subscription' && subPricing.hasActiveOffer && subPricing.discountApplied > 0 && (
+                          <p className="text-[11px] text-emerald-300 mt-1 tabular-nums">
+                            <span className="line-through text-rose-400 mr-1.5">৳{subPricing.rawPrice.toLocaleString()}</span>
+                            {subPricing.discountBadgeBn} · {subPricing.offerTitle}
+                            {subPricing.offerEndBn ? ` · ${subPricing.offerEndBn}` : ''}
+                          </p>
+                        )}
                       </div>
 
                       <div className="ticket-divider h-5 my-1" />
@@ -2627,7 +2653,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                       <div className="relative z-10 px-2.5 py-1 rounded-lg bg-[#050A16]/90 border border-[#DFC07C]/25 text-[11px] font-mono tabular-nums font-semibold text-[#EAD39C] shrink-0 pointer-events-none">
                         ৳
                         {type === 'subscription'
-                          ? getSubscriptionPricing(selectedSubTier || 'bronze', profile).price.toLocaleString()
+                          ? subPricing.price.toLocaleString()
                           : parsedAmount.toLocaleString()}
                       </div>
                     </div>
