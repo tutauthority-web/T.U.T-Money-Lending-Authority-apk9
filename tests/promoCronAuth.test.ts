@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import express from "express";
 import http from "node:http";
 import { mountPromoRoutes } from "../server/promoRoutes";
@@ -20,6 +22,16 @@ function createFakeAdminFirestore(initial: Store) {
             async get() {
               const data = store[name]?.[id];
               return { exists: Boolean(data), id, data: () => (data ? { ...data } : undefined) };
+            },
+            async create(data: Record<string, any>) {
+              if (!store[name]) store[name] = {};
+              if (store[name][id]) {
+                const err: any = new Error("Document already exists");
+                err.code = 6;
+                throw err;
+              }
+              store[name][id] = { ...data };
+              writes.push({ collection: name, id, data: { ...store[name][id] } });
             },
             async set(data: Record<string, any>, opts?: { merge?: boolean }) {
               if (!store[name]) store[name] = {};
@@ -235,27 +247,69 @@ async function main() {
     assert.equal(missingSaRes.json.configured, false);
     assert.equal(missingSaRes.json.reason, "missing_service_account");
 
+    // -----------------------------------------------------------------------
+    // (v) Verify vercel.json Hobby-compliant daily cron config
+    // -----------------------------------------------------------------------
+    const vercelConfigPath = path.resolve(process.cwd(), "vercel.json");
+    const vercelConfig = JSON.parse(fs.readFileSync(vercelConfigPath, "utf8"));
+    assert.ok(Array.isArray(vercelConfig.crons) && vercelConfig.crons.length === 1, "vercel.json must have exactly 1 cron entry");
+    assert.equal(vercelConfig.crons[0].path, "/api/promotions/cron");
+    assert.equal(vercelConfig.crons[0].schedule, "0 3 * * *", "vercel.json promo cron must be once daily (0 3 * * *)");
+    assert.equal(statusOn.json.cronSchedule, "0 3 * * *", "status endpoint must report daily schedule 0 3 * * *");
+    console.log("PASS (v): vercel.json contains only 1 daily cron (0 3 * * * -> /api/promotions/cron)");
+
     provideAdminDb = true;
-    const runRes = await requestJson(server, "POST", "/api/promotions/cron", {
-      Authorization: `Bearer ${TEST_CRON_SECRET}`
+    // Simulate overlapping simultaneous calls from Vercel daily cron + cron-job.org
+    const [vercelRun, extRun] = await Promise.all([
+      requestJson(server, "GET", "/api/promotions/cron", {
+        Authorization: `Bearer ${TEST_CRON_SECRET}`,
+        "User-Agent": "vercel-cron/1.0"
+      }),
+      requestJson(server, "POST", "/api/promotions/cron", {
+        Authorization: `Bearer ${TEST_CRON_SECRET}`,
+        "User-Agent": "cron-job.org/1.0"
+      })
+    ]);
+    assert.equal(vercelRun.status, 200);
+    assert.equal(extRun.status, 200);
+    assert.equal(vercelRun.json.success, true);
+    assert.equal(extRun.json.success, true);
+    assert.equal(vercelRun.json.source, "vercel_cron");
+    assert.equal(extRun.json.source, "cron_job_org");
+    assert.equal(vercelRun.json.inAppCreated + extRun.json.inAppCreated, 1, "concurrent overlapping runs must only dispatch ONCE");
+
+    // Third run in the exact same hour via cron-job.org must produce zero duplicates
+    const repeatRun = await requestJson(server, "GET", "/api/promotions/cron", {
+      Authorization: `Bearer ${TEST_CRON_SECRET}`,
+      "User-Agent": "cron-job.org/1.0"
     });
-    assert.equal(runRes.status, 200);
-    assert.equal(runRes.json.success, true);
-    assert.equal(runRes.json.configured, true);
-    assert.equal(runRes.json.skippedOptOut, 1, "(b) opted-out member must be skipped");
+    assert.equal(repeatRun.status, 200);
+    assert.equal(repeatRun.json.success, true);
+    assert.equal(repeatRun.json.inAppCreated, 0, "repeat run in same hour must create 0 new promo inbox cards");
+    assert.equal(repeatRun.json.sent, 0, "repeat run in same hour must send 0 duplicate pushes");
+    assert.ok(repeatRun.json.skippedCapOrDedupe >= 1, "repeat run must count deduped eligible member");
 
-    const sentLogEntries = fake.writes.filter((w) => w.collection === "promo_sent_log");
-    assert.equal(sentLogEntries.length, 1, "(b) exactly one promo_sent_log entry must be written");
-    assert.equal(sentLogEntries[0].data.userId, "eligible_bronze", "(b) only eligible member receives promo log");
-    assert.equal(sentLogEntries[0].data.campaignId, "subscription_purchase");
+    const uniqueSentLogIds = Object.keys(fake.store.promo_sent_log || {});
+    assert.equal(uniqueSentLogIds.length, 1, "(b) exactly one promo_sent_log doc must exist");
+    assert.equal(fake.store.promo_sent_log[uniqueSentLogIds[0]].userId, "eligible_bronze", "(b) only eligible member receives promo log");
+    assert.equal(fake.store.promo_sent_log[uniqueSentLogIds[0]].campaignId, "subscription_purchase");
 
-    const inboxEntries = fake.writes.filter((w) => w.collection === "promo_inbox");
-    assert.equal(inboxEntries.length, 1, "(b) exactly one promo_inbox card must be created");
-    assert.equal(inboxEntries[0].data.userId, "eligible_bronze");
+    const uniqueInboxIds = Object.keys(fake.store.promo_inbox || {});
+    assert.equal(uniqueInboxIds.length, 1, "(b) exactly one promo_inbox doc must exist");
+    assert.equal(fake.store.promo_inbox[uniqueInboxIds[0]].userId, "eligible_bronze");
     assert.equal(Object.keys(fake.store.promo_sent_log).some((k) => k.includes("opted_out_bronze")), false);
     assert.equal(Object.keys(fake.store.promo_sent_log).some((k) => k.includes("active_silver")), false);
     assert.equal(Object.keys(fake.store.promo_sent_log).some((k) => k.includes("admin_user")), false);
-    console.log("PASS (b): Admin SDK cron run evaluates all members, writes promo_sent_log + promo_inbox ONLY for eligible member");
+
+    // Status endpoint now includes lastCronRun with source and timestamp (and zero secret leakage)
+    const statusAfter = await requestJson(server, "GET", "/api/promotions/status", {
+      Authorization: "Bearer admin-token"
+    });
+    assert.equal(statusAfter.status, 200);
+    assert.ok(statusAfter.json.lastCronRun?.lastRunAt, "status must return lastCronRun.lastRunAt");
+    assert.equal(statusAfter.json.lastCronRun?.lastRunSource, "cron_job_org", "lastCronRun.lastRunSource must record external source");
+    assert.equal(statusAfter.raw.includes(TEST_CRON_SECRET), false, "status must never leak CRON_SECRET");
+    console.log("PASS (b): Admin SDK cron run evaluates all members, handles concurrent overlapping + repeat same-hour runs with ZERO duplicates, and exposes lastCronRun");
   } finally {
     if (originalCronSecret === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = originalCronSecret;

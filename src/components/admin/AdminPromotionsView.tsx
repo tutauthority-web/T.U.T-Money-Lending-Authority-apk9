@@ -103,6 +103,20 @@ const SEGMENT_LABELS: Record<PromoSegmentId, { label: string; campaignId: PromoC
 
 type SubTab = "campaigns" | "offers" | "templates" | "stats";
 
+interface LastCronRunInfo {
+  lastRunAt: string | null;
+  lastRunSource: string;
+  lastRunMethod?: string | null;
+  lastRunDhakaDate?: string | null;
+  lastRunDhakaHour?: number | null;
+  lastRunEvaluated?: number;
+  lastRunSent?: number;
+  lastRunInAppCreated?: number;
+  lastRunSkippedCapOrDedupe?: number;
+  lastRunQuietDeferred?: number;
+  lastRunSkipped?: string | null;
+}
+
 interface SchedulerStatus {
   cronSchedule: string;
   cronEndpoint: string;
@@ -111,6 +125,41 @@ interface SchedulerStatus {
   serviceAccountConfigured?: boolean;
   runnerConfigured: boolean;
   webPushConfigured: boolean;
+  lastCronRun?: LastCronRunInfo | null;
+}
+
+function formatCronSourceLabel(source?: string | null): string {
+  switch ((source || "").toLowerCase()) {
+    case "vercel_cron":
+      return "Vercel Daily Cron";
+    case "cron_job_org":
+      return "cron-job.org (External)";
+    case "admin_manual":
+      return "Manual Admin Run";
+    case "external_cron":
+      return "External Cron (Bearer)";
+    default:
+      return source || "Unknown";
+  }
+}
+
+function formatDhakaTimestamp(iso?: string | null): string {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dhaka",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true
+    }).format(d) + " (Dhaka)";
+  } catch {
+    return d.toLocaleString();
+  }
 }
 
 export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
@@ -131,6 +180,7 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
   const [stats, setStats] = useState<PromoStatsBucket[]>([]);
   const [logs, setLogs] = useState<PromoSentLogEntry[]>([]);
   const [statusInfo, setStatusInfo] = useState<SchedulerStatus | null>(null);
+  const [fallbackCronRun, setFallbackCronRun] = useState<LastCronRunInfo | null>(null);
   const [lastRunResult, setLastRunResult] = useState<Record<string, any> | null>(null);
 
   // Offer Form State
@@ -161,12 +211,30 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [settingsSnap, offersSnap, statsSnap, logsSnap] = await Promise.all([
+      const [settingsSnap, cronStatusSnap, offersSnap, statsSnap, logsSnap] = await Promise.all([
         getDoc(doc(db, "promo_settings", "default")).catch(() => null),
+        getDoc(doc(db, "promo_settings", "cron_status")).catch(() => null),
         getDocs(collection(db, "promo_offers")).catch(() => null),
         getDocs(collection(db, "promo_stats")).catch(() => null),
         getDocs(query(collection(db, "promo_sent_log"), orderBy("sentAt", "desc"), limit(50))).catch(() => null)
       ]);
+
+      if (cronStatusSnap && cronStatusSnap.exists()) {
+        const rawCron = cronStatusSnap.data() as LastCronRunInfo;
+        setFallbackCronRun({
+          lastRunAt: typeof rawCron.lastRunAt === "string" ? rawCron.lastRunAt : null,
+          lastRunSource: typeof rawCron.lastRunSource === "string" ? rawCron.lastRunSource : "external_cron",
+          lastRunMethod: typeof rawCron.lastRunMethod === "string" ? rawCron.lastRunMethod : null,
+          lastRunDhakaDate: typeof rawCron.lastRunDhakaDate === "string" ? rawCron.lastRunDhakaDate : null,
+          lastRunDhakaHour: Number.isFinite(Number(rawCron.lastRunDhakaHour)) ? Number(rawCron.lastRunDhakaHour) : null,
+          lastRunEvaluated: Number(rawCron.lastRunEvaluated || 0),
+          lastRunSent: Number(rawCron.lastRunSent || 0),
+          lastRunInAppCreated: Number(rawCron.lastRunInAppCreated || 0),
+          lastRunSkippedCapOrDedupe: Number(rawCron.lastRunSkippedCapOrDedupe || 0),
+          lastRunQuietDeferred: Number(rawCron.lastRunQuietDeferred || 0),
+          lastRunSkipped: typeof rawCron.lastRunSkipped === "string" ? rawCron.lastRunSkipped : null
+        });
+      }
 
       if (settingsSnap && settingsSnap.exists()) {
         const raw = settingsSnap.data() as Partial<PromoSettings>;
@@ -710,8 +778,36 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
                 Automated Scheduler
               </div>
               <p className="text-xs leading-relaxed text-slate-400">
-                Runs hourly on <span className="font-mono text-slate-200">Vercel Cron</span> (<span className="font-mono text-amber-300">0 * * * *</span>) hitting <span className="font-mono text-slate-200">/api/promotions/cron</span> even when no admin or member is online.
+                Daily backup on <span className="font-mono text-slate-200">Vercel Cron</span> (<span className="font-mono text-amber-300">{statusInfo?.cronSchedule || "0 3 * * *"}</span> = 09:00 AM Dhaka) and supports hourly external calls (e.g. <span className="font-mono text-slate-200">cron-job.org</span>) to <span className="font-mono text-slate-200">/api/promotions/cron</span> with <span className="font-mono text-slate-200">Bearer CRON_SECRET</span>.
               </p>
+              {(() => {
+                const lastRun = statusInfo?.lastCronRun || fallbackCronRun;
+                return (
+                  <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-300">Last Cron Run</span>
+                      <span className={lastRun?.lastRunAt ? "text-emerald-400 font-semibold" : "text-slate-500"}>
+                        {lastRun?.lastRunAt ? formatCronSourceLabel(lastRun.lastRunSource) : "No runs logged yet"}
+                      </span>
+                    </div>
+                    {lastRun?.lastRunAt && (
+                      <>
+                        <div className="mt-1 text-[11px] text-slate-200 tabular-nums">
+                          {formatDhakaTimestamp(lastRun.lastRunAt)}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
+                          <span>Eval: {lastRun.lastRunEvaluated ?? 0}</span>
+                          <span>Sent: {lastRun.lastRunSent ?? 0}</span>
+                          <span>Deduped: {lastRun.lastRunSkippedCapOrDedupe ?? 0}</span>
+                          {lastRun.lastRunSkipped && (
+                            <span className="text-amber-300">({lastRun.lastRunSkipped})</span>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="mt-4 space-y-2 text-xs">
                 <div className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2">
                   <span className="text-slate-400">CRON_SECRET</span>

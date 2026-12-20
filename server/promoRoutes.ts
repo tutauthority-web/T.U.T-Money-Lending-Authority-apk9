@@ -57,7 +57,21 @@ export interface PromoRoutesDeps {
   isServiceAccountConfiguredProvider?: () => boolean;
 }
 
-const CRON_SCHEDULE = "0 * * * *";
+const CRON_SCHEDULE = "0 3 * * *";
+
+function detectCronSource(req: express.Request, isAdminManual: boolean): string {
+  if (isAdminManual) return "admin_manual";
+  const customSource = String(req.headers["x-cron-source"] || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "")
+    .slice(0, 40);
+  if (customSource) return customSource;
+  const ua = String(req.headers["user-agent"] || "").toLowerCase();
+  if (ua.includes("vercel-cron")) return "vercel_cron";
+  if (ua.includes("cron-job.org")) return "cron_job_org";
+  return "external_cron";
+}
 
 const ADMIN_UID_SET = new Set(["qLF3AOrlPaX4Jv43zy2uOOKeq952"]);
 const ADMIN_EMAIL_SET = new Set([
@@ -224,6 +238,31 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
     }
   };
 
+  const claimPromoLog = async (
+    adminDb: AdminFirestore,
+    docId: string,
+    data: Record<string, any>
+  ): Promise<"claimed" | "already_exists" | "error"> => {
+    try {
+      const ref = adminDb.collection("promo_sent_log").doc(docId);
+      if (typeof (ref as any).create === "function") {
+        await (ref as any).create(stripUndefined(data));
+        return "claimed";
+      }
+      const snap = await ref.get();
+      if (snap.exists) return "already_exists";
+      await ref.set(stripUndefined(data), { merge: false });
+      return "claimed";
+    } catch (err: any) {
+      const code = err?.code;
+      const msg = String(err?.message || "");
+      if (code === 6 || code === "already-exists" || /ALREADY_EXISTS|already exists/i.test(msg)) {
+        return "already_exists";
+      }
+      return "error";
+    }
+  };
+
   const patchInboxWithUserToken = async (
     docId: string,
     data: Record<string, any>,
@@ -372,6 +411,28 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
       const pushCfg = getWebPushConfig();
       const cronSecretConfigured = Boolean((process.env.CRON_SECRET || "").trim());
       const serviceAccountConfigured = checkServiceAccountConfigured();
+      let lastCronRun: Record<string, any> | null = null;
+      const adminDb = getAdminDb();
+      if (adminDb) {
+        const statusDoc = await readAdminDoc(adminDb, "promo_settings", "cron_status");
+        if (statusDoc) {
+          lastCronRun = {
+            lastRunAt: typeof statusDoc.lastRunAt === "string" ? statusDoc.lastRunAt : null,
+            lastRunSource: typeof statusDoc.lastRunSource === "string" ? statusDoc.lastRunSource : "external_cron",
+            lastRunMethod: typeof statusDoc.lastRunMethod === "string" ? statusDoc.lastRunMethod : null,
+            lastRunDhakaDate: typeof statusDoc.lastRunDhakaDate === "string" ? statusDoc.lastRunDhakaDate : null,
+            lastRunDhakaHour: Number.isFinite(Number(statusDoc.lastRunDhakaHour))
+              ? Number(statusDoc.lastRunDhakaHour)
+              : null,
+            lastRunEvaluated: Number(statusDoc.lastRunEvaluated || 0),
+            lastRunSent: Number(statusDoc.lastRunSent || 0),
+            lastRunInAppCreated: Number(statusDoc.lastRunInAppCreated || 0),
+            lastRunSkippedCapOrDedupe: Number(statusDoc.lastRunSkippedCapOrDedupe || 0),
+            lastRunQuietDeferred: Number(statusDoc.lastRunQuietDeferred || 0),
+            lastRunSkipped: typeof statusDoc.lastRunSkipped === "string" ? statusDoc.lastRunSkipped : null
+          };
+        }
+      }
       res.json({
         cronSchedule: CRON_SCHEDULE,
         cronEndpoint: "/api/promotions/cron",
@@ -379,14 +440,16 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
         cronSecretConfigured,
         serviceAccountConfigured,
         runnerConfigured: Boolean(serviceAccountConfigured && cronSecretConfigured),
-        webPushConfigured: pushCfg.configured
+        webPushConfigured: pushCfg.configured,
+        lastCronRun
       });
     })
   );
 
   // --------------------------------------------------------------------------
   // GET / POST /api/promotions/cron
-  // Triggered hourly by Vercel Cron (Authorization: Bearer $CRON_SECRET)
+  // Triggered daily by Vercel Hobby Cron ("0 3 * * *" = 09:00 AM Asia/Dhaka),
+  // hourly by an external scheduler (e.g., cron-job.org) with Authorization: Bearer $CRON_SECRET,
   // or manually by an authenticated admin from the Admin Promotions console.
   // --------------------------------------------------------------------------
   const handlePromoCron: express.RequestHandler = safeAsync(async (req, res) => {
@@ -431,6 +494,31 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
     const nowIso = now.toISOString();
     const currentDhakaHour = getDhakaHour(now);
     const todayKey = getDhakaDateKey(now);
+    const runSource = detectCronSource(req, Boolean(adminIdToken));
+
+    const recordCronRun = async (opts: {
+      evaluated: number;
+      sent: number;
+      inAppCreated: number;
+      skippedCapOrDedupe: number;
+      deferredQuietHours: number;
+      skipped?: string | null;
+    }) => {
+      if (dryRun) return;
+      await writeAdminDoc(adminDb, "promo_settings", "cron_status", {
+        lastRunAt: nowIso,
+        lastRunSource: runSource,
+        lastRunMethod: req.method,
+        lastRunDhakaDate: todayKey,
+        lastRunDhakaHour: currentDhakaHour,
+        lastRunEvaluated: opts.evaluated,
+        lastRunSent: opts.sent,
+        lastRunInAppCreated: opts.inAppCreated,
+        lastRunSkippedCapOrDedupe: opts.skippedCapOrDedupe,
+        lastRunQuietDeferred: opts.deferredQuietHours,
+        lastRunSkipped: opts.skipped ?? null
+      });
+    };
 
     const [settingsDoc, offersRaw, usersRaw, plansRaw, txRaw, logsRaw, pushSubsRaw] = await Promise.all([
       readAdminDoc(adminDb, "promo_settings", "default"),
@@ -444,10 +532,20 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
 
     const settings = mergeSettings(settingsDoc);
     if (!settings.enabled) {
+      await recordCronRun({
+        evaluated: 0,
+        sent: 0,
+        inAppCreated: 0,
+        skippedCapOrDedupe: 0,
+        deferredQuietHours: 0,
+        skipped: "global_disabled"
+      });
       return res.json({
         success: true,
         configured: true,
         schedule: CRON_SCHEDULE,
+        source: runSource,
+        lastRunAt: nowIso,
         skipped: "global_disabled",
         evaluated: 0,
         sent: 0
@@ -678,20 +776,9 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
         continue;
       }
 
-      const subs = pushSubsByUid.get(uid) || [];
-      const pushedCount = await sendRichWebPush(subs, {
-        title: top.title,
-        body: top.body,
-        url: top.targetUrl,
-        tag: `promo-${top.campaignId}-${todayKey}`,
-        image: top.bannerUrl,
-        actions: top.actions,
-        eventId: top.dedupeKey,
-        promoCampaignId: top.campaignId,
-        promoSegmentId: top.segmentId
-      });
-
-      const logEntry: PromoSentLogEntry = {
+      // Atomic claim on promo_sent_log/{dedupeKey} before sending push prevents duplicates
+      // if Vercel daily cron and an external hourly cron overlap simultaneously.
+      const pendingEntry: PromoSentLogEntry = {
         id: top.dedupeKey,
         dedupeKey: top.dedupeKey,
         campaignId: top.campaignId,
@@ -709,6 +796,33 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
         discountedPrice: top.discountedPrice,
         discountPercent: top.discountPercent,
         sentAt: nowIso,
+        status: "pending" as PromoSentLogEntry["status"]
+      };
+
+      const claimResult = await claimPromoLog(adminDb, top.dedupeKey, pendingEntry);
+      if (claimResult === "already_exists") {
+        summary.skippedCapOrDedupe += 1;
+        continue;
+      }
+      if (claimResult === "error") {
+        continue;
+      }
+
+      const subs = pushSubsByUid.get(uid) || [];
+      const pushedCount = await sendRichWebPush(subs, {
+        title: top.title,
+        body: top.body,
+        url: top.targetUrl,
+        tag: `promo-${top.campaignId}-${todayKey}`,
+        image: top.bannerUrl,
+        actions: top.actions,
+        eventId: top.dedupeKey,
+        promoCampaignId: top.campaignId,
+        promoSegmentId: top.segmentId
+      });
+
+      const logEntry: PromoSentLogEntry = {
+        ...pendingEntry,
         status: pushedCount > 0 ? "sent" : "failed"
       };
 
@@ -751,10 +865,21 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
       }
     }
 
+    await recordCronRun({
+      evaluated: summary.evaluated,
+      sent: summary.sent,
+      inAppCreated: summary.inAppCreated,
+      skippedCapOrDedupe: summary.skippedCapOrDedupe,
+      deferredQuietHours: summary.deferredQuietHours,
+      skipped: null
+    });
+
     res.json({
       success: true,
       configured: true,
       schedule: CRON_SCHEDULE,
+      source: runSource,
+      lastRunAt: dryRun ? undefined : nowIso,
       dhakaDate: todayKey,
       dhakaHour: currentDhakaHour,
       quietHoursActive: quietNow,
