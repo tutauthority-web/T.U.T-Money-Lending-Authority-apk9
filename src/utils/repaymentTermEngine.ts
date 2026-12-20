@@ -40,7 +40,7 @@ export function formatDurationLabel(days: number): string {
  *
  * Institutional Policy:
  * - Standard ceiling: 1 month to 1 month 10 days (30–40 days).
- *   * Restricted / Overdue / Low Score (< 580): capped at 30 days (1 month).
+ *   * Restricted / Overdue / Low Score (< 40%): capped at 30 days (1 month).
  *   * Baseline verified member: 40 days (1 month 10 days).
  * - Dynamic extensions beyond 40 days (up to 90 days max) unlock automatically based on:
  *   1. Credit Score (up to +20 days)
@@ -76,7 +76,7 @@ export function calculateAuthorizedRepaymentWindow(
 
   // Restriction check (overdue loan or low credit standing)
   const isOverdue = report.isOverdue;
-  const lowCredit = report.score < 580;
+  const lowCredit = report.score < 40;
   const isRestricted = isOverdue || lowCredit;
 
   let baseDays = isRestricted ? 30 : 40;
@@ -88,14 +88,14 @@ export function calculateAuthorizedRepaymentWindow(
   if (isOverdue) {
     restrictionReason = 'Active overdue balance caps maximum repayment window to 1 month (30 days).';
   } else if (lowCredit) {
-    restrictionReason = 'Credit score below 580 caps maximum repayment window to 1 month (30 days).';
+    restrictionReason = 'Credit score below 40% caps maximum repayment window to 1 month (30 days).';
   } else {
     // 1. Credit Score Extension (max +20 days)
-    if (report.score >= 780) {
+    if (report.score >= 85) {
       creditScoreBonus = 20;
-    } else if (report.score >= 700) {
+    } else if (report.score >= 70) {
       creditScoreBonus = 12;
-    } else if (report.score >= 640) {
+    } else if (report.score >= 55) {
       creditScoreBonus = 5;
     }
 

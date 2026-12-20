@@ -41,7 +41,7 @@ import { ReserveManagement } from './ReserveManagement';
 import { calculateMemberLoanAllocations, getAllAllocatedLoans, AllocatedLoan, buildMemberDueRadar } from '../utils/loanAllocationEngine';
 import { calculateComprehensiveCreditScore } from '../utils/creditScoreEngine';
 import { calculateAuthorizedRepaymentWindow } from '../utils/repaymentTermEngine';
-import { executeAtomicAdminApproval, executeAtomicLoanSettlement } from '../utils/bankingLedgerEngine';
+import { appendAdminNote, executeAtomicAdminApproval, executeAtomicLoanSettlement } from '../utils/bankingLedgerEngine';
 import { verifySubscriptionTransactionViaApi } from '../utils/contributionApi';
 import { UserProfile, Transaction, SponsorshipCampaign } from '../App';
 import { X, ExternalLink } from 'lucide-react';
@@ -165,11 +165,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     const subMonths = uProfile?.continuousSubscriptionMonths || 0;
     
     const score = report.score;
-    let scoreLabel: 'Excellent' | 'Good' | 'Fair' | 'Needs Attention' = 'Excellent';
-    if (score >= 780) scoreLabel = 'Excellent';
-    else if (score >= 640) scoreLabel = 'Good';
-    else if (score >= 580) scoreLabel = 'Fair';
-    else scoreLabel = 'Needs Attention';
+    const scoreLabel = report.label;
 
     let riskLevel: 'Low' | 'Medium' | 'High' = 'Low';
     let riskReason = 'Member displays clean repayment record and strong credit profile.';
@@ -183,9 +179,9 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     } else if (currentLoanRequestAmt > borrowLimit) {
       riskLevel = 'High';
       riskReason = `Requested amount ৳${currentLoanRequestAmt.toLocaleString()} BDT exceeds current borrow limit of ৳${borrowLimit.toLocaleString()} BDT.`;
-    } else if (score < 580) {
+    } else if (score < 40) {
       riskLevel = 'High';
-      riskReason = `Credit score (${score}) is in the 'Needs Attention' bracket.`;
+      riskReason = `Credit score (${score}%) is in the 'Low' level.`;
     } else if (subMonths < 2 && currentLoanRequestAmt > 20000) {
       riskLevel = 'Medium';
       riskReason = `New member account (${subMonths} months active) requesting ৳${currentLoanRequestAmt.toLocaleString()} BDT.`;
@@ -762,7 +758,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             status: 'approved',
             memberId,
             approvedAt: nowStr,
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Approved by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Approved by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -772,22 +768,26 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             'info'
           );
 
-          await notificationService.dispatchEvent('membership_approved', {
-            user: {
-              uid: request.memberUid,
-              name: request.memberName,
-              email: request.memberEmail,
-              memberId,
-              borrowingLimit: request.currentBorrowLimit
-            },
-            customNotes: reason
-          });
+          try {
+            await notificationService.dispatchEvent('membership_approved', {
+              user: {
+                uid: request.memberUid,
+                name: request.memberName,
+                email: request.memberEmail,
+                memberId,
+                borrowingLimit: request.currentBorrowLimit
+              },
+              customNotes: reason
+            });
+          } catch (notifErr) {
+            console.warn('Notification dispatch failed after membership approve:', notifErr);
+          }
 
           addToast('Registration Approved', `${request.memberName} is now active.`, 'success');
         } else if (action === 'reject') {
           await updateDoc(userRef, {
             status: 'rejected',
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Rejected by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Rejected by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -797,20 +797,24 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             'warning'
           );
 
-          await notificationService.dispatchEvent('membership_rejected', {
-            user: {
-              uid: request.memberUid,
-              name: request.memberName,
-              email: request.memberEmail
-            },
-            customNotes: reason
-          });
+          try {
+            await notificationService.dispatchEvent('membership_rejected', {
+              user: {
+                uid: request.memberUid,
+                name: request.memberName,
+                email: request.memberEmail
+              },
+              customNotes: reason
+            });
+          } catch (notifErr) {
+            console.warn('Notification dispatch failed after membership reject:', notifErr);
+          }
 
           addToast('Registration Rejected', `Application declined for ${request.memberName}.`, 'info');
         } else if (action === 'info') {
           await updateDoc(userRef, {
             status: 'info_requested',
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Info Requested by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Info Requested by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -820,14 +824,18 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             'info'
           );
 
-          await notificationService.dispatchEvent('membership_more_info', {
-            user: {
-              uid: request.memberUid,
-              name: request.memberName,
-              email: request.memberEmail
-            },
-            customNotes: reason
-          });
+          try {
+            await notificationService.dispatchEvent('membership_more_info', {
+              user: {
+                uid: request.memberUid,
+                name: request.memberName,
+                email: request.memberEmail
+              },
+              customNotes: reason
+            });
+          } catch (notifErr) {
+            console.warn('Notification dispatch failed after membership info request:', notifErr);
+          }
 
           addToast('Information Requested', `Message sent to ${request.memberName}.`, 'info');
         }
@@ -872,33 +880,37 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
               ? request.existingOutstandingLoan + request.requestedAmount
               : request.existingOutstandingLoan;
 
-          await notificationService.dispatchEvent(eventType, {
-            user: {
-              uid: request.memberUid,
-              name: request.memberName,
-              email: request.memberEmail,
-              memberId: request.memberId,
-              remainingDebt: nextRemainingDebt
-            },
-            tx: {
-              id: request.id,
-              type: request.requestType,
-              amount: request.requestedAmount,
-              method: request.paymentMethod,
-              memoId: cleanMemoId,
-              transactionId: request.transactionRefId,
-              accountNumber: request.accountNumber,
-              reference: request.reference,
-              mobileOperator: request.mobileOperator,
-              subscriptionTier: request.subscriptionTier || request.memberTier,
-              subscriptionMonths: request.subscriptionMonths,
-              estimatedRepaymentDate: request.estimatedRepaymentDate,
-              loanReason: request.loanReason,
-              decidedBy: adminEmail,
-              decidedAt: nowStr
-            },
-            customNotes: reason
-          });
+          try {
+            await notificationService.dispatchEvent(eventType, {
+              user: {
+                uid: request.memberUid,
+                name: request.memberName,
+                email: request.memberEmail,
+                memberId: request.memberId,
+                remainingDebt: nextRemainingDebt
+              },
+              tx: {
+                id: request.id,
+                type: request.requestType,
+                amount: request.requestedAmount,
+                method: request.paymentMethod,
+                memoId: cleanMemoId,
+                transactionId: request.transactionRefId,
+                accountNumber: request.accountNumber,
+                reference: request.reference,
+                mobileOperator: request.mobileOperator,
+                subscriptionTier: request.subscriptionTier || request.memberTier,
+                subscriptionMonths: request.subscriptionMonths,
+                estimatedRepaymentDate: request.estimatedRepaymentDate,
+                loanReason: request.loanReason,
+                decidedBy: adminEmail,
+                decidedAt: nowStr
+              },
+              customNotes: reason
+            });
+          } catch (notifErr) {
+            console.warn('Notification dispatch failed after transaction approve:', notifErr);
+          }
 
           addToast('Transaction Confirmed', `Approved ৳${request.requestedAmount.toLocaleString()} for ${request.memberName}.`, 'success');
         } else if (action === 'reject') {
@@ -906,7 +918,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             status: 'rejected',
             decidedBy: adminEmail,
             decidedAt: nowStr,
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Rejected by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Rejected by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -950,7 +962,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
         } else if (action === 'hold') {
           await updateDoc(txRef, {
             status: 'hold',
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Placed on Hold by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Placed on Hold by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -972,7 +984,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
         } else if (action === 'info') {
           await updateDoc(txRef, {
             status: 'info_requested',
-            adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Info Requested by ${adminEmail}: ${reason}`,
+            adminNotes: appendAdminNote(request.adminNotes, `[${new Date().toLocaleDateString()}] Info Requested by ${adminEmail}: ${reason}`),
             updatedAt: serverTimestamp()
           });
 
@@ -996,7 +1008,17 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
 
       setSelectedRequest(null);
     } catch (err: any) {
-      console.error('Failed to execute admin action:', err);
+      console.error('Failed to execute admin action:', {
+        code: err?.code,
+        message: err?.message,
+        action,
+        source: request.source,
+        requestType: request.requestType,
+        requestId: request.id,
+        memberUid: request.memberUid,
+        actorUid: user?.uid || null,
+        actorEmail: user?.email || null
+      });
       addToast('Action Failed', err.message || 'Error updating Firestore.', 'warning');
     } finally {
       inFlightRequestActionRef.current.delete(lockKey);
@@ -1011,12 +1033,12 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
       if (req.source === 'user') {
         const userRef = doc(db, 'users', req.memberUid);
         await updateDoc(userRef, {
-          adminNotes: req.adminNotes ? `${req.adminNotes}\n${noteText}` : noteText
+          adminNotes: appendAdminNote(req.adminNotes, noteText)
         });
       } else {
         const txRef = doc(db, 'transactions', req.id);
         await updateDoc(txRef, {
-          adminNotes: req.adminNotes ? `${req.adminNotes}\n${noteText}` : noteText
+          adminNotes: appendAdminNote(req.adminNotes, noteText)
         });
       }
       addToast('Note Appended', 'Administrative note saved.', 'success');

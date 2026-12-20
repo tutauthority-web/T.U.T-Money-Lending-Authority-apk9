@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
-  "build": 5,
-  "bumpType": "MINOR",
+  "version": "1.2.1",
+  "build": 6,
+  "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Replaced Impact with Shariah-compliant 0% interest Amanah Goal Savings, Deposit Choice modal, loyalty rewards, and Admin emergency unlock desk."
+  "whatsNew": "Simplified Credit Score to a 0–100% scale with easy level names (Low, Average, Good, Very Good, Excellent) and fixed admin action permissions."
 }

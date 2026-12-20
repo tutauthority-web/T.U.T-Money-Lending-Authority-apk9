@@ -86,8 +86,8 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Arc math for 300 to 850
-  const normalizedRatio = Math.max(0, Math.min(1, (report.score - 300) / 550));
+  // Arc math for 0% to 100%
+  const normalizedRatio = Math.max(0, Math.min(1, report.score / 100));
   const arcLength = Math.PI * 75; // Circumference of half-circle R=75 (~235.6)
   const strokeDashoffset = arcLength * (1 - normalizedRatio);
   // Needle angle (-90 deg at left, +90 deg at right)
@@ -140,7 +140,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                 T.U.T. Credit Score & Risk Scorecard
               </h3>
               <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                FICO-300 Standard
+                0–100% Scale
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
@@ -272,17 +272,17 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                   </svg>
 
                   {/* Min / Max labels */}
-                  <div className="absolute left-2 bottom-0 text-[10px] font-mono text-slate-500 font-bold">300</div>
-                  <div className="absolute right-2 bottom-0 text-[10px] font-mono text-slate-500 font-bold">850</div>
+                  <div className="absolute left-2 bottom-0 text-[10px] font-mono text-slate-500 font-bold">0%</div>
+                  <div className="absolute right-2 bottom-0 text-[10px] font-mono text-slate-500 font-bold">100%</div>
                 </div>
 
                 {/* Score Number & Classification */}
                 <div className="text-center mt-2 space-y-1 relative z-10">
                   <div className="flex items-baseline justify-center gap-2">
                     <span className="text-4xl sm:text-5xl font-black font-mono tracking-tight text-white drop-shadow-md">
-                      {report.score}
+                      {report.score}%
                     </span>
-                    <span className="text-xs text-slate-400 font-mono">/ 850 Max</span>
+                    <span className="text-xs text-slate-400 font-mono">out of 100%</span>
                   </div>
 
                   <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
@@ -304,10 +304,12 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
 
                   <p className="text-[11.5px] text-slate-400 max-w-md mx-auto pt-1 leading-relaxed">
                     {report.isOverdue
-                      ? '⚠️ Delinquency alert: Active loan has passed scheduled settlement. Settle now to instantly recover up to 75 points.'
-                      : report.score >= 780
-                      ? 'Your institutional score is in the top-tier sovereign bracket. Maximum loan limits and expedited zero-hold approvals are active.'
-                      : 'Your score reflects positive contract fulfillment. Keeping utilization below 30% advances your profile to Prime status.'}
+                      ? '⚠️ You have an overdue loan. Pay it off now to recover up to +14% right away.'
+                      : report.score >= 85
+                      ? 'Awesome! Your score is in the Excellent range. You unlock our highest loan limits and fastest approvals.'
+                      : report.score >= 70
+                      ? 'Great work! Your score is Very Good. Keep paying on time and saving to reach Excellent (85%+).'
+                      : 'Keep your loan balance low and pay on time to move up to the next level.'}
                   </p>
                 </div>
               </div>
@@ -399,16 +401,16 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
               {/* Segmented Tier Visual Strip */}
               <div className="p-4 rounded-2xl bg-slate-950/70 border border-white/5 space-y-2">
                 <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-bold text-slate-400 uppercase tracking-wider">Institutional Scale Bands</span>
-                  <span className="font-mono text-slate-500">Current: {report.score} pts</span>
+                  <span className="font-bold text-slate-400 uppercase tracking-wider">Score Levels</span>
+                  <span className="font-mono text-slate-500">Current: {report.score}%</span>
                 </div>
                 <div className="flex gap-1.5 h-2.5 w-full rounded-full overflow-hidden bg-slate-900 p-0.5 border border-white/5">
                   {[
-                    { label: 'Attention', range: '300-579', color: 'bg-rose-500', active: report.score < 580 },
-                    { label: 'Fair', range: '580-639', color: 'bg-amber-500', active: report.score >= 580 && report.score < 640 },
-                    { label: 'Good', range: '640-699', color: 'bg-blue-500', active: report.score >= 640 && report.score < 700 },
-                    { label: 'Prime', range: '700-779', color: 'bg-teal-400', active: report.score >= 700 && report.score < 780 },
-                    { label: 'Exceptional', range: '780-850', color: 'bg-emerald-400', active: report.score >= 780 }
+                    { label: 'Low', range: '0-39%', color: 'bg-rose-500', active: report.score < 40 },
+                    { label: 'Average', range: '40-54%', color: 'bg-amber-500', active: report.score >= 40 && report.score < 55 },
+                    { label: 'Good', range: '55-69%', color: 'bg-blue-500', active: report.score >= 55 && report.score < 70 },
+                    { label: 'Very Good', range: '70-84%', color: 'bg-teal-400', active: report.score >= 70 && report.score < 85 },
+                    { label: 'Excellent', range: '85-100%', color: 'bg-emerald-400', active: report.score >= 85 }
                   ].map((band, idx) => (
                     <div 
                       key={idx}
@@ -422,11 +424,11 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                   ))}
                 </div>
                 <div className="flex justify-between text-[8px] font-mono text-slate-500 px-0.5">
-                  <span>300 (Needs Attn)</span>
-                  <span>580 (Fair)</span>
-                  <span>640 (Good)</span>
-                  <span>700 (Prime)</span>
-                  <span>780+ (Exceptional)</span>
+                  <span>0% (Low)</span>
+                  <span>40% (Average)</span>
+                  <span>55% (Good)</span>
+                  <span>70% (Very Good)</span>
+                  <span>85%+ (Excellent)</span>
                 </div>
               </div>
 
@@ -568,20 +570,20 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                       ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                       : 'bg-slate-800 text-slate-400'
                   }`}>
-                    {simulationResult.pointsDelta > 0 ? `+${simulationResult.pointsDelta} Pts Gain` : `${simulationResult.pointsDelta} Pts`}
+                    {simulationResult.pointsDelta > 0 ? `+${simulationResult.pointsDelta}% Gain` : `${simulationResult.pointsDelta}%`}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div className="p-2.5 rounded-xl bg-slate-900/70 border border-white/5">
                     <span className="text-[8.5px] uppercase font-mono text-slate-500 block">Current Score</span>
-                    <span className="text-xl font-black font-mono text-slate-300">{simulationResult.currentScore}</span>
+                    <span className="text-xl font-black font-mono text-slate-300">{simulationResult.currentScore}%</span>
                     <span className="text-[9px] text-slate-400 block">{simulationResult.currentTierLabel}</span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30">
                     <span className="text-[8.5px] uppercase font-mono text-emerald-400 block">Projected Score</span>
-                    <span className="text-xl font-black font-mono text-emerald-300">{simulationResult.projectedScore}</span>
+                    <span className="text-xl font-black font-mono text-emerald-300">{simulationResult.projectedScore}%</span>
                     <span className="text-[9px] text-emerald-400 font-bold block">{simulationResult.projectedTierLabel}</span>
                   </div>
 
@@ -887,7 +889,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
                         ? 'text-rose-400' 
                         : 'text-slate-400'
                     }`}>
-                      {log.pointsDelta > 0 ? `+${log.pointsDelta}` : log.pointsDelta} Pts
+                      {log.pointsDelta > 0 ? `+${log.pointsDelta}` : log.pointsDelta}%
                     </span>
                   </div>
                 ))}
@@ -928,7 +930,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
 
                   <div className="text-right">
                     <span className="text-[8.5px] uppercase font-mono text-slate-500 block">Verified Score</span>
-                    <span className="text-2xl font-black font-mono text-amber-400">{report.score}</span>
+                    <span className="text-2xl font-black font-mono text-amber-400">{report.score}%</span>
                     <span className="text-[9px] font-bold text-emerald-400 uppercase block">{report.label}</span>
                   </div>
 
@@ -945,7 +947,7 @@ export const CreditScoreModal: React.FC<CreditScoreModalProps> = ({
 
                 <div className="relative z-10 pt-2 flex items-center justify-between text-[9px] font-mono text-slate-500 max-w-md mx-auto border-t border-white/5">
                   <span>256-BIT SSL ENCRYPTED</span>
-                  <span>VERIFICATION: TUT-AUDIT-{report.score}</span>
+                  <span>VERIFICATION: TUT-AUDIT-{report.score}PCT</span>
                   <span>ZERO-USURY COMPLIANT</span>
                 </div>
               </div>

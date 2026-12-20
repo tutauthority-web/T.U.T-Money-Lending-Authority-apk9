@@ -2,6 +2,11 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.2.1] (Build 6) — 2026-12-19 · PATCH
+- Changed Credit Score calculations and displays from 300–850 to a clear 0–100% scale across member, admin, and support views.
+- Simplified credit level names to easy-to-understand words (Low, Average, Good, Very Good, Excellent) with plain-language safety ratings and tips.
+- Fixed admin approval/update permission errors on legacy records and improved admin action diagnostics.
+
 ## [1.2.0] (Build 5) — 2026-12-18 · MINOR
 - Replaced the Impact section with a complete Shariah-compliant 0% interest Amanah Goal Savings system (Savings Hub, Deposit Choice, Create Plan wizard, Plan Detail timeline, Loyalty Rewards & Certificates).
 - Added dual-confirmation Emergency Unlock flow with 24-hour cooling-off period, WhatsApp escalation, and Admin OTP generation/verification endpoints (`/api/savings/emergency-*`).

@@ -913,7 +913,7 @@ export function MemberDashboard({
     ? activeAllocatedLoan.rawTransaction 
     : transactions?.find(t => t.type === 'loan' && t.status === 'confirmed');
 
-  // Dynamic Comprehensive Credit Score Calculation (Unified 300 to 850 Engine)
+  // Dynamic Comprehensive Credit Score Calculation (0 to 100% Scale)
   const creditReport = useMemo(() => {
     return calculateComprehensiveCreditScore(profile, transactions);
   }, [profile, transactions]);
@@ -921,7 +921,8 @@ export function MemberDashboard({
   const dynamicScore = creditReport.score;
   const scoreLabel = creditReport.label;
   const scoreBadgeStyle = creditReport.badgeStyle;
-  const activeScoreSegments = Math.min(5, Math.max(1, Math.round((dynamicScore - 300) / 110)));
+  const activeScoreSegments =
+    dynamicScore >= 85 ? 5 : dynamicScore >= 70 ? 4 : dynamicScore >= 55 ? 3 : dynamicScore >= 40 ? 2 : 1;
 
   // Real confirmed transactions & document counts (sorted newest-first: new-to-old wise)
   const userConfirmedTxs = useMemo(() => {
@@ -2651,7 +2652,7 @@ export function MemberDashboard({
 
                     <div className="space-y-1">
                       <div className="flex items-baseline gap-2">
-                        <span className="text-xl sm:text-2xl font-black text-white font-mono tracking-tight">{dynamicScore}</span>
+                        <span className="text-xl sm:text-2xl font-black text-white font-mono tracking-tight">{dynamicScore}%</span>
                         <span className={cn("text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border", scoreBadgeStyle)}>
                           {scoreLabel}
                         </span>
@@ -2679,9 +2680,9 @@ export function MemberDashboard({
                       </div>
 
                       <div className="flex items-center justify-between pt-0.5">
-                        <span className="text-[8px] font-mono text-slate-400">Scale: 300–850</span>
+                        <span className="text-[8px] font-mono text-slate-400">Out of 100%</span>
                         <span className="text-[8px] text-amber-400/90 font-bold hover:underline flex items-center gap-0.5">
-                          Audit & Rules →
+                          See Details →
                         </span>
                       </div>
                     </div>
@@ -3164,51 +3165,32 @@ export function MemberDashboard({
                     <div className="space-y-4">
                       <div className="p-4 rounded-2xl bg-[#0B1222] border border-amber-500/25 flex flex-col sm:flex-row items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="text-3xl font-black text-amber-400 font-mono tabular-nums">{dynamicScore}</span>
+                          <span className="text-3xl font-black text-amber-400 font-mono tabular-nums">{dynamicScore}%</span>
                           <div>
                             <span className={cn('text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border', scoreBadgeStyle)}>
                               {scoreLabel}
                             </span>
-                            <p className="text-[11px] text-slate-300 font-medium mt-1">Calculated via central member credit ledger</p>
+                            <p className="text-[11px] text-slate-300 font-medium mt-1">Based on your live repayment and savings history</p>
                           </div>
                         </div>
                         <div className="text-left sm:text-right">
-                          <span className="text-[10px] text-slate-400 block font-semibold">Institutional Scale</span>
-                          <span className="text-xs font-black text-white font-mono">300 to 850 (FICO)</span>
+                          <span className="text-[10px] text-slate-400 block font-semibold">Score Scale</span>
+                          <span className="text-xs font-black text-white font-mono">0% to 100%</span>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
-                          <div className="flex justify-between items-center text-[11px]">
-                            <span className="font-bold text-white">On-Time Repayments (35%)</span>
-                            <span className="font-black text-emerald-400 font-mono">+40 pts</span>
+                        {creditReport.factors.map((f) => (
+                          <div key={f.id} className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                            <div className="flex justify-between items-center text-[11px] gap-2">
+                              <span className="font-bold text-white">{f.name} ({f.weightPct}%)</span>
+                              <span className={cn('font-black font-mono shrink-0', f.status === 'critical' ? 'text-rose-400' : f.status === 'optimal' ? 'text-emerald-400' : 'text-blue-400')}>
+                                {f.earnedPoints}% / {f.maxPoints}%
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400">{f.summary}</p>
                           </div>
-                          <p className="text-[10px] text-slate-400">Zero default records on loan schedules boost your trust rating.</p>
-                        </div>
-                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
-                          <div className="flex justify-between items-center text-[11px]">
-                            <span className="font-bold text-white">Deposit Consistency (30%)</span>
-                            <span className="font-black text-emerald-400 font-mono">+35 pts</span>
-                          </div>
-                          <p className="text-[10px] text-slate-400">Regular monthly subscription deposits maintain strong score stability.</p>
-                        </div>
-                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
-                          <div className="flex justify-between items-center text-[11px]">
-                            <span className="font-bold text-white">Loan Utilization (20%)</span>
-                            <span className={cn('font-black font-mono', utilizationPctVal > 80 ? 'text-amber-400' : 'text-emerald-400')}>
-                              {utilizationPctVal}% Utilized
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-slate-400">Lower loan debt utilization preserves a higher safety margin.</p>
-                        </div>
-                        <div className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
-                          <div className="flex justify-between items-center text-[11px]">
-                            <span className="font-bold text-white">Membership History (15%)</span>
-                            <span className="font-black text-blue-400 font-mono">+15 pts</span>
-                          </div>
-                          <p className="text-[10px] text-slate-400">Active member account verified by T.U.T Authority.</p>
-                        </div>
+                        ))}
                       </div>
                     </div>
                   )}

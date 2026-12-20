@@ -1846,7 +1846,7 @@ export const SecureTransactionPortal: React.FC<SecureTransactionPortalProps> = (
                                     <span className="font-mono text-slate-200">{repaymentEligibility.baseDays} days (1 Mo 10d)</span>
                                   </div>
                                   <div className="flex justify-between items-center text-slate-400">
-                                    <span>Credit Score ({repaymentEligibility.creditScore})</span>
+                                    <span>Credit Score ({repaymentEligibility.creditScore}%)</span>
                                     <span className={cn('font-mono font-semibold', repaymentEligibility.creditScoreBonus > 0 ? 'text-emerald-400' : 'text-slate-500')}>
                                       +{repaymentEligibility.creditScoreBonus} days
                                     </span>

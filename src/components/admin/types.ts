@@ -89,7 +89,7 @@ export interface UnifiedRequestItem {
   totalDeposits: number;
   continuousSubscriptionMonths: number;
   creditScore: number;
-  creditScoreLabel: 'Excellent' | 'Good' | 'Fair' | 'Needs Attention';
+  creditScoreLabel: 'Excellent' | 'Very Good' | 'Good' | 'Average' | 'Low';
   isOverdue?: boolean;
   maxRepaymentDays?: number;
   

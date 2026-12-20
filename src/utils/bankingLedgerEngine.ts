@@ -15,6 +15,23 @@ import {
 } from './savingsEngine';
 import type { SavingsPlan } from '../types/savings';
 
+const MAX_ADMIN_NOTES_LENGTH = 4900;
+
+export function appendAdminNote(existing: string | undefined, entry: string): string {
+  const base = typeof existing === 'string' ? existing.trim() : '';
+  const combined = base ? `${base}\n${entry}` : entry;
+  if (combined.length <= MAX_ADMIN_NOTES_LENGTH) return combined;
+  return `...${combined.slice(-(MAX_ADMIN_NOTES_LENGTH - 3))}`;
+}
+
+function normalizeSavingsRewardMethod(raw: unknown): 'Account Balance' | 'Bkash' | 'Nagad' | 'Cash' {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'account balance' || val === 'flexible balance' || val === 'balance') return 'Account Balance';
+  if (val === 'nagad') return 'Nagad';
+  if (val === 'cash') return 'Cash';
+  return 'Bkash';
+}
+
 export interface P2PTransferParams {
   senderUid: string;
   recipientUid: string;
@@ -193,9 +210,10 @@ export async function executeAtomicAdminApproval(
   const fundsDocRef = doc(db, 'system_controls', 'funds');
   const auditLogRef = doc(collection(db, 'audit_logs'));
 
-  const cleanMemoId = request.memoId 
+  const rawMemoBase = request.memoId
     ? (request.memoId.startsWith('TUT-MEMO-') ? request.memoId : `TUT-MEMO-${request.memoId}`)
     : `TUT-MEMO-${Math.floor(100000 + Math.random() * 900000)}`;
+  const cleanMemoId = rawMemoBase.slice(0, 49);
 
   const nowStr = new Date().toISOString();
 
@@ -266,7 +284,10 @@ export async function executeAtomicAdminApproval(
       exactAmount: request.requestedAmount,
       decidedBy: adminEmail,
       decidedAt: nowStr,
-      adminNotes: `${request.adminNotes || ''}\n[${new Date().toLocaleDateString()}] Confirmed by ${adminEmail}: ${reason}`,
+      adminNotes: appendAdminNote(
+        (currentTxData as any).adminNotes ?? request.adminNotes,
+        `[${new Date().toLocaleDateString()}] Confirmed by ${adminEmail}: ${reason}`
+      ),
       updatedAt: serverTimestamp()
     });
 
@@ -378,24 +399,24 @@ export async function executeAtomicAdminApproval(
               }
             } else if (!planData.emergencyUnlockUsed) {
               t.set(rewardRef, {
-                id: `rew_${planData.id}`,
+                id: `rew_${planData.id}`.slice(0, 120),
                 userId: request.memberUid,
-                userName: request.memberName,
-                ...(userDataObj?.memberId ? { memberId: userDataObj.memberId } : {}),
-                planId: planData.id,
-                planTitle: planData.title,
+                userName: String(request.memberName || 'Member').slice(0, 120),
+                ...(userDataObj?.memberId ? { memberId: String(userDataObj.memberId).slice(0, 80) } : {}),
+                planId: String(planData.id).slice(0, 120),
+                planTitle: String(planData.title || 'Amanah Goal').slice(0, 100),
                 isFirstPlan: Boolean(planData.isFirstPlan),
                 bracketWeeks: bracket.bracketWeeks,
                 planWeeklyAmount: Number(planData.weeklyAmount) || 0,
-                planDurationWeeks: Number(planData.durationWeeks) || 0,
-                planTargetAmount: Number(planData.targetAmount) || 0,
-                firstInstallmentMethod: (currentTxData.method || 'Bkash') as any,
+                planDurationWeeks: Math.max(4, Number(planData.durationWeeks) || 4),
+                planTargetAmount: Math.max(4, Number(planData.targetAmount) || 4),
+                firstInstallmentMethod: normalizeSavingsRewardMethod(currentTxData.method),
                 firstInstallmentAmount: Number(request.requestedAmount || 0),
-                ...(currentTxData.accountNumber ? { accountNumber: String(currentTxData.accountNumber) } : {}),
-                ...(currentTxData.transactionId ? { transactionId: String(currentTxData.transactionId) } : {}),
-                memoId: cleanMemoId,
-                linkedTxId: request.id,
-                ...(savingsInstallmentId ? { linkedInstallmentId: savingsInstallmentId } : {}),
+                ...(currentTxData.accountNumber ? { accountNumber: String(currentTxData.accountNumber).slice(0, 60) } : {}),
+                ...(currentTxData.transactionId ? { transactionId: String(currentTxData.transactionId).slice(0, 100) } : {}),
+                memoId: cleanMemoId.slice(0, 80),
+                linkedTxId: String(request.id).slice(0, 120),
+                ...(savingsInstallmentId ? { linkedInstallmentId: String(savingsInstallmentId).slice(0, 120) } : {}),
                 paymentVerified: true,
                 rewardTier: bracket.tier,
                 rewardTierDays: bracket.tierDays,
@@ -404,7 +425,7 @@ export async function executeAtomicAdminApproval(
                 limitIncreaseStatus: 'none',
                 discountPercent: bracket.discountPercent,
                 discountStatus: 'none',
-                profileBadge: bracket.profileBadge || null,
+                profileBadge: bracket.profileBadge ? String(bracket.profileBadge).slice(0, 80) : null,
                 completionCertificate: Boolean(bracket.completionCertificate),
                 status: 'pending_verification',
                 grantedAtIso: nowStr,
@@ -428,6 +449,18 @@ export async function executeAtomicAdminApproval(
       details: `Approved ${request.requestType} for ৳${request.requestedAmount.toLocaleString()} to ${request.memberName}. Memo: ${cleanMemoId}. Reason: ${reason}`,
       severity: 'info'
     });
+  }).catch((err: any) => {
+    console.error('[executeAtomicAdminApproval] Transaction failed:', {
+      code: err?.code,
+      message: err?.message,
+      requestId: request.id,
+      requestType: request.requestType,
+      memberUid: request.memberUid,
+      adminEmail,
+      txPath: txRef.path,
+      userPath: userRef?.path || null
+    });
+    throw err;
   });
 
   return { success: true, cleanMemoId };

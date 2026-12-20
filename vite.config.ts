@@ -20,7 +20,20 @@ function tutVersionReleasePlugin(): Plugin {
     name: 'tut-version-release-plugin',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const cleanUrl = (req.url || '').split('?')[0];
+        const rawUrl = req.url || '';
+        const queryIndex = rawUrl.indexOf('?');
+        const cleanUrl = queryIndex >= 0 ? rawUrl.slice(0, queryIndex) : rawUrl;
+        const searchParams = new URLSearchParams(queryIndex >= 0 ? rawUrl.slice(queryIndex + 1) : '');
+        const isViteModuleQuery =
+          searchParams.has('import') ||
+          searchParams.has('raw') ||
+          searchParams.has('url') ||
+          searchParams.has('inline') ||
+          searchParams.has('direct');
+        if (isViteModuleQuery) {
+          next();
+          return;
+        }
         if (cleanUrl === '/version.json') {
           try {
             const meta = readSingleSourceVersion();

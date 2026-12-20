@@ -222,12 +222,12 @@ export function generateHumanEmployeeResponse(
   const subTier = member.subscriptionTier ? member.subscriptionTier.toUpperCase() : 'STANDARD';
 
   const ledger = member.ledgerSnapshot || {};
-  const creditScore = ledger.creditScore ?? 650;
-  const creditTier = ledger.creditTier || 'Good Standing';
+  const creditScore = ledger.creditScore ?? 65;
+  const creditTier = ledger.creditTier || 'Good';
   const utilizationPct = ledger.utilizationPct ?? (borrowingLimit > 0 ? Math.round((remainingDebt / borrowingLimit) * 100) : 0);
   const isOverdue = !!ledger.isOverdue;
   const overdueLoans = ledger.overdueLoanDetails || [];
-  const maxRepaymentDays = ledger.maxRepaymentDays ?? (isOverdue || creditScore < 580 ? 30 : 40);
+  const maxRepaymentDays = ledger.maxRepaymentDays ?? (isOverdue || creditScore < 40 ? 30 : 40);
   const maxRepaymentDate = ledger.maxRepaymentDate || '';
   const pendingTx = ledger.pendingTransactions || [];
   const recentTx = ledger.recentTransactions || [];
@@ -481,8 +481,8 @@ export function generateHumanEmployeeResponse(
   ) {
     return {
       response: isBn
-        ? `${firstName}, আপনার বর্তমান T.U.T ক্রেডিট স্কোর হলো ${creditScore}/850 (${creditTier}), এবং ঋণ ব্যবহারের হার ${utilizationPct}%। এর ভিত্তিতে আপনি সর্বোচ্চ ${maxRepaymentDays} দিনের মধ্যে পরিশোধের সময়সীমা পাচ্ছেন${isOverdue ? ' (বকেয়া সময়োত্তীর্ণ থাকায় বর্তমানে ৩০ দিনে সীমাবদ্ধ)' : ''}।`
-        : `${firstName}, your current T.U.T Credit Score is ${creditScore}/850 (${creditTier}) with ${utilizationPct}% limit utilization. Based on your score, history, and capacity, your authorized repayment window is up to ${maxRepaymentDays} days${maxRepaymentDate ? ` (max due date ${maxRepaymentDate})` : ''}.`,
+        ? `${firstName}, আপনার বর্তমান T.U.T ক্রেডিট স্কোর হলো ${creditScore}% (${creditTier}), এবং ঋণ ব্যবহারের হার ${utilizationPct}%। এর ভিত্তিতে আপনি সর্বোচ্চ ${maxRepaymentDays} দিনের মধ্যে পরিশোধের সময়সীমা পাচ্ছেন${isOverdue ? ' (বকেয়া সময়োত্তীর্ণ থাকায় বর্তমানে ৩০ দিনে সীমাবদ্ধ)' : ''}।`
+        : `${firstName}, your current T.U.T Credit Score is ${creditScore}% (${creditTier}) with ${utilizationPct}% limit utilization. Based on your score, history, and capacity, your authorized repayment window is up to ${maxRepaymentDays} days${maxRepaymentDate ? ` (max due date ${maxRepaymentDate})` : ''}.`,
       escalate: false,
       issueAction: 'none',
       suggestedReplies: isBn
@@ -504,8 +504,8 @@ export function generateHumanEmployeeResponse(
   ) {
     return {
       response: isBn
-        ? `${firstName}, আপনার নিবন্ধিত হিসাব: সদস্য আইডি ${memberId} (${accountStatus} · ${subTier}) | ক্রেডিট স্কোর: ${creditScore}/850 | ঋণের সীমা: ৳${borrowingLimit.toLocaleString()} | বকেয়া: ৳${remainingDebt.toLocaleString()} | সঞ্চয় ভল্ট: ৳${totalDeposit.toLocaleString()}।`
-        : `${firstName}, here is your live ledger summary: Member ID ${memberId} (${accountStatus} · ${subTier}) | Credit Score: ${creditScore}/850 | Borrowing Limit: ৳${borrowingLimit.toLocaleString()} BDT | Active Debt: ৳${remainingDebt.toLocaleString()} BDT | Vault Savings: ৳${totalDeposit.toLocaleString()} BDT.`,
+        ? `${firstName}, আপনার নিবন্ধিত হিসাব: সদস্য আইডি ${memberId} (${accountStatus} · ${subTier}) | ক্রেডিট স্কোর: ${creditScore}% | ঋণের সীমা: ৳${borrowingLimit.toLocaleString()} | বকেয়া: ৳${remainingDebt.toLocaleString()} | সঞ্চয় ভল্ট: ৳${totalDeposit.toLocaleString()}।`
+        : `${firstName}, here is your live ledger summary: Member ID ${memberId} (${accountStatus} · ${subTier}) | Credit Score: ${creditScore}% | Borrowing Limit: ৳${borrowingLimit.toLocaleString()} BDT | Active Debt: ৳${remainingDebt.toLocaleString()} BDT | Vault Savings: ৳${totalDeposit.toLocaleString()} BDT.`,
       escalate: false,
       issueAction: 'none',
     };
@@ -721,8 +721,8 @@ export function generateHumanEmployeeResponse(
   // 15. PROACTIVE ENQUIRY DEFAULT
   return {
     response: isBn
-      ? `হ্যালো ${firstName}, আমি ${empName} বলছি। আপনার বর্তমান সঞ্চয় ৳${totalDeposit.toLocaleString()}, বকেয়া ৳${remainingDebt.toLocaleString()}, এবং ক্রেডিট স্কোর ${creditScore}/850। কোন নির্দিষ্ট লেনদেন, ঋণ বা সমস্যার বিষয়ে সাহায্য করব বলবেন কি?`
-      : `Hello ${firstName}, I am ${empName}. Your account currently shows ৳${totalDeposit.toLocaleString()} BDT in savings, ৳${remainingDebt.toLocaleString()} BDT active debt, and a ${creditScore}/850 credit score. Which transaction, limit, or question would you like me to look into?`,
+      ? `হ্যালো ${firstName}, আমি ${empName} বলছি। আপনার বর্তমান সঞ্চয় ৳${totalDeposit.toLocaleString()}, বকেয়া ৳${remainingDebt.toLocaleString()}, এবং ক্রেডিট স্কোর ${creditScore}%। কোন নির্দিষ্ট লেনদেন, ঋণ বা সমস্যার বিষয়ে সাহায্য করব বলবেন কি?`
+      : `Hello ${firstName}, I am ${empName}. Your account currently shows ৳${totalDeposit.toLocaleString()} BDT in savings, ৳${remainingDebt.toLocaleString()} BDT active debt, and a ${creditScore}% credit score. Which transaction, limit, or question would you like me to look into?`,
     escalate: false,
     issueAction: 'none',
     suggestedReplies: isBn

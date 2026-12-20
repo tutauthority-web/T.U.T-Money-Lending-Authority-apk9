@@ -191,7 +191,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
       ? Math.max(0, (selectedRequest.requestedAmount || 0) - selectedRequest.reserveBefore)
       : 0;
 
-    const scorePercent = Math.min(100, Math.max(0, Math.round(((selectedRequest.creditScore - 300) / 550) * 100)));
+    const scorePercent = Math.min(100, Math.max(0, Math.round(selectedRequest.creditScore)));
     const utilPercent = selectedRequest.currentBorrowLimit > 0
       ? Math.min(100, Math.round((selectedRequest.existingOutstandingLoan / selectedRequest.currentBorrowLimit) * 100))
       : 0;
@@ -570,16 +570,16 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs text-slate-400">Credit Score</span>
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-bold font-mono tabular-nums text-white">{selectedRequest.creditScore}</span>
-                    <span className="text-[11px] font-semibold text-teal-400">/ 850 ({selectedRequest.creditScoreLabel})</span>
+                    <span className="text-lg font-bold font-mono tabular-nums text-white">{selectedRequest.creditScore}%</span>
+                    <span className="text-[11px] font-semibold text-teal-400">({selectedRequest.creditScoreLabel})</span>
                   </div>
                 </div>
                 <div className="w-full h-2 rounded-full bg-[#070D19] overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
-                      selectedRequest.creditScore >= 700
+                      selectedRequest.creditScore >= 70
                         ? 'bg-emerald-400'
-                        : selectedRequest.creditScore >= 580
+                        : selectedRequest.creditScore >= 40
                         ? 'bg-amber-400'
                         : 'bg-rose-500'
                     }`}
@@ -1038,7 +1038,7 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
                     <div>
                       <span className="text-[10px] text-slate-500 uppercase tracking-wider block">Credit & Debt Context</span>
                       <div className="font-mono text-slate-200 mt-0.5">
-                        Score: <strong className="text-teal-400">{req.creditScore}</strong>
+                        Score: <strong className="text-teal-400">{req.creditScore}%</strong>
                       </div>
                       <div className="text-[10.5px] font-mono text-slate-400">
                         Debt: <span className={req.existingOutstandingLoan > 0 ? 'text-rose-400 font-semibold' : ''}>৳{req.existingOutstandingLoan.toLocaleString()}</span>

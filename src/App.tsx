@@ -8238,37 +8238,11 @@ export default function App() {
 
     const userTxs = allTransactions.filter(t => t.userId === trx.userId || t.userName === trx.userName);
 
-    // Calculate Credit Score (300 to 850)
-    let score = 500;
-    if (applicant.subscriptionStatus === 'active') score += 100;
-    if ((applicant.continuousSubscriptionMonths || 0) > 0) {
-      score += Math.min(100, (applicant.continuousSubscriptionMonths || 0) * 20);
-    }
-    if ((applicant.consecutiveNoLoanMonths || 0) > 0) {
-      score += Math.min(75, (applicant.consecutiveNoLoanMonths || 0) * 15);
-    }
-    if ((applicant.remainingDebt || 0) > 0) {
-      score -= Math.min(150, Math.floor((applicant.remainingDebt || 0) / 100));
-    }
-    const successfulRepayments = (applicant.totalLoan || 0) - (applicant.remainingDebt || 0);
-    if (successfulRepayments > 0) {
-      score += Math.min(100, Math.floor(successfulRepayments / 100));
-    }
-    score = Math.max(300, Math.min(850, score));
-
-    // Risk Rating
-    let riskRating = "MODERATE RISK";
-    let riskColor = "text-amber-400 border-amber-500/20 bg-amber-500/10";
-    if (score >= 750) {
-      riskRating = "VERY LOW RISK";
-      riskColor = "text-emerald-400 border-emerald-500/20 bg-emerald-500/10";
-    } else if (score >= 650) {
-      riskRating = "LOW RISK";
-      riskColor = "text-teal-400 border-teal-500/20 bg-teal-500/10";
-    } else if (score < 550) {
-      riskRating = "HIGH RISK / SUBPRIME";
-      riskColor = "text-rose-400 border-rose-500/20 bg-rose-500/10";
-    }
+    // Calculate Credit Score (0% to 100%)
+    const appraisalReport = calculateComprehensiveCreditScore(applicant, userTxs);
+    const score = appraisalReport.score;
+    const riskRating = appraisalReport.riskRating.toUpperCase();
+    const riskColor = appraisalReport.riskColor;
 
     const handleExecuteDecision = async () => {
       if (!decisionAction) return;
@@ -8406,31 +8380,33 @@ export default function App() {
                     <div 
                       className={cn(
                         "h-full rounded-full transition-all duration-500",
-                        score >= 750 ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" :
-                        score >= 650 ? "bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.5)]" :
-                        score >= 550 ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]" :
+                        score >= 85 ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" :
+                        score >= 70 ? "bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.5)]" :
+                        score >= 55 ? "bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.5)]" :
+                        score >= 40 ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]" :
                         "bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
                       )}
-                      style={{ width: `${((score - 300) / 550) * 100}%` }}
+                      style={{ width: `${score}%` }}
                     />
                   </div>
                   <div className="flex justify-between w-full max-w-[200px] text-[9px] font-mono font-bold text-slate-500 mt-1">
-                    <span>300 (POOR)</span>
-                    <span>850 (EXCELLENT)</span>
+                    <span>0% (LOW)</span>
+                    <span>100% (EXCELLENT)</span>
                   </div>
 
                   <div className="text-center mt-3">
-                    <span className="text-4xl font-black text-white font-mono tracking-tight">{score}</span>
-                    <span className="text-slate-400 text-xs font-bold ml-1">/ 850</span>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">Calculated Lending Appraisal Score</p>
+                    <span className="text-4xl font-black text-white font-mono tracking-tight">{score}%</span>
+                    <span className="text-slate-400 text-xs font-bold ml-1.5">{appraisalReport.label}</span>
+                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">Member Credit Score (0–100%)</p>
                   </div>
                 </div>
 
                 <div className="p-2.5 bg-slate-950/40 border border-white/5 rounded-xl text-[10px] text-slate-300 font-medium leading-relaxed">
-                  {score >= 750 ? "★ High premium standing. Low loan-to-asset ratio. Pre-approval authorized." :
-                   score >= 650 ? "★ Steady subscription standing. Standard lending risk assessment holds." :
-                   score >= 550 ? "★ Active debt present. Monitor monthly transaction logs closely." :
-                   "⚠ Warning: Subprime profile. Outstanding debt is substantial. Disbursal requires caution."}
+                  {score >= 85 ? "★ Excellent standing. Low loan usage and strong trust history." :
+                   score >= 70 ? "★ Very Good standing. Steady history with healthy loan limit." :
+                   score >= 55 ? "★ Good standing. Standard loan limits apply." :
+                   score >= 40 ? "★ Average standing. Active balance present — review before approval." :
+                   "⚠ Low score. Outstanding debt or overdue balance requires caution."}
                 </div>
               </div>
             </div>
