@@ -1811,12 +1811,12 @@ export const SubscriptionHubView: React.FC<SubscriptionHubViewProps> = ({
                   </div>
                 )}
 
-                <div className="flex justify-center items-center gap-2 text-[9px] font-mono text-white/35">
-                  <span>SSL Secured</span>
+                <div className="flex justify-center items-center gap-2 text-[9px] font-sans text-white/35">
+                  <span>Zero Interest</span>
                   <span>•</span>
-                  <span>Sharia 0%</span>
+                  <span>Shariah Compliant</span>
                   <span>•</span>
-                  <span>BDT • TUTH-BR20</span>
+                  <span>BDT</span>
                 </div>
               </>
             )}

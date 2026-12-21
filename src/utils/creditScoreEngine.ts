@@ -1,60 +1,199 @@
 /**
- * T.U.T. Private Lending Authority — Unified Institutional Credit Score Engine
- * 
- * Implements a Sharia-compliant, zero-interest, 5-part trust score
- * measuring repayment history, loan usage, savings, active plan,
- * and profile verification on a simple 0% to 100% scale.
+ * T.U.T. Private Lending Authority — Single Source of Truth Credit Score Engine
+ *
+ * Computes one canonical 0–100 score, fixed band label, consistent colors,
+ * real-ledger factor breakdown, and engine-calculated improvement actions.
+ * Used identically by Home, Vault, Credit Score Detail, and Admin views.
  */
 
 import { calculateMemberLoanAllocations, AllocatedLoan } from './loanAllocationEngine';
+import { calculateTotalSaved } from './savingsEngine';
+import type { SavingsPlan } from '../types/savings';
+
+export type CreditScoreBandKey = 'low' | 'average' | 'good' | 'very_good' | 'excellent';
+
+export interface CreditScoreBand {
+  key: CreditScoreBandKey;
+  label: 'Low' | 'Average' | 'Good' | 'Very Good' | 'Excellent';
+  labelBn: string;
+  min: number;
+  max: number;
+  riskRating: 'High Risk' | 'Needs Care' | 'Normal' | 'Safe' | 'Very Safe';
+  hex: string;
+  textClass: string;
+  bgClass: string;
+  borderClass: string;
+  barClass: string;
+  badgeStyle: string;
+  riskColor: string;
+  meaningBn: string;
+}
+
+/**
+ * Fixed bands used identically across Home, Vault, Detail, and Admin:
+ * 0-39 Low | 40-54 Average | 55-69 Good | 70-84 Very Good | 85-100 Excellent
+ */
+export const CREDIT_SCORE_BANDS: CreditScoreBand[] = [
+  {
+    key: 'low',
+    label: 'Low',
+    labelBn: 'কম',
+    min: 0,
+    max: 39,
+    riskRating: 'High Risk',
+    hex: '#F43F5E',
+    textClass: 'text-rose-400',
+    bgClass: 'bg-rose-500/15',
+    borderClass: 'border-rose-500/35',
+    barClass: 'bg-rose-500',
+    badgeStyle: 'text-rose-400 bg-rose-500/15 border-rose-500/35',
+    riskColor: 'text-rose-400 bg-rose-500/15 border-rose-500/35',
+    meaningBn: 'আপনার স্কোর এখনো কম। সময়মতো পরিশোধ ও নিয়মিত সঞ্চয় বাড়ালে স্কোর বাড়বে।'
+  },
+  {
+    key: 'average',
+    label: 'Average',
+    labelBn: 'সাধারণ',
+    min: 40,
+    max: 54,
+    riskRating: 'Needs Care',
+    hex: '#F59E0B',
+    textClass: 'text-amber-400',
+    bgClass: 'bg-amber-500/15',
+    borderClass: 'border-amber-500/35',
+    barClass: 'bg-amber-500',
+    badgeStyle: 'text-amber-400 bg-amber-500/15 border-amber-500/35',
+    riskColor: 'text-amber-400 bg-amber-500/15 border-amber-500/35',
+    meaningBn: 'আপনার স্কোর সাধারণ পর্যায়ে আছে। বকেয়া কমিয়ে ও সঞ্চয় বাড়িয়ে পরবর্তী ধাপে যেতে পারবেন।'
+  },
+  {
+    key: 'good',
+    label: 'Good',
+    labelBn: 'ভালো',
+    min: 55,
+    max: 69,
+    riskRating: 'Normal',
+    hex: '#38BDF8',
+    textClass: 'text-sky-400',
+    bgClass: 'bg-sky-500/15',
+    borderClass: 'border-sky-500/35',
+    barClass: 'bg-sky-400',
+    badgeStyle: 'text-sky-400 bg-sky-500/15 border-sky-500/35',
+    riskColor: 'text-sky-400 bg-sky-500/15 border-sky-500/35',
+    meaningBn: 'আপনার স্কোর ভালো। সময়মতো পরিশোধ ও নিয়মিত সঞ্চয় বজায় রাখলে স্কোর আরও বাড়বে।'
+  },
+  {
+    key: 'very_good',
+    label: 'Very Good',
+    labelBn: 'খুব ভালো',
+    min: 70,
+    max: 84,
+    riskRating: 'Safe',
+    hex: '#34D399',
+    textClass: 'text-emerald-400',
+    bgClass: 'bg-emerald-500/15',
+    borderClass: 'border-emerald-500/35',
+    barClass: 'bg-emerald-400',
+    badgeStyle: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/35',
+    riskColor: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/35',
+    meaningBn: 'আপনার স্কোর খুব ভালো। এভাবে সময়মতো পরিশোধ ও সঞ্চয় চালিয়ে গেলে Excellent (৮৫+) হতে পারবেন।'
+  },
+  {
+    key: 'excellent',
+    label: 'Excellent',
+    labelBn: 'অসাধারণ',
+    min: 85,
+    max: 100,
+    riskRating: 'Very Safe',
+    hex: '#D4AF37',
+    textClass: 'text-[#E5C76B]',
+    bgClass: 'bg-[#D4AF37]/15',
+    borderClass: 'border-[#D4AF37]/40',
+    barClass: 'bg-[#D4AF37]',
+    badgeStyle: 'text-[#E5C76B] bg-[#D4AF37]/15 border-[#D4AF37]/40',
+    riskColor: 'text-[#E5C76B] bg-[#D4AF37]/15 border-[#D4AF37]/40',
+    meaningBn: 'অসাধারণ! আপনার স্কোর সর্বোচ্চ পর্যায়ে আছে। আপনার পরিশোধ ও সঞ্চয়ের রেকর্ড শক্তিশালী।'
+  }
+];
+
+export const NO_DATA_LABEL_BN = 'এখনো তথ্য নেই';
+
+/** Real tier base limits matching loan policy & Home Max Borrow Cap */
+export const TIER_BASE_LIMITS: Record<string, number> = {
+  bronze: 500,
+  silver: 1500,
+  gold: 2500
+};
+
+/**
+ * Returns the single canonical band metadata for any 0–100 score.
+ */
+export function getCreditScoreBand(score: number): CreditScoreBand {
+  const safe = Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : 0;
+  for (const band of CREDIT_SCORE_BANDS) {
+    if (safe >= band.min && safe <= band.max) return band;
+  }
+  return CREDIT_SCORE_BANDS[0];
+}
 
 export interface CreditScoreFactor {
-  id: string;
+  id: 'repayment' | 'utilization' | 'savings' | 'membership' | 'verification';
   name: string;
+  nameBn: string;
   weightPct: number;
   maxPoints: number;
   earnedPoints: number;
   status: 'optimal' | 'good' | 'moderate' | 'critical';
+  hasData: boolean;
   summary: string;
   tip: string;
+  metrics: Record<string, string | number | boolean | null | string[]>;
 }
 
-export interface CreditAuditLog {
+export interface CreditImprovementAction {
   id: string;
-  title: string;
-  detail: string;
-  pointsDelta: number;
-  type: 'positive' | 'negative' | 'neutral';
-  timestamp?: number;
+  titleBn: string;
+  reasonBn: string;
+  pointsGain: number; // Strictly computed by re-running the real engine
+  actionType?: 'pay_due' | 'deposit' | 'subscription' | 'profile';
+  factorId: CreditScoreFactor['id'];
 }
 
-export interface CreditRegulation {
-  code: string;
-  title: string;
-  category: 'Sharia & Usury' | 'Utilization' | 'Collateral' | 'Rehabilitation' | 'Charter' | 'Governance';
-  summary: string;
-  authorityClause: string;
-  practicalImpact: string;
+export interface VerifiedItem {
+  key: 'account' | 'nid' | 'nominee' | 'phone';
+  labelBn: string;
+  verified: boolean;
 }
 
 export interface ComprehensiveCreditReport {
-  score: number; // 0 to 100 (%)
-  tier: 'excellent' | 'very_good' | 'good' | 'average' | 'low';
-  label: 'Excellent' | 'Very Good' | 'Good' | 'Average' | 'Low';
-  riskRating: 'Very Safe' | 'Safe' | 'Normal' | 'Needs Care' | 'High Risk';
+  score: number; // 0 to 100
+  band: CreditScoreBand;
+  tier: CreditScoreBandKey;
+  label: CreditScoreBand['label'];
+  labelBn: string;
+  riskRating: CreditScoreBand['riskRating'];
   riskColor: string;
   badgeStyle: string;
-  gaugePercentage: number; // 0 to 100% for SVG arc
-  
-  // Real Financial System Metrics
+  textClass: string;
+  barClass: string;
+  colorHex: string;
+  gaugePercentage: number;
+  meaningBn: string;
+
+  // Real financial metrics from ledger & profile
   totalBorrowLimit: number;
   remainingDebt: number;
   availableLimit: number;
   utilizationPct: number;
+  flexibleBalance: number;
+  amanahBalance: number;
   totalDeposit: number;
-  collateralRatio: number;
+  collateralRatio: number; // 0 when deposit is 0
+  totalLoan: number;
   totalRepaid: number;
+  hasLoanHistory: boolean;
   repaymentRatio: number;
+  onTimeCount: number;
   isOverdue: boolean;
   overdueDateStr: string | null;
   overdueLoansCount: number;
@@ -65,651 +204,739 @@ export interface ComprehensiveCreditReport {
     remainingAmount: number;
     dueDateStr: string;
   }[];
+  membershipTier: string;
+  membershipActive: boolean;
+  monthsActive: number | null;
+  verifiedItems: VerifiedItem[];
+  lastUpdatedIso: string | null;
 
-  // Borrowing power adjustments unlocked by score
-  borrowMultiplier: number;
-  effectiveLimitCeiling: number;
+  // Honest limit fields (no fake multiplier or extra-limit claims)
+  borrowMultiplier: number; // Always 1
+  effectiveLimitCeiling: number; // Always equals totalBorrowLimit
   borrowingStatusLabel: string;
 
-  // Breakdown Pillars
+  // Breakdown & Engine-computed actions
   factors: CreditScoreFactor[];
-  
-  // Dynamic Score History Audit
-  auditLogs: CreditAuditLog[];
-  
-  // Official Institutional Rules & Regulations
-  regulations: CreditRegulation[];
-  
-  // Actionable Improvement Steps
+  improvementActions: CreditImprovementAction[];
+
+  // Compatibility alias for existing callers
   improvementTips: {
     action: string;
     pointsGain: number;
     impact: 'High' | 'Medium' | 'Low';
-    category: 'Repayment' | 'Collateral' | 'Charter' | 'Identity';
+    category: 'Repayment' | 'Savings' | 'Membership' | 'Verification';
   }[];
 }
 
-export interface CreditSimulationInput {
-  simulatedRepayAmount?: number;
-  simulatedDepositAmount?: number;
-  simulatedTier?: 'standard' | 'bronze' | 'silver' | 'gold';
-  simulatedKycComplete?: boolean;
-}
-
-export interface SimulatedCreditScoreResult {
-  currentScore: number;
-  projectedScore: number;
-  pointsDelta: number;
-  currentTierLabel: string;
-  projectedTierLabel: string;
-  currentBorrowLimit: number;
-  projectedBorrowLimit: number;
-  summary: string;
-}
-
-/**
- * Statutory Rules & Regulations of T.U.T. Credit Governance
- */
-export const CREDIT_REGULATIONS: CreditRegulation[] = [
-  {
-    code: 'REG-101',
-    title: 'Zero-Usury Non-Compounding Sharia Protocol',
-    category: 'Sharia & Usury',
-    summary: 'T.U.T. Private Lending Authority operates on strict Sharia-compliant, non-interest principles. Credit score reductions reflect mutual trust compliance and scheduled commitment fulfillment, never compounding interest, late-payment penalties, or usury (Riba).',
-    authorityClause: 'Section 4.1, T.U.T. Mutual Risk Charter (2026 Revision)',
-    practicalImpact: 'Your score will never drop due to accrued interest or artificial fees. Only actual contract fulfillment and schedule adherence determine reliability.'
-  },
-  {
-    code: 'REG-202',
-    title: 'Dynamic Utilization & Leverage Capacity Ceiling',
-    category: 'Utilization',
-    summary: 'Members maintaining outstanding borrow balances below 30% of their authorized credit limit preserve Priority Fast-Track status. Operating between 30% and 70% permits normal borrowing. Exceeding 85% utilization triggers liquidity rationing to protect the mutual pool.',
-    authorityClause: 'Section 6.3, Capital Reserve & Liquidity Ratio Directive',
-    practicalImpact: 'Keeping your active loan below 30% of your limit gives you the full 30 points for loan usage.'
-  },
-  {
-    code: 'REG-303',
-    title: 'Vault Collateral Reserve Backing & Multiplier Protocol',
-    category: 'Collateral',
-    summary: 'Verified funds locked in the member vault act as institutional security collateral. Holding vault deposits equal to or exceeding active debt creates a 100%+ collateralized safe-harbor, granting automatic tier multipliers and immunity to debt-burden score penalties.',
-    authorityClause: 'Section 8.2, Self-Reliant Collateral Guidelines',
-    practicalImpact: 'Adding savings to your Vault builds trust and gives you up to 20 points toward your score.'
-  },
-  {
-    code: 'REG-404',
-    title: 'Instant Delinquency Rehabilitation Protocol',
-    category: 'Rehabilitation',
-    summary: 'Unlike commercial credit bureaus that penalize users for years, T.U.T. operates an immediate restorative protocol: full settlement of an overdue loan automatically restores up to 80% of deducted penalty points within 24 hours of centralized ledger verification.',
-    authorityClause: 'Section 11.5, Citizen Rehabilitation Protocol',
-    practicalImpact: 'Pay off any late loan today to remove the penalty and quickly bring your score back up.'
-  },
-  {
-    code: 'REG-505',
-    title: 'Charter Risk-Sharing Pool Loyalty & Inactivity Defense',
-    category: 'Charter',
-    summary: 'Active subscription tier members (Bronze, Silver, Gold) contribute directly to the central mutual lending reserve. Continuous membership streaks yield compounding loyalty bonus points and unlock elevated single-loan ceilings up to ৳100,000 BDT.',
-    authorityClause: 'Section 14.1, Active Membership Preservation Act',
-    practicalImpact: 'Keeping an active membership plan earns up to 10 points and helps unlock bigger loan limits.'
-  },
-  {
-    code: 'REG-606',
-    title: 'Institutional KYC & Regulatory Identity Integrity',
-    category: 'Governance',
-    summary: 'All members must maintain verified National Identity (NID), emergency nominee, and validated mobile credentials. Full compliance protects against fraudulent disbursements and awards full statutory identity points.',
-    authorityClause: 'Section 3.4, Anti-Fraud & Citizen Verification Code',
-    practicalImpact: 'Completing your NID, nominee, and emergency contact details gives you the full 5 verification points.'
-  },
-  {
-    code: 'REG-707',
-    title: 'Emergency Hardship & Grace Period Directive',
-    category: 'Governance',
-    summary: 'In cases of documented medical emergency or unavoidable hardship, members may request an official administrative grace period via executive support without triggering adverse delinquency penalties.',
-    authorityClause: 'Section 16.2, Mutual Assistance & Hardship Relief Code',
-    practicalImpact: 'Members in contact with the executive desk maintain credit dignity while restructuring scheduled settlements.'
+function toTimestampMs(val: any): number | null {
+  if (!val) return null;
+  try {
+    if (typeof val?.toMillis === 'function') {
+      const ms = val.toMillis();
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    if (typeof val?.toDate === 'function') {
+      const ms = val.toDate().getTime();
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    if (typeof val?.seconds === 'number') {
+      return val.seconds * 1000;
+    }
+    const d = new Date(val);
+    const ms = d.getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch {
+    return null;
   }
-];
+}
+
+function isRealValue(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim();
+  if (!s) return false;
+  const lower = s.toLowerCase();
+  return lower !== 'not available' && lower !== 'n/a' && lower !== 'none';
+}
+
+function computeMonthsActive(profile: any): number | null {
+  const streak = Number(profile?.continuousSubscriptionMonths);
+  if (Number.isFinite(streak) && streak > 0) return Math.floor(streak);
+
+  const createdMs = toTimestampMs(profile?.createdAt);
+  if (createdMs) {
+    const diffDays = Math.max(0, (Date.now() - createdMs) / 86400000);
+    return Math.max(1, Math.floor(diffDays / 30));
+  }
+  return null;
+}
+
+function computeLatestTimestampIso(profile: any, transactions: any[]): string | null {
+  let latestMs: number | null = null;
+  const consider = (val: any) => {
+    const ms = toTimestampMs(val);
+    if (ms && (!latestMs || ms > latestMs)) latestMs = ms;
+  };
+  consider(profile?.updatedAt);
+  consider(profile?.lastSeenAt);
+  consider(profile?.createdAt);
+  for (const tx of transactions || []) {
+    consider(tx?.timestamp || tx?.updatedAt || tx?.createdAt || tx?.date);
+  }
+  return latestMs ? new Date(latestMs).toISOString() : null;
+}
+
+function resolveRealBorrowLimit(profile: any): number {
+  const explicit = Number(profile?.borrowingLimit);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.round(explicit);
+  }
+  const tier = String(profile?.subscriptionTier || '').toLowerCase();
+  const status = String(profile?.subscriptionStatus || '').toLowerCase();
+  if (status === 'active' || status === 'pending_approval') {
+    return TIER_BASE_LIMITS[tier] || 0;
+  }
+  return 0;
+}
+
+function resolveSavingsBreakdown(profile: any, savingsPlans: SavingsPlan[] = []): {
+  flexibleBalance: number;
+  amanahBalance: number;
+  totalDeposit: number;
+} {
+  const flexibleBalance = Math.max(0, Number(profile?.totalDeposit) || 0);
+  if (Array.isArray(savingsPlans) && savingsPlans.length > 0) {
+    const saved = calculateTotalSaved(flexibleBalance, savingsPlans);
+    return {
+      flexibleBalance: saved.flexibleBalance,
+      amanahBalance: saved.goalSavingsBalance,
+      totalDeposit: saved.totalSaved
+    };
+  }
+  const explicitAmanah = Math.max(0, Number(profile?.amanahBalance) || 0);
+  return {
+    flexibleBalance,
+    amanahBalance: explicitAmanah,
+    totalDeposit: flexibleBalance + explicitAmanah
+  };
+}
 
 /**
- * Calculates a simple 0% to 100% credit score directly from the member's
- * live financial data and transaction history.
+ * Pure core score calculation (without improvement simulation recursion).
  */
-export function calculateComprehensiveCreditScore(
+function evaluateCoreScore(
   profile: any,
   transactions: any[] = [],
-  pendingLoanAmount: number = 0
-): ComprehensiveCreditReport {
-  // Financial baselines from profile
-  const remainingDebt = Math.max(0, profile?.remainingDebt || 0);
-  const totalLoan = Math.max(0, profile?.totalLoan || 0);
-  const totalDeposit = Math.max(0, profile?.totalDeposit || 0);
-  
-  // Base borrowing limit based on tier or custom set limit
-  const tierLimitMap: Record<string, number> = {
-    standard: 10000,
-    bronze: 25000,
-    silver: 45000,
-    gold: 100000
-  };
-  const tier = (profile?.subscriptionTier || (profile?.subscriptionStatus === 'active' ? 'bronze' : 'standard')) as string;
-  const standardTierLimit = tierLimitMap[tier] || 10000;
-  const borrowLimit = Math.max(500, profile?.borrowingLimit || standardTierLimit);
+  savingsPlans: SavingsPlan[] = []
+) {
+  const remainingDebt = Math.max(0, Number(profile?.remainingDebt) || 0);
+  const { flexibleBalance, amanahBalance, totalDeposit } = resolveSavingsBreakdown(profile, savingsPlans);
+
+  const borrowLimit = resolveRealBorrowLimit(profile);
   const availableLimit = Math.max(0, borrowLimit - remainingDebt);
-  const utilizationPct = borrowLimit > 0 ? Math.min(100, Math.round((remainingDebt / borrowLimit) * 100)) : 0;
-  
-  // Real multi-loan allocation calculation from loanAllocationEngine
+  const utilizationPct =
+    remainingDebt <= 0
+      ? 0
+      : borrowLimit > 0
+      ? Math.min(100, Math.round((remainingDebt / borrowLimit) * 100))
+      : 100;
+
   let loanSummary: any = null;
   try {
     loanSummary = calculateMemberLoanAllocations(profile?.uid || '', transactions, profile);
-  } catch (e) {
-    console.warn("Could not calculate member loan allocations:", e);
+  } catch {
+    loanSummary = null;
   }
 
-  const completedLoansCount = loanSummary ? loanSummary.completedLoans : 0;
-  const activeLoansCount = loanSummary ? loanSummary.activeLoans : (remainingDebt > 0 ? 1 : 0);
-  const overdueLoansCount = loanSummary ? loanSummary.overdueLoans : 0;
-  
-  // Check for overdue loans
-  const overdueLoansList = loanSummary?.loans?.filter((l: AllocatedLoan) => l.isOverdue && l.remainingAmount > 0) || [];
-  const hasOverdueLoans = overdueLoansCount > 0 || overdueLoansList.length > 0;
-
-  // Total successfully repaid
-  const totalRepaid = Math.max(
-    0, 
-    loanSummary?.totalRepaid !== undefined 
-      ? loanSummary.totalRepaid 
-      : (profile?.totalRepaid || (totalLoan - remainingDebt))
+  const loansList: AllocatedLoan[] = Array.isArray(loanSummary?.loans) ? loanSummary.loans : [];
+  const completedLoansCount = loanSummary ? Number(loanSummary.completedLoans) || 0 : 0;
+  const activeLoansCount = loanSummary
+    ? Number(loanSummary.activeLoans) || 0
+    : remainingDebt > 0
+    ? 1
+    : 0;
+  const overdueLoansList = loansList.filter((l) => l.isOverdue && l.remainingAmount > 0);
+  const overdueLoansCount = Math.max(
+    loanSummary ? Number(loanSummary.overdueLoans) || 0 : 0,
+    overdueLoansList.length
   );
-  const repaymentRatio = totalLoan > 0 ? Math.min(100, Math.round((totalRepaid / totalLoan) * 100)) : 100;
-  
-  // Collateral coverage ratio (Deposits vs Debt)
-  const collateralRatio = remainingDebt > 0 
-    ? Math.min(300, Math.round((totalDeposit / remainingDebt) * 100))
-    : (totalDeposit > 0 ? 100 : 50);
 
-  const isOverdue = remainingDebt > 0 && hasOverdueLoans;
+  const totalLoan = Math.max(
+    0,
+    Number(loanSummary?.totalBorrowed) || 0,
+    Number(profile?.totalLoan) || 0,
+    remainingDebt
+  );
+  const totalRepaid = Math.max(
+    0,
+    loanSummary?.totalRepaid !== undefined
+      ? Number(loanSummary.totalRepaid) || 0
+      : Number(profile?.totalRepaid) || Math.max(0, totalLoan - remainingDebt)
+  );
+
+  const hasLoanHistory =
+    totalLoan > 0 || totalRepaid > 0 || completedLoansCount > 0 || activeLoansCount > 0;
+  const repaymentRatio =
+    hasLoanHistory && totalLoan > 0
+      ? Math.min(100, Math.round((totalRepaid / totalLoan) * 100))
+      : 0;
+  const onTimeCount = loansList.filter((l) => !l.isOverdue && (l.status === 'PAID' || l.paidAmount > 0)).length;
+
+  // Real collateral coverage: 0 deposit MUST equal 0% coverage.
+  const collateralRatio =
+    totalDeposit <= 0
+      ? 0
+      : remainingDebt > 0
+      ? Math.min(100, Math.round((totalDeposit / remainingDebt) * 100))
+      : 100;
+
+  const isOverdue = remainingDebt > 0 && overdueLoansCount > 0;
   const overdueDateStr = overdueLoansList.length > 0 ? overdueLoansList[0].dueDateStr : null;
-
-  const overdueLoanDetails = overdueLoansList.map((l: AllocatedLoan) => ({
+  const overdueLoanDetails = overdueLoansList.map((l) => ({
     loanNumber: l.loanNumber,
     remainingAmount: l.remainingAmount,
     dueDateStr: l.dueDateStr
   }));
 
-  // -------------------------------------------------------------
-  // PART 1: ON-TIME REPAYMENT (35% - Max 35 pts)
-  // -------------------------------------------------------------
-  let p1Points = 22; // baseline for verified member
-  if (totalRepaid > 0) {
-    p1Points += Math.min(9, Math.floor(totalRepaid / 1000) * 1.8);
-  }
-  if (completedLoansCount > 0) {
-    p1Points += Math.min(4, completedLoansCount * 1.5);
-  }
-  if (repaymentRatio >= 90) {
-    p1Points += 2.5;
-  } else if (repaymentRatio >= 70) {
-    p1Points += 1.5;
-  }
+  const membershipActive = String(profile?.subscriptionStatus || '').toLowerCase() === 'active';
+  const rawTier = String(profile?.subscriptionTier || '').toLowerCase();
+  const membershipTier =
+    rawTier === 'gold' || rawTier === 'silver' || rawTier === 'bronze'
+      ? rawTier
+      : membershipActive
+      ? 'bronze'
+      : 'none';
+  const monthsActive = computeMonthsActive(profile);
 
-  if (isOverdue) {
-    p1Points -= 15; // Late payment penalty
-  } else if (remainingDebt > 0 && utilizationPct > 80) {
-    p1Points -= 3.5; // High active balance penalty
-  }
-  p1Points = Math.max(4, Math.min(35, p1Points));
+  // Verified items — strictly what is actually stored/verified in profile
+  const hasAccountApproved = String(profile?.status || '').toLowerCase() === 'approved';
+  const hasValidNid = isRealValue(profile?.nid) && String(profile.nid).replace(/\s+/g, '').length >= 8;
+  const hasNomineeAndEmergency =
+    isRealValue(profile?.nomineeName) && isRealValue(profile?.emergencyContact);
+  const hasValidPhone =
+    isRealValue(profile?.phone) && String(profile.phone).replace(/\D/g, '').length >= 10;
 
-  const p1Status: CreditScoreFactor['status'] = isOverdue 
-    ? 'critical' 
-    : p1Points >= 29 
-    ? 'optimal' 
-    : p1Points >= 22 
-    ? 'good' 
+  const verifiedItems: VerifiedItem[] = [
+    { key: 'account', labelBn: 'অ্যাকাউন্ট অনুমোদন', verified: hasAccountApproved },
+    { key: 'nid', labelBn: 'NID তথ্য', verified: hasValidNid },
+    { key: 'nominee', labelBn: 'নমিনি ও জরুরি যোগাযোগ', verified: hasNomineeAndEmergency },
+    { key: 'phone', labelBn: 'মোবাইল নম্বর', verified: hasValidPhone }
+  ];
+
+  // -------------------------------------------------------------
+  // 1. পরিশোধের ইতিহাস (Repayment) — 35 pts
+  // -------------------------------------------------------------
+  let p1Points = 22; // Neutral baseline when member has no loan history yet
+  if (hasLoanHistory) {
+    p1Points = 22;
+    p1Points += Math.round((repaymentRatio / 100) * 8);
+    p1Points += Math.min(5, completedLoansCount * 2);
+    if (isOverdue) {
+      p1Points -= 15;
+    } else if (remainingDebt > 0 && utilizationPct > 85) {
+      p1Points -= 3;
+    }
+  }
+  p1Points = Math.max(0, Math.min(35, Math.round(p1Points)));
+
+  const p1Status: CreditScoreFactor['status'] = isOverdue
+    ? 'critical'
+    : p1Points >= 29
+    ? 'optimal'
+    : p1Points >= 22
+    ? 'good'
     : 'moderate';
 
+  const p1Summary = !hasLoanHistory
+    ? NO_DATA_LABEL_BN
+    : isOverdue
+    ? `পরিশোধিত ৳${totalRepaid.toLocaleString()} (মোট ৳${totalLoan.toLocaleString()}) · মেয়াদোত্তীর্ণ ঋণ: ${overdueLoansCount}টি`
+    : `পরিশোধিত ৳${totalRepaid.toLocaleString()} (মোট ৳${totalLoan.toLocaleString()}) · সময়মতো পরিশোধ: ${onTimeCount}টি`;
+
   // -------------------------------------------------------------
-  // PART 2: LOAN USAGE (30% - Max 30 pts)
+  // 2. ঋণ ব্যবহারের হার (Utilization) — 30 pts
   // -------------------------------------------------------------
   let p2Points = 30;
-  if (utilizationPct === 0) {
-    p2Points = 30; // No active debt
+  if (remainingDebt <= 0) {
+    p2Points = 30;
   } else if (utilizationPct <= 25) {
-    p2Points = 27; // Very healthy
+    p2Points = 27;
   } else if (utilizationPct <= 50) {
-    p2Points = 22; // Good balance
+    p2Points = 22;
   } else if (utilizationPct <= 75) {
-    p2Points = 15; // Getting high
+    p2Points = 15;
   } else if (utilizationPct <= 90) {
-    p2Points = 8;  // High usage
+    p2Points = 8;
   } else {
-    p2Points = 3;  // Near or at limit
+    p2Points = 3;
   }
-
-  // Savings safety bonus: if savings fully cover active debt
   if (remainingDebt > 0 && totalDeposit >= remainingDebt) {
     p2Points = Math.min(30, p2Points + 4);
   }
+  p2Points = Math.max(0, Math.min(30, Math.round(p2Points)));
 
-  const p2Status: CreditScoreFactor['status'] = p2Points >= 25 
-    ? 'optimal' 
-    : p2Points >= 18 
-    ? 'good' 
-    : p2Points >= 11 
-    ? 'moderate' 
-    : 'critical';
+  const p2Status: CreditScoreFactor['status'] =
+    p2Points >= 25 ? 'optimal' : p2Points >= 18 ? 'good' : p2Points >= 11 ? 'moderate' : 'critical';
+
+  const p2Summary =
+    borrowLimit <= 0 && remainingDebt <= 0
+      ? NO_DATA_LABEL_BN
+      : remainingDebt <= 0
+      ? `চলমান ঋণ নেই (৳0 বকেয়া) · সর্বোচ্চ সীমা ৳${borrowLimit.toLocaleString()}`
+      : `চলমান বকেয়া ৳${remainingDebt.toLocaleString()} / ৳${borrowLimit.toLocaleString()} সীমা (${utilizationPct}%)`;
 
   // -------------------------------------------------------------
-  // PART 3: VAULT SAVINGS (20% - Max 20 pts)
+  // 3. সঞ্চয় (Savings: Flexible + Amanah) — 20 pts
   // -------------------------------------------------------------
-  let p3Points = 6; // base presence
+  let p3Points = 0;
   if (totalDeposit >= 20000) p3Points = 20;
   else if (totalDeposit >= 10000) p3Points = 17;
-  else if (totalDeposit >= 5000) p3Points = 14.5;
+  else if (totalDeposit >= 5000) p3Points = 15;
   else if (totalDeposit >= 2000) p3Points = 12;
-  else if (totalDeposit >= 500) p3Points = 9;
-  else if (totalDeposit > 0) p3Points = 7.5;
+  else if (totalDeposit >= 1000) p3Points = 10;
+  else if (totalDeposit >= 500) p3Points = 8;
+  else if (totalDeposit > 0) p3Points = 4;
+  else p3Points = 0;
 
-  // Bonus if savings cover active debt
   if (remainingDebt > 0 && totalDeposit >= remainingDebt) {
-    p3Points = Math.min(20, p3Points + 2.5);
+    p3Points = Math.min(20, p3Points + 2);
   }
+  p3Points = Math.max(0, Math.min(20, Math.round(p3Points)));
 
-  const p3Status: CreditScoreFactor['status'] = p3Points >= 16 
-    ? 'optimal' 
-    : p3Points >= 12 
-    ? 'good' 
-    : p3Points >= 8 
-    ? 'moderate' 
-    : 'critical';
+  const p3Status: CreditScoreFactor['status'] =
+    p3Points >= 15 ? 'optimal' : p3Points >= 10 ? 'good' : p3Points >= 4 ? 'moderate' : 'critical';
+
+  const p3Summary =
+    totalDeposit <= 0
+      ? `${NO_DATA_LABEL_BN} (Flexible ৳0 · Amanah ৳0)`
+      : `Flexible ৳${flexibleBalance.toLocaleString()} · Amanah ৳${amanahBalance.toLocaleString()} (মোট ৳${totalDeposit.toLocaleString()})`;
 
   // -------------------------------------------------------------
-  // PART 4: ACTIVE MEMBERSHIP (10% - Max 10 pts)
+  // 4. সদস্যপদ (Membership) — 10 pts
   // -------------------------------------------------------------
-  let p4Points = 2.5;
-  if (profile?.subscriptionStatus === 'active') {
-    p4Points += 3.5;
-    if (profile?.subscriptionTier === 'gold') p4Points += 2.5;
-    else if (profile?.subscriptionTier === 'silver') p4Points += 2;
-    else p4Points += 1;
+  let p4Points = 2;
+  if (membershipActive) {
+    if (membershipTier === 'gold') p4Points = 8;
+    else if (membershipTier === 'silver') p4Points = 7;
+    else p4Points = 5;
 
-    // Continuous months streak bonus
-    const subMonths = profile?.continuousSubscriptionMonths || 0;
-    p4Points += Math.min(2.5, subMonths * 0.5);
+    if (monthsActive && monthsActive > 0) {
+      p4Points += Math.min(2, Math.floor(monthsActive * 0.5));
+    }
   }
-  p4Points = Math.max(2, Math.min(10, p4Points));
+  p4Points = Math.max(0, Math.min(10, Math.round(p4Points)));
 
-  const p4Status: CreditScoreFactor['status'] = p4Points >= 8 
-    ? 'optimal' 
-    : p4Points >= 5.5 
-    ? 'good' 
-    : 'moderate';
+  const p4Status: CreditScoreFactor['status'] =
+    p4Points >= 8 ? 'optimal' : p4Points >= 5 ? 'good' : 'moderate';
+
+  const tierTitle =
+    membershipTier === 'gold'
+      ? 'Gold'
+      : membershipTier === 'silver'
+      ? 'Silver'
+      : membershipTier === 'bronze'
+      ? 'Bronze'
+      : '';
+  const p4Summary = !membershipActive
+    ? NO_DATA_LABEL_BN
+    : monthsActive && monthsActive > 0
+    ? `${tierTitle} প্ল্যান · ${monthsActive} মাস সক্রিয়`
+    : `${tierTitle} প্ল্যান · সক্রিয়`;
 
   // -------------------------------------------------------------
-  // PART 5: PROFILE VERIFICATION (5% - Max 5 pts)
+  // 5. তথ্য যাচাই (Verification) — 5 pts
   // -------------------------------------------------------------
-  let p5Points = 1.5;
-  if (profile?.status === 'approved') p5Points += 1.5;
-  if (profile?.nid && profile.nid.length >= 8) p5Points += 1;
-  if (profile?.nomineeName && profile?.emergencyContact) p5Points += 1;
-  p5Points = Math.min(5, p5Points);
+  let p5Points = 0;
+  if (hasAccountApproved) p5Points += 2;
+  if (hasValidNid) p5Points += 1.5;
+  if (hasNomineeAndEmergency) p5Points += 1;
+  if (hasValidPhone) p5Points += 0.5;
+  p5Points = Math.min(5, Math.round(p5Points * 10) / 10);
 
-  const p5Status: CreditScoreFactor['status'] = p5Points >= 4 
-    ? 'optimal' 
-    : p5Points >= 3 
-    ? 'good' 
-    : 'moderate';
+  const verifiedCount = verifiedItems.filter((v) => v.verified).length;
+  const verifiedNames = verifiedItems.filter((v) => v.verified).map((v) => v.labelBn);
 
-  // Total score directly on a 0% to 100% scale
-  // Maximums: 35 + 30 + 20 + 10 + 5 = 100%
-  const rawSum = p1Points + p2Points + p3Points + p4Points + p5Points;
-  const finalScore = Math.max(0, Math.min(100, Math.round(rawSum)));
+  const p5Status: CreditScoreFactor['status'] =
+    p5Points >= 4 ? 'optimal' : p5Points >= 2.5 ? 'good' : 'moderate';
 
-  // Determine simple, easy-to-understand Level, Safety Rating & Loan Limit Bonus
-  let tierClassification: ComprehensiveCreditReport['tier'] = 'good';
-  let label: ComprehensiveCreditReport['label'] = 'Good';
-  let riskRating: ComprehensiveCreditReport['riskRating'] = 'Normal';
-  let riskColor = 'text-blue-400 border-blue-500/30 bg-blue-500/10';
-  let badgeStyle = 'text-blue-400 bg-blue-500/15 border-blue-500/30';
-  let borrowMultiplier = 1.0;
-  let borrowingStatusLabel = 'Full Standard Loan Limit';
+  const p5Summary =
+    verifiedCount === 0
+      ? NO_DATA_LABEL_BN
+      : `যাচাইকৃত (${verifiedCount}/${verifiedItems.length}): ${verifiedNames.join(', ')}`;
 
-  if (finalScore >= 85) {
-    tierClassification = 'excellent';
-    label = 'Excellent';
-    riskRating = 'Very Safe';
-    riskColor = 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10';
-    badgeStyle = 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30 shadow-[0_0_12px_rgba(16,185,129,0.2)]';
-    borrowMultiplier = 1.25;
-    borrowingStatusLabel = '+25% Extra Loan Limit Unlocked';
-  } else if (finalScore >= 70) {
-    tierClassification = 'very_good';
-    label = 'Very Good';
-    riskRating = 'Safe';
-    riskColor = 'text-teal-400 border-teal-500/30 bg-teal-500/10';
-    badgeStyle = 'text-teal-400 bg-teal-500/15 border-teal-500/30';
-    borrowMultiplier = 1.15;
-    borrowingStatusLabel = '+15% Extra Loan Limit Unlocked';
-  } else if (finalScore >= 55) {
-    tierClassification = 'good';
-    label = 'Good';
-    riskRating = 'Normal';
-    riskColor = 'text-blue-400 border-blue-500/30 bg-blue-500/10';
-    badgeStyle = 'text-blue-400 bg-blue-500/15 border-blue-500/30';
-    borrowMultiplier = 1.0;
-    borrowingStatusLabel = 'Full Standard Loan Limit';
-  } else if (finalScore >= 40) {
-    tierClassification = 'average';
-    label = 'Average';
-    riskRating = 'Needs Care';
-    riskColor = 'text-amber-400 border-amber-500/30 bg-amber-500/10';
-    badgeStyle = 'text-amber-400 bg-amber-500/15 border-amber-500/30';
-    borrowMultiplier = 0.70;
-    borrowingStatusLabel = '70% Loan Limit (Add Savings to Increase)';
-  } else {
-    tierClassification = 'low';
-    label = 'Low';
-    riskRating = 'High Risk';
-    riskColor = 'text-rose-400 border-rose-500/30 bg-rose-500/10';
-    badgeStyle = 'text-rose-400 bg-rose-500/15 border-rose-500/30 animate-pulse';
-    borrowMultiplier = 0.50;
-    borrowingStatusLabel = 'Limited Mode (Clear Dues or Add Savings)';
-  }
+  const finalScore = Math.max(
+    0,
+    Math.min(100, Math.round(p1Points + p2Points + p3Points + p4Points + p5Points))
+  );
+  const band = getCreditScoreBand(finalScore);
 
-  const effectiveLimitCeiling = Math.round(borrowLimit * borrowMultiplier);
-
-  // Gauge Percentage (directly 0% to 100%)
-  const gaugePercentage = finalScore;
-
-  // Pillar Factor Details (simple wording, out of 100 points total)
   const factors: CreditScoreFactor[] = [
     {
       id: 'repayment',
-      name: 'On-Time Repayment',
+      name: 'Repayment History',
+      nameBn: 'পরিশোধের ইতিহাস',
       weightPct: 35,
       maxPoints: 35,
-      earnedPoints: Math.round(p1Points * 10) / 10,
+      earnedPoints: p1Points,
       status: p1Status,
-      summary: isOverdue 
-        ? `You have ${overdueLoansList.length} overdue loan(s). Pay them off to restore your score.` 
-        : `${totalRepaid > 0 ? `৳${totalRepaid.toLocaleString()} repaid so far.` : 'No late payments recorded.'} Completed loans: ${completedLoansCount}. On-time rate: ${repaymentRatio}%.`,
-      tip: isOverdue 
-        ? 'Clear your overdue loan today to recover up to +14% right away.' 
-        : 'Keep paying loans on or before the due date to stay at top marks.'
+      hasData: hasLoanHistory,
+      summary: p1Summary,
+      tip: isOverdue
+        ? `মেয়াদোত্তীর্ণ ৳${remainingDebt.toLocaleString()} পরিশোধ করলে স্কোরের চাপ কমে যাবে।`
+        : !hasLoanHistory
+        ? 'প্রথম ঋণ সময়মতো পরিশোধ করলে এই অংশে পূর্ণ পয়েন্ট অর্জন করতে পারবেন।'
+        : 'প্রতিটি ঋণ নির্ধারিত তারিখের মধ্যে পরিশোধ করুন।',
+      metrics: {
+        repaidAmount: totalRepaid,
+        totalBorrowed: totalLoan,
+        onTimeCount,
+        completedLoansCount,
+        overdueLoansCount
+      }
     },
     {
       id: 'utilization',
       name: 'Loan Usage',
+      nameBn: 'ঋণ ব্যবহারের হার',
       weightPct: 30,
       maxPoints: 30,
-      earnedPoints: Math.round(p2Points * 10) / 10,
+      earnedPoints: p2Points,
       status: p2Status,
-      summary: remainingDebt === 0 
-        ? 'No active loan balance. Your full limit is free.' 
-        : `Active loan: ৳${remainingDebt.toLocaleString()} (${utilizationPct}% of your ৳${borrowLimit.toLocaleString()} limit).`,
-      tip: utilizationPct > 30 
-        ? 'Keep your active loan under 30% of your limit for the best score.' 
-        : 'Great job keeping your loan usage low and safe.'
+      hasData: borrowLimit > 0 || remainingDebt > 0,
+      summary: p2Summary,
+      tip:
+        remainingDebt > 0 && utilizationPct > 25
+          ? 'চলমান ঋণ সীমার ২৫% এর নিচে রাখলে সর্বোচ্চ পয়েন্ট পাওয়া যায়।'
+          : 'চলমান ঋণ কম রাখা আপনার স্কোরের জন্য ভালো।',
+      metrics: {
+        activeDebt: remainingDebt,
+        tierLimit: borrowLimit,
+        utilizationPct
+      }
     },
     {
-      id: 'reserves',
-      name: 'Vault Savings',
+      id: 'savings',
+      name: 'Savings',
+      nameBn: 'সঞ্চয়',
       weightPct: 20,
       maxPoints: 20,
-      earnedPoints: Math.round(p3Points * 10) / 10,
+      earnedPoints: p3Points,
       status: p3Status,
-      summary: `৳${totalDeposit.toLocaleString()} saved in your Vault. Covers ${collateralRatio}% of active loan.`,
-      tip: totalDeposit < 5000 
-        ? 'Saving ৳5,000 or more boosts your score and speeds up loan approvals.' 
-        : 'Strong savings protect your account and keep your score high.'
+      hasData: totalDeposit > 0,
+      summary: p3Summary,
+      tip:
+        totalDeposit < 500
+          ? 'ন্যূনতম ৳৫০০ সঞ্চয় রাখলে সঞ্চয় অংশে পয়েন্ট যোগ হবে।'
+          : 'Flexible ও Amanah সঞ্চয় নিয়মিত বাড়ালে এই অংশ আরও শক্তিশালী হবে।',
+      metrics: {
+        flexibleBalance,
+        amanahBalance,
+        totalDeposit,
+        collateralRatio
+      }
     },
     {
-      id: 'charter',
-      name: 'Active Membership',
+      id: 'membership',
+      name: 'Membership',
+      nameBn: 'সদস্যপদ',
       weightPct: 10,
       maxPoints: 10,
-      earnedPoints: Math.round(p4Points * 10) / 10,
+      earnedPoints: p4Points,
       status: p4Status,
-      summary: profile?.subscriptionStatus === 'active'
-        ? `${profile?.subscriptionTier?.toUpperCase() || 'BRONZE'} plan active (${profile?.continuousSubscriptionMonths || 1} month streak).`
-        : 'Free Standard account (no active plan).',
-      tip: profile?.subscriptionStatus !== 'active'
-        ? 'Join Bronze, Silver, or Gold to earn up to +6% and higher loan limits.'
-        : 'Keep your plan active each month to earn extra loyalty points.'
+      hasData: membershipActive,
+      summary: p4Summary,
+      tip: !membershipActive
+        ? 'সক্রিয় মেম্বারশিপ প্ল্যান থাকলে সদস্যপদ অংশে বেশি পয়েন্ট পাওয়া যায়।'
+        : 'নিয়মিত প্ল্যান চালু রাখলে ধারাবাহিকতার পয়েন্ট যোগ হয়।',
+      metrics: {
+        tier: membershipTier,
+        active: membershipActive,
+        monthsActive
+      }
     },
     {
-      id: 'kyc',
-      name: 'Profile Verification',
+      id: 'verification',
+      name: 'Verification',
+      nameBn: 'তথ্য যাচাই',
       weightPct: 5,
       maxPoints: 5,
-      earnedPoints: Math.round(p5Points * 10) / 10,
+      earnedPoints: p5Points,
       status: p5Status,
-      summary: profile?.nid 
-        ? 'Your NID, nominee, and contact details are verified.' 
-        : 'Some profile details are still missing.',
-      tip: !profile?.nid 
-        ? 'Add your NID, nominee, and emergency contact in Profile to get the full 5%.' 
-        : 'Your profile verification is complete.'
+      hasData: verifiedCount > 0,
+      summary: p5Summary,
+      tip:
+        verifiedCount < verifiedItems.length
+          ? 'বাকি প্রোফাইল তথ্য যোগ করলে যাচাই অংশে পূর্ণ ৫ পয়েন্ট পাবেন।'
+          : 'আপনার প্রোফাইল তথ্য সম্পূর্ণ যাচাইকৃত আছে।',
+      metrics: {
+        verifiedCount,
+        totalItems: verifiedItems.length,
+        verifiedItems: verifiedNames
+      }
     }
   ];
 
-  // Dynamic Audit Logs derived from live transactions
-  const auditLogs: CreditAuditLog[] = [];
-  
-  if (isOverdue) {
-    auditLogs.push({
-      id: 'log-overdue',
-      title: 'Late Payment Penalty',
-      detail: `Loan past due date (${overdueDateStr || 'Current cycle'}).`,
-      pointsDelta: -14,
-      type: 'negative',
-      timestamp: Date.now() - 3600000
-    });
-  }
-
-  // Recent confirmed repayment transactions
-  const confirmedRepayments = transactions.filter(t => t.type === 'pay_due' && t.status === 'confirmed');
-  confirmedRepayments.slice(0, 3).forEach((tx, idx) => {
-    auditLogs.push({
-      id: `log-rep-${tx.id || idx}`,
-      title: 'Loan Repayment Confirmed',
-      detail: `Paid ৳${(tx.amount || 0).toLocaleString()} via ${tx.method || 'Online Channel'}.`,
-      pointsDelta: 5,
-      type: 'positive',
-      timestamp: tx.timestamp?.seconds ? tx.timestamp.seconds * 1000 : Date.now() - (idx + 1) * 86400000
-    });
-  });
-
-  // Recent confirmed deposit transactions
-  const confirmedDeposits = transactions.filter(t => t.type === 'deposit' && t.status === 'confirmed');
-  confirmedDeposits.slice(0, 2).forEach((tx, idx) => {
-    auditLogs.push({
-      id: `log-dep-${tx.id || idx}`,
-      title: 'Vault Savings Added',
-      detail: `Deposited ৳${(tx.amount || 0).toLocaleString()} into your Vault.`,
-      pointsDelta: 3,
-      type: 'positive',
-      timestamp: tx.timestamp?.seconds ? tx.timestamp.seconds * 1000 : Date.now() - (idx + 2) * 86400000
-    });
-  });
-
-  // Active Charter Log
-  if (profile?.subscriptionStatus === 'active') {
-    auditLogs.push({
-      id: 'log-charter',
-      title: `${profile?.subscriptionTier?.toUpperCase() || 'ACTIVE'} Plan Active`,
-      detail: `Active membership for ${profile?.continuousSubscriptionMonths || 1} month(s).`,
-      pointsDelta: 4,
-      type: 'positive',
-      timestamp: Date.now() - 604800000
-    });
-  }
-
-  // Baseline Verification Log
-  auditLogs.push({
-    id: 'log-base',
-    title: 'Account Verified',
-    detail: `Member ID: ${profile?.memberId || 'TUT-MBR-2026'}.`,
-    pointsDelta: 2,
-    type: 'neutral',
-    timestamp: Date.now() - 1209600000
-  });
-
-  // Actionable Improvement Steps
-  const improvementTips: ComprehensiveCreditReport['improvementTips'] = [];
-
-  if (isOverdue) {
-    improvementTips.push({
-      action: `Pay off overdue loan balance of ৳${remainingDebt.toLocaleString()}`,
-      pointsGain: 14,
-      impact: 'High',
-      category: 'Repayment'
-    });
-  } else if (remainingDebt > 0) {
-    improvementTips.push({
-      action: `Repay active loan of ৳${remainingDebt.toLocaleString()} to lower loan usage to 0%`,
-      pointsGain: Math.min(10, Math.round(utilizationPct * 0.1)),
-      impact: 'High',
-      category: 'Repayment'
-    });
-  }
-
-  if (totalDeposit < 5000) {
-    improvementTips.push({
-      action: 'Save ৳5,000 or more in your Vault',
-      pointsGain: 5,
-      impact: 'Medium',
-      category: 'Collateral'
-    });
-  }
-
-  if (profile?.subscriptionStatus !== 'active') {
-    improvementTips.push({
-      action: 'Activate a Bronze, Silver, or Gold membership plan',
-      pointsGain: 6,
-      impact: 'High',
-      category: 'Charter'
-    });
-  } else if (profile?.subscriptionTier !== 'gold') {
-    improvementTips.push({
-      action: 'Upgrade to Gold for a higher loan limit and bonus points',
-      pointsGain: 3,
-      impact: 'Medium',
-      category: 'Charter'
-    });
-  }
-
-  if (!profile?.nid) {
-    improvementTips.push({
-      action: 'Add your NID and address in your Profile',
-      pointsGain: 2,
-      impact: 'Medium',
-      category: 'Identity'
-    });
-  }
-
   return {
     score: finalScore,
-    tier: tierClassification,
-    label,
-    riskRating,
-    riskColor,
-    badgeStyle,
-    gaugePercentage,
+    band,
     totalBorrowLimit: borrowLimit,
     remainingDebt,
     availableLimit,
     utilizationPct,
+    flexibleBalance,
+    amanahBalance,
     totalDeposit,
     collateralRatio,
+    totalLoan,
     totalRepaid,
+    hasLoanHistory,
     repaymentRatio,
+    onTimeCount,
     isOverdue,
     overdueDateStr,
     overdueLoansCount,
     activeLoansCount,
     completedLoansCount,
     overdueLoanDetails,
-    borrowMultiplier,
-    effectiveLimitCeiling,
-    borrowingStatusLabel,
-    factors,
-    auditLogs,
-    regulations: CREDIT_REGULATIONS,
-    improvementTips
+    membershipTier,
+    membershipActive,
+    monthsActive,
+    verifiedItems,
+    factors
   };
 }
 
 /**
- * Interactive Simulation Helper: Computes projected score and limit expansions
- * based on user adjustments in the "What-If" Credit Simulator.
+ * Generates up to 4 concrete Bangla actions from the member's weakest real factors.
+ * Every displayed pointsGain is computed strictly by re-running evaluateCoreScore.
  */
-export function simulateCreditScore(
-  baseProfile: any,
-  baseTransactions: any[] = [],
-  adjustments: CreditSimulationInput
-): SimulatedCreditScoreResult {
-  const currentReport = calculateComprehensiveCreditScore(baseProfile, baseTransactions);
-  
-  // Clone profile with simulated variables
-  const simProfile = { ...baseProfile };
+function buildImprovementActions(
+  profile: any,
+  transactions: any[],
+  savingsPlans: SavingsPlan[],
+  core: ReturnType<typeof evaluateCoreScore>
+): CreditImprovementAction[] {
+  const candidates: (CreditImprovementAction & { gap: number })[] = [];
 
-  // 1. Debt Repayment adjustment
-  if (typeof adjustments.simulatedRepayAmount === 'number' && adjustments.simulatedRepayAmount > 0) {
-    const repayAmt = Math.min(simProfile.remainingDebt || 0, adjustments.simulatedRepayAmount);
-    simProfile.remainingDebt = Math.max(0, (simProfile.remainingDebt || 0) - repayAmt);
-    simProfile.totalRepaid = (simProfile.totalRepaid || 0) + repayAmt;
-  }
+  // 1. Overdue or active loan repayment
+  if (core.remainingDebt > 0) {
+    const settledProfile = {
+      ...profile,
+      remainingDebt: 0,
+      totalRepaid: core.totalRepaid + core.remainingDebt
+    };
+    const settledTxs = (transactions || []).map((t) =>
+      t?.type === 'loan' ? { ...t, status: 'completed', remainingAmount: 0 } : t
+    );
+    const simulated = evaluateCoreScore(settledProfile, settledTxs, savingsPlans);
+    const gain = Math.max(0, simulated.score - core.score);
+    const repGap = (35 - (core.factors.find((f) => f.id === 'repayment')?.earnedPoints || 0)) +
+      (30 - (core.factors.find((f) => f.id === 'utilization')?.earnedPoints || 0));
 
-  // 2. Vault Deposit adjustment
-  if (typeof adjustments.simulatedDepositAmount === 'number' && adjustments.simulatedDepositAmount > 0) {
-    simProfile.totalDeposit = (simProfile.totalDeposit || 0) + adjustments.simulatedDepositAmount;
-  }
-
-  // 3. Subscription Tier adjustment
-  if (adjustments.simulatedTier) {
-    simProfile.subscriptionStatus = 'active';
-    simProfile.subscriptionTier = adjustments.simulatedTier;
-    simProfile.continuousSubscriptionMonths = Math.max(1, (simProfile.continuousSubscriptionMonths || 0) + 1);
-  }
-
-  // 4. KYC adjustment
-  if (adjustments.simulatedKycComplete) {
-    simProfile.nid = simProfile.nid || '19982691234567890';
-    simProfile.nomineeName = simProfile.nomineeName || 'Verified Nominee';
-    simProfile.emergencyContact = simProfile.emergencyContact || '+8801700000000';
-    simProfile.status = 'approved';
-  }
-
-  // If debt is fully settled, remove overdue status from transactions in simulation
-  let simTransactions = [...baseTransactions];
-  if (simProfile.remainingDebt === 0) {
-    simTransactions = simTransactions.map(t => {
-      if (t.type === 'loan') {
-        return { ...t, status: 'completed' };
-      }
-      return t;
+    candidates.push({
+      id: core.isOverdue ? 'act-pay-overdue' : 'act-pay-debt',
+      titleBn: core.isOverdue
+        ? `মেয়াদোত্তীর্ণ ৳${core.remainingDebt.toLocaleString()} পরিশোধ করুন`
+        : `চলমান ঋণ ৳${core.remainingDebt.toLocaleString()} সময়মতো পরিশোধ করুন`,
+      reasonBn: core.isOverdue
+        ? 'মেয়াদোত্তীর্ণ ঋণ থাকায় পরিশোধের ইতিহাসে পয়েন্ট কাটা গেছে।'
+        : `বর্তমানে আপনার সীমার ${core.utilizationPct}% ঋণ ব্যবহৃত আছে।`,
+      pointsGain: gain,
+      actionType: 'pay_due',
+      factorId: 'repayment',
+      gap: repGap
+    });
+  } else if (!core.hasLoanHistory) {
+    candidates.push({
+      id: 'act-build-repayment',
+      titleBn: 'প্রয়োজনে ছোট ঋণ নিয়ে সময়মতো পরিশোধ করুন',
+      reasonBn: 'এখনো পরিশোধের ইতিহাস তৈরি হয়নি। সময়মতো পরিশোধে রেকর্ড শক্তিশালী হয়।',
+      pointsGain: 0,
+      factorId: 'repayment',
+      gap: Math.max(1, 35 - (core.factors.find((f) => f.id === 'repayment')?.earnedPoints || 0))
     });
   }
 
-  const projectedReport = calculateComprehensiveCreditScore(simProfile, simTransactions);
-  const delta = projectedReport.score - currentReport.score;
-
-  let summary = 'No major change to your score.';
-  if (delta > 0) {
-    summary = `Your score could go up by +${delta}%! You would reach ${projectedReport.label} level with a loan limit up to ৳${projectedReport.effectiveLimitCeiling.toLocaleString()}.`;
-  } else if (delta < 0) {
-    summary = `Your score could drop by ${delta}%. Higher loan usage lowers your available limit.`;
-  } else {
-    summary = 'Your score is already at its best for these choices.';
+  // 2. Savings next real milestone
+  const savingsFactor = core.factors.find((f) => f.id === 'savings');
+  if (savingsFactor && savingsFactor.earnedPoints < savingsFactor.maxPoints) {
+    const milestones = [500, 1000, 2000, 5000, 10000, 20000];
+    const nextTarget = milestones.find((m) => m > core.totalDeposit);
+    if (nextTarget) {
+      const needed = nextTarget - core.totalDeposit;
+      const simulated = evaluateCoreScore(
+        { ...profile, totalDeposit: core.flexibleBalance + needed },
+        transactions,
+        savingsPlans
+      );
+      const gain = Math.max(0, simulated.score - core.score);
+      candidates.push({
+        id: 'act-save-more',
+        titleBn: `সঞ্চয়ে আরও ৳${needed.toLocaleString()} রাখুন`,
+        reasonBn: `মোট সঞ্চয় ৳${nextTarget.toLocaleString()} হলে সঞ্চয় অংশে বেশি পয়েন্ট পাবেন (এখন ৳${core.totalDeposit.toLocaleString()})।`,
+        pointsGain: gain,
+        actionType: 'deposit',
+        factorId: 'savings',
+        gap: savingsFactor.maxPoints - savingsFactor.earnedPoints
+      });
+    }
   }
 
+  // 3. Membership tier / activation
+  const membershipFactor = core.factors.find((f) => f.id === 'membership');
+  if (membershipFactor && membershipFactor.earnedPoints < membershipFactor.maxPoints) {
+    const targetTier = !core.membershipActive
+      ? 'bronze'
+      : core.membershipTier === 'bronze'
+      ? 'silver'
+      : core.membershipTier === 'silver'
+      ? 'gold'
+      : null;
+
+    if (targetTier) {
+      const targetName =
+        targetTier === 'gold' ? 'Gold' : targetTier === 'silver' ? 'Silver' : 'Bronze';
+      const simulated = evaluateCoreScore(
+        {
+          ...profile,
+          subscriptionStatus: 'active',
+          subscriptionTier: targetTier
+        },
+        transactions,
+        savingsPlans
+      );
+      const gain = Math.max(0, simulated.score - core.score);
+      candidates.push({
+        id: 'act-membership',
+        titleBn: !core.membershipActive
+          ? `${targetName} মেম্বারশিপ চালু করুন`
+          : `${targetName} প্ল্যানে আপগ্রেড করুন`,
+        reasonBn: !core.membershipActive
+          ? 'সক্রিয় মেম্বারশিপ থাকলে সদস্যপদ অংশে পয়েন্ট যোগ হয়।'
+          : `বর্তমানে ${core.membershipTier.toUpperCase()} প্ল্যান চালু আছে।`,
+        pointsGain: gain,
+        actionType: 'subscription',
+        factorId: 'membership',
+        gap: membershipFactor.maxPoints - membershipFactor.earnedPoints
+      });
+    }
+  }
+
+  // 4. Verification missing items
+  const verFactor = core.factors.find((f) => f.id === 'verification');
+  const missingItems = core.verifiedItems.filter((v) => !v.verified);
+  if (verFactor && missingItems.length > 0 && verFactor.earnedPoints < verFactor.maxPoints) {
+    const simulated = evaluateCoreScore(
+      {
+        ...profile,
+        status: 'approved',
+        nid: isRealValue(profile?.nid) ? profile.nid : '1234567890',
+        nomineeName: isRealValue(profile?.nomineeName) ? profile.nomineeName : 'Verified',
+        emergencyContact: isRealValue(profile?.emergencyContact)
+          ? profile.emergencyContact
+          : '01700000000',
+        phone: isRealValue(profile?.phone) ? profile.phone : '01700000000'
+      },
+      transactions,
+      savingsPlans
+    );
+    const gain = Math.max(0, simulated.score - core.score);
+    const missingNames = missingItems.map((m) => m.labelBn).join(', ');
+    candidates.push({
+      id: 'act-verify-profile',
+      titleBn: 'প্রোফাইলের বাকি তথ্য সম্পূর্ণ করুন',
+      reasonBn: `বাকি আছে: ${missingNames}।`,
+      pointsGain: gain,
+      actionType: 'profile',
+      factorId: 'verification',
+      gap: verFactor.maxPoints - verFactor.earnedPoints
+    });
+  }
+
+  return candidates
+    .sort((a, b) => b.pointsGain - a.pointsGain || b.gap - a.gap)
+    .slice(0, 4)
+    .map(({ gap: _gap, ...action }) => action);
+}
+
+/**
+ * Canonical credit score calculation used identically everywhere in the app.
+ */
+export function calculateComprehensiveCreditScore(
+  profile: any,
+  transactions: any[] = [],
+  _pendingLoanAmount: number = 0,
+  savingsPlans: SavingsPlan[] = []
+): ComprehensiveCreditReport {
+  const core = evaluateCoreScore(profile, transactions, savingsPlans);
+  const improvementActions = buildImprovementActions(profile, transactions, savingsPlans, core);
+  const lastUpdatedIso = computeLatestTimestampIso(profile, transactions);
+
+  const borrowingStatusLabel =
+    core.totalBorrowLimit > 0
+      ? `বর্তমান সর্বোচ্চ ঋণসীমা ৳${core.totalBorrowLimit.toLocaleString()}`
+      : 'কোনো সক্রিয় ঋণসীমা নেই';
+
+  const meaningBn = core.isOverdue
+    ? 'আপনার একটি ঋণের মেয়াদ শেষ হয়েছে। পরিশোধ করলে স্কোরের চাপ কমে যাবে।'
+    : core.band.meaningBn;
+
+  const improvementTips: ComprehensiveCreditReport['improvementTips'] = improvementActions.map((a) => ({
+    action: a.titleBn,
+    pointsGain: a.pointsGain,
+    impact: a.pointsGain >= 8 ? 'High' : a.pointsGain >= 4 ? 'Medium' : 'Low',
+    category:
+      a.factorId === 'repayment' || a.factorId === 'utilization'
+        ? 'Repayment'
+        : a.factorId === 'savings'
+        ? 'Savings'
+        : a.factorId === 'membership'
+        ? 'Membership'
+        : 'Verification'
+  }));
+
   return {
-    currentScore: currentReport.score,
-    projectedScore: projectedReport.score,
-    pointsDelta: delta,
-    currentTierLabel: currentReport.label,
-    projectedTierLabel: projectedReport.label,
-    currentBorrowLimit: currentReport.effectiveLimitCeiling,
-    projectedBorrowLimit: projectedReport.effectiveLimitCeiling,
-    summary
+    score: core.score,
+    band: core.band,
+    tier: core.band.key,
+    label: core.band.label,
+    labelBn: core.band.labelBn,
+    riskRating: core.band.riskRating,
+    riskColor: core.band.riskColor,
+    badgeStyle: core.band.badgeStyle,
+    textClass: core.band.textClass,
+    barClass: core.band.barClass,
+    colorHex: core.band.hex,
+    gaugePercentage: core.score,
+    meaningBn,
+    totalBorrowLimit: core.totalBorrowLimit,
+    remainingDebt: core.remainingDebt,
+    availableLimit: core.availableLimit,
+    utilizationPct: core.utilizationPct,
+    flexibleBalance: core.flexibleBalance,
+    amanahBalance: core.amanahBalance,
+    totalDeposit: core.totalDeposit,
+    collateralRatio: core.collateralRatio,
+    totalLoan: core.totalLoan,
+    totalRepaid: core.totalRepaid,
+    hasLoanHistory: core.hasLoanHistory,
+    repaymentRatio: core.repaymentRatio,
+    onTimeCount: core.onTimeCount,
+    isOverdue: core.isOverdue,
+    overdueDateStr: core.overdueDateStr,
+    overdueLoansCount: core.overdueLoansCount,
+    activeLoansCount: core.activeLoansCount,
+    completedLoansCount: core.completedLoansCount,
+    overdueLoanDetails: core.overdueLoanDetails,
+    membershipTier: core.membershipTier,
+    membershipActive: core.membershipActive,
+    monthsActive: core.monthsActive,
+    verifiedItems: core.verifiedItems,
+    lastUpdatedIso,
+    borrowMultiplier: 1,
+    effectiveLimitCeiling: core.totalBorrowLimit,
+    borrowingStatusLabel,
+    factors: core.factors,
+    improvementActions,
+    improvementTips
   };
 }

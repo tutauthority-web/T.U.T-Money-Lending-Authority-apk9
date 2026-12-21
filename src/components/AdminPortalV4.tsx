@@ -157,8 +157,9 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   // Calculate Member Metrics for Queue
   // -------------------------------------------------------------
   const calculateMemberMetrics = (uProfile?: UserProfile, currentLoanRequestAmt: number = 0) => {
-    const report = calculateComprehensiveCreditScore(uProfile, allTransactions, currentLoanRequestAmt);
-    const borrowLimit = report.effectiveLimitCeiling || uProfile?.borrowingLimit || 100000;
+    const memberPlans = (savingsPlans || []).filter((p: any) => p.userId === uProfile?.uid);
+    const report = calculateComprehensiveCreditScore(uProfile, allTransactions, currentLoanRequestAmt, memberPlans);
+    const borrowLimit = report.totalBorrowLimit || uProfile?.borrowingLimit || 0;
     const remainingDebt = report.remainingDebt;
     const totalDeposit = report.totalDeposit;
     const totalLoan = uProfile?.totalLoan || 0;

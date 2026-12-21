@@ -36,6 +36,7 @@ import {
 import { UnifiedRequestItem } from './types';
 import { BkashLogo, NagadLogo } from '../PaymentBrandLogos';
 import { resolveExpectedPayableFromSnapshot } from '../../utils/subscriptionPricing';
+import { getCreditScoreBand } from '../../utils/creditScoreEngine';
 
 interface AdminRequestsViewProps {
   requests: UnifiedRequestItem[];
@@ -612,27 +613,26 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
               </div>
 
               {/* Credit Score Meter */}
-              <div className="space-y-1.5">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs text-slate-400">Credit Score</span>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-bold font-mono tabular-nums text-white">{selectedRequest.creditScore}%</span>
-                    <span className="text-[11px] font-semibold text-teal-400">({selectedRequest.creditScoreLabel})</span>
+              {(() => {
+                const band = getCreditScoreBand(selectedRequest.creditScore);
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-xs text-slate-400">Credit Score</span>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className={`text-lg font-bold font-mono tabular-nums ${band.textClass}`}>{selectedRequest.creditScore}</span>
+                        <span className={`text-[11px] font-semibold ${band.textClass}`}>({band.label})</span>
+                      </div>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#070D19] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${band.barClass}`}
+                        style={{ width: `${scorePercent}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="w-full h-2 rounded-full bg-[#070D19] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${
-                      selectedRequest.creditScore >= 70
-                        ? 'bg-emerald-400'
-                        : selectedRequest.creditScore >= 40
-                        ? 'bg-amber-400'
-                        : 'bg-rose-500'
-                    }`}
-                    style={{ width: `${scorePercent}%` }}
-                  />
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Automated Risk Reason */}
               <div className={`p-2.5 rounded-lg border text-[11px] leading-relaxed flex items-start gap-2 ${
@@ -1089,7 +1089,15 @@ export const AdminRequestsView: React.FC<AdminRequestsViewProps> = ({
                     <div>
                       <span className="text-[10px] text-slate-500 uppercase tracking-wider block">Credit & Debt Context</span>
                       <div className="font-mono text-slate-200 mt-0.5">
-                        Score: <strong className="text-teal-400">{req.creditScore}%</strong>
+                        {(() => {
+                          const band = getCreditScoreBand(req.creditScore);
+                          return (
+                            <>
+                              Score: <strong className={band.textClass}>{req.creditScore}</strong>{' '}
+                              <span className={`text-[10px] font-semibold ${band.textClass}`}>({band.label})</span>
+                            </>
+                          );
+                        })()}
                       </div>
                       <div className="text-[10.5px] font-mono text-slate-400">
                         Debt: <span className={req.existingOutstandingLoan > 0 ? 'text-rose-400 font-semibold' : ''}>৳{req.existingOutstandingLoan.toLocaleString()}</span>

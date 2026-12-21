@@ -77,7 +77,7 @@ import {
   Modal
 } from '../App';
 import { calculateMemberLoanAllocations } from '../utils/loanAllocationEngine';
-import { calculateComprehensiveCreditScore } from '../utils/creditScoreEngine';
+import { calculateComprehensiveCreditScore, CREDIT_SCORE_BANDS } from '../utils/creditScoreEngine';
 import { executeAtomicP2PTransfer } from '../utils/bankingLedgerEngine';
 import { OfficialReceiptModal, OfficialReceiptData } from './common/OfficialReceiptModal';
 import { downloadReceiptPng, normalizeMemoCode } from '../utils/receiptGenerator';
@@ -931,16 +931,16 @@ export function MemberDashboard({
     ? activeAllocatedLoan.rawTransaction 
     : transactions?.find(t => t.type === 'loan' && t.status === 'confirmed');
 
-  // Dynamic Comprehensive Credit Score Calculation (0 to 100% Scale)
+  // Single-source Credit Score (0–100 scale, identical across Home, Vault, Detail, Admin)
   const creditReport = useMemo(() => {
-    return calculateComprehensiveCreditScore(profile, transactions);
-  }, [profile, transactions]);
+    return calculateComprehensiveCreditScore(profile, transactions, 0, savingsPlans);
+  }, [profile, transactions, savingsPlans]);
 
   const dynamicScore = creditReport.score;
   const scoreLabel = creditReport.label;
   const scoreBadgeStyle = creditReport.badgeStyle;
-  const activeScoreSegments =
-    dynamicScore >= 85 ? 5 : dynamicScore >= 70 ? 4 : dynamicScore >= 55 ? 3 : dynamicScore >= 40 ? 2 : 1;
+  const scoreTextClass = creditReport.textClass;
+  const activeScoreSegments = CREDIT_SCORE_BANDS.findIndex((b) => b.key === creditReport.band.key) + 1;
 
   // Real confirmed transactions & document counts (sorted newest-first: new-to-old wise)
   const userConfirmedTxs = useMemo(() => {
@@ -1818,22 +1818,12 @@ export function MemberDashboard({
                   Credit Score
                 </span>
                 <div className="flex items-center justify-end gap-1.5 font-mono tabular-nums leading-none">
-                  <span className={cn(
-                    "text-sm sm:text-[15px] font-bold",
-                    dynamicScore >= 640 ? "text-emerald-400" :
-                    dynamicScore >= 580 ? "text-amber-300" :
-                    "text-rose-400"
-                  )}>
+                  <span className={cn("text-sm sm:text-[15px] font-bold", scoreTextClass)}>
                     {dynamicScore}
                   </span>
                   <span aria-hidden="true" className="text-slate-600 text-[10px]">·</span>
-                  <span className={cn(
-                    "text-[11px] sm:text-[10px] font-semibold",
-                    dynamicScore >= 640 ? "text-emerald-400/90" :
-                    dynamicScore >= 580 ? "text-amber-300/90" :
-                    "text-rose-400"
-                  )}>
-                    {dynamicScore < 580 ? 'Low' : scoreLabel}
+                  <span className={cn("text-[11px] sm:text-[10px] font-semibold", scoreTextClass)}>
+                    {scoreLabel}
                   </span>
                 </div>
               </button>
@@ -1856,6 +1846,7 @@ export function MemberDashboard({
             }}
             profile={profile}
             transactions={transactions}
+            savingsPlans={savingsPlans}
             onRequestAction={onRequestAction}
           />
         ) : (
@@ -2689,27 +2680,21 @@ export function MemberDashboard({
 
                     <div className="space-y-1">
                       <div className="flex items-baseline gap-2">
-                        <span className="text-xl sm:text-2xl font-black text-white font-mono tracking-tight">{dynamicScore}%</span>
-                        <span className={cn("text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full border", scoreBadgeStyle)}>
+                        <span className={cn("text-xl sm:text-2xl font-black font-mono tracking-tight tabular-nums", scoreTextClass)}>{dynamicScore}</span>
+                        <span className={cn("text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full border", scoreBadgeStyle)}>
                           {scoreLabel}
                         </span>
                       </div>
 
-                      {/* Segmented Bar */}
+                      {/* Segmented Bar aligned with shared CREDIT_SCORE_BANDS */}
                       <div className="flex gap-1 h-1.5 w-full rounded-full overflow-hidden bg-slate-800/80 p-0.5">
-                        {[
-                          { seg: 1, color: 'bg-rose-500' },
-                          { seg: 2, color: 'bg-amber-500' },
-                          { seg: 3, color: 'bg-blue-500' },
-                          { seg: 4, color: 'bg-teal-400' },
-                          { seg: 5, color: 'bg-emerald-400' }
-                        ].map(({ seg, color }) => (
+                        {CREDIT_SCORE_BANDS.map((band, idx) => (
                           <div 
-                            key={seg} 
+                            key={band.key} 
                             className={cn(
                               "flex-1 rounded-full transition-all",
-                              seg <= activeScoreSegments 
-                                ? `${color} shadow-[0_0_6px_rgba(255,255,255,0.2)]` 
+                              idx + 1 <= activeScoreSegments 
+                                ? band.barClass
                                 : "bg-slate-800 opacity-40"
                             )} 
                           />
@@ -2717,7 +2702,7 @@ export function MemberDashboard({
                       </div>
 
                       <div className="flex items-center justify-between pt-0.5">
-                        <span className="text-[8px] font-mono text-slate-400">Out of 100%</span>
+                        <span className="text-[8px] font-mono text-slate-400">Out of 100</span>
                         <span className="text-[8px] text-amber-400/90 font-bold hover:underline flex items-center gap-0.5">
                           See Details →
                         </span>
@@ -3200,32 +3185,32 @@ export function MemberDashboard({
                   {/* 1. CREDIT SCORE DETAILS */}
                   {vaultModalType === 'credit_score' && (
                     <div className="space-y-4">
-                      <div className="p-4 rounded-2xl bg-[#0B1222] border border-amber-500/25 flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="p-4 rounded-2xl bg-[#0A132C] border border-[#D4AF37]/25 flex flex-col sm:flex-row items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="text-3xl font-black text-amber-400 font-mono tabular-nums">{dynamicScore}%</span>
+                          <span className={cn('text-3xl font-black font-mono tabular-nums', scoreTextClass)}>{dynamicScore}</span>
                           <div>
-                            <span className={cn('text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border', scoreBadgeStyle)}>
+                            <span className={cn('text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border', scoreBadgeStyle)}>
                               {scoreLabel}
                             </span>
-                            <p className="text-[11px] text-slate-300 font-medium mt-1">Based on your live repayment and savings history</p>
+                            <p className="text-[11px] text-slate-300 font-medium mt-1">{creditReport.meaningBn}</p>
                           </div>
                         </div>
                         <div className="text-left sm:text-right">
-                          <span className="text-[10px] text-slate-400 block font-semibold">Score Scale</span>
-                          <span className="text-xs font-black text-white font-mono">0% to 100%</span>
+                          <span className="text-[10px] text-slate-400 block font-semibold">Coverage</span>
+                          <span className="text-xs font-black text-white font-mono">{creditReport.collateralRatio}%</span>
                         </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {creditReport.factors.map((f) => (
-                          <div key={f.id} className="p-3.5 rounded-2xl bg-[#0B1222] border border-white/[0.08] space-y-1">
+                          <div key={f.id} className="p-3.5 rounded-2xl bg-[#0A132C] border border-white/[0.08] space-y-1">
                             <div className="flex justify-between items-center text-[11px] gap-2">
-                              <span className="font-bold text-white">{f.name} ({f.weightPct}%)</span>
-                              <span className={cn('font-black font-mono shrink-0', f.status === 'critical' ? 'text-rose-400' : f.status === 'optimal' ? 'text-emerald-400' : 'text-blue-400')}>
-                                {f.earnedPoints}% / {f.maxPoints}%
+                              <span className="font-bold text-white">{f.nameBn}</span>
+                              <span className={cn('font-bold font-mono shrink-0', f.status === 'critical' ? 'text-rose-400' : f.status === 'optimal' ? 'text-emerald-400' : 'text-sky-400')}>
+                                {f.earnedPoints} / {f.maxPoints}
                               </span>
                             </div>
-                            <p className="text-[10px] text-slate-400">{f.summary}</p>
+                            <p className="text-[10.5px] text-slate-400">{f.summary}</p>
                           </div>
                         ))}
                       </div>

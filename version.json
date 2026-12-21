@@ -1,7 +1,7 @@
 {
-  "version": "1.3.2",
-  "build": 9,
-  "bumpType": "PATCH",
+  "version": "1.4.0",
+  "build": 10,
+  "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Fixed dev server startup WebSocket port conflict (disabled unused Vite ws server when HMR is off) and hardened uncaughtException port handling."
+  "whatsNew": "Unified single-source credit score engine (consistent score, band, and colors across Home, Vault, Detail, and Admin), fixed 0 deposit = 0% coverage, removed invented statutory/extra-limit/SSL claims, and redesigned Credit Score into 3 clean Bangla tabs."
 }

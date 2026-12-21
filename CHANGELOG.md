@@ -2,6 +2,12 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.4.0] (Build 10) — 2026-12-21 · MINOR
+- Unified Credit Score calculation, fixed 5 bands (`0-39 Low`, `40-54 Average`, `55-69 Good`, `70-84 Very Good`, `85-100 Excellent`), and identical colors across Home, Vault, Detail, and Admin (fixed legacy Home `< 580` red `Low` bug).
+- Fixed Vault Collateral Coverage so `৳0` deposit always shows `0%` coverage (never `50%`).
+- Removed invented charter/statutory clauses (`REG-*`, `Section *`), `৳100,000` / `575` ceiling claims, `+15% / +25% Extra Loan Limit`, `Official Institutional Accreditation`, fake verification codes, and `256-BIT SSL` splash badge.
+- Redesigned Credit Score view into a dark navy + gold 3-tab screen (`আমার স্কোর`, `কেন এই স্কোর`, `কীভাবে বাড়াব`) with real Flexible + Amanah balances, `"এখনো তথ্য নেই"` when data is missing, and engine-calculated improvement actions.
+
 ## [1.3.2] (Build 9) — 2026-12-21 · PATCH
 - Disabled unused Vite WebSocket server (`ws: false`) alongside `hmr: false` in `server.ts` to stop port 24678 conflicts during dev server startup/pre-warming.
 - Restricted `uncaughtException` `EADDRINUSE` exit to the main app HTTP port and added clean startup error logging.

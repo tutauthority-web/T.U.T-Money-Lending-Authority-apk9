@@ -6171,16 +6171,16 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Side: Refined Minimal Security Badge */}
+            {/* Right Side: Minimal Portal Label */}
             <div className="flex flex-col items-end text-right leading-tight">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-900/80 border border-white/5 rounded-full backdrop-blur-md shadow-xs">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[8px] sm:text-[8.5px] font-mono font-bold tracking-widest text-slate-300 uppercase">
-                  256-BIT SSL
+                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="text-[8px] sm:text-[8.5px] font-sans font-semibold tracking-widest text-slate-300 uppercase">
+                  Member Portal
                 </span>
               </div>
-              <span className="text-[7.5px] sm:text-[8px] font-mono tracking-wider text-slate-500 uppercase mt-1">
-                Encrypted Gateway
+              <span className="text-[7.5px] sm:text-[8px] font-sans tracking-wider text-slate-500 uppercase mt-1">
+                Zero-Interest Service
               </span>
             </div>
           </div>
@@ -8382,48 +8382,36 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Credit Scoring speedometer-like visual */}
+              {/* Credit Scoring visual (single-source engine) */}
               <div className="p-5 bg-gradient-to-b from-slate-900/90 to-slate-950/90 border border-white/5 rounded-2xl space-y-4 shadow-xl flex flex-col justify-between">
                 <div className="flex justify-between items-center border-b border-white/5 pb-3">
                   <h4 className="text-xs font-black uppercase tracking-wider text-blue-400">Risk & Credit Scorecard</h4>
-                  <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded border ${riskColor}`}>
+                  <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded border ${riskColor}`}>
                     {riskRating}
                   </span>
                 </div>
 
                 <div className="py-2 flex flex-col items-center justify-center">
-                  {/* Gauge Progress Bar visual */}
                   <div className="relative w-full max-w-[200px] h-3 bg-slate-950 rounded-full border border-white/5 overflow-hidden">
                     <div 
-                      className={cn(
-                        "h-full rounded-full transition-all duration-500",
-                        score >= 85 ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" :
-                        score >= 70 ? "bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.5)]" :
-                        score >= 55 ? "bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.5)]" :
-                        score >= 40 ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]" :
-                        "bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"
-                      )}
+                      className={cn("h-full rounded-full transition-all duration-500", appraisalReport.barClass)}
                       style={{ width: `${score}%` }}
                     />
                   </div>
                   <div className="flex justify-between w-full max-w-[200px] text-[9px] font-mono font-bold text-slate-500 mt-1">
-                    <span>0% (LOW)</span>
-                    <span>100% (EXCELLENT)</span>
+                    <span>0 (LOW)</span>
+                    <span>100 (EXCELLENT)</span>
                   </div>
 
                   <div className="text-center mt-3">
-                    <span className="text-4xl font-black text-white font-mono tracking-tight">{score}%</span>
-                    <span className="text-slate-400 text-xs font-bold ml-1.5">{appraisalReport.label}</span>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">Member Credit Score (0–100%)</p>
+                    <span className={cn("text-4xl font-black font-mono tracking-tight", appraisalReport.textClass)}>{score}</span>
+                    <span className={cn("text-xs font-bold ml-1.5", appraisalReport.textClass)}>{appraisalReport.label}</span>
+                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-1">Member Credit Score (0–100)</p>
                   </div>
                 </div>
 
                 <div className="p-2.5 bg-slate-950/40 border border-white/5 rounded-xl text-[10px] text-slate-300 font-medium leading-relaxed">
-                  {score >= 85 ? "★ Excellent standing. Low loan usage and strong trust history." :
-                   score >= 70 ? "★ Very Good standing. Steady history with healthy loan limit." :
-                   score >= 55 ? "★ Good standing. Standard loan limits apply." :
-                   score >= 40 ? "★ Average standing. Active balance present — review before approval." :
-                   "⚠ Low score. Outstanding debt or overdue balance requires caution."}
+                  {appraisalReport.meaningBn}
                 </div>
               </div>
             </div>

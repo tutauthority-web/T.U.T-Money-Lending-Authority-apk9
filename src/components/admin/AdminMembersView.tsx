@@ -21,6 +21,7 @@ import {
 import { UserProfile, Transaction } from '../../App';
 import { calculateMemberLoanAllocations, AllocatedLoan } from '../../utils/loanAllocationEngine';
 import { OfficialReceiptModal, OfficialReceiptData } from '../common/OfficialReceiptModal';
+import { calculateComprehensiveCreditScore } from '../../utils/creditScoreEngine';
 import {
   classifyMemberAppBuild,
   formatMemberLastSeen,
@@ -100,6 +101,7 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
         };
         return getTs(b) - getTs(a);
       });
+    const creditReport = calculateComprehensiveCreditScore(selectedMember, memberTransactions, 0);
 
     return (
       <div className="space-y-4 w-full max-w-7xl mx-auto animate-fadeIn pb-8">
@@ -193,8 +195,8 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
         {/* TAB 1: OVERVIEW */}
         {activeProfileTab === 'overview' && (
           <div className="space-y-3.5 animate-fadeIn">
-            {/* 3 Metric Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* 4 Metric Cards (includes single-source Credit Score) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-[#0C152E]/95 border border-[#16274E]/90 rounded-xl p-3.5">
                 <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Total Borrowed</div>
                 <div className="text-base sm:text-lg font-bold font-mono text-white mt-1">
@@ -213,6 +215,27 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                 <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Outstanding Debt</div>
                 <div className="text-base sm:text-lg font-bold font-mono text-rose-400 mt-1">
                   ৳ {loanSummary.totalOutstanding.toLocaleString()}
+                </div>
+              </div>
+
+              <div className="bg-[#0C152E]/95 border border-[#16274E]/90 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Credit Score</div>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-bold border ${creditReport.badgeStyle}`}>
+                    {creditReport.label}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5 mt-1">
+                  <span className={`text-base sm:text-lg font-bold font-mono ${creditReport.textClass}`}>
+                    {creditReport.score}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">/ 100</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${creditReport.barClass}`}
+                    style={{ width: `${creditReport.score}%` }}
+                  />
                 </div>
               </div>
             </div>
