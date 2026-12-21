@@ -518,6 +518,7 @@ service cloud.firestore {
                'latestVersion',
                'recommendedVersion',
                'minimumSupportedVersion',
+               'minimumSupportedBuild',
                'changelog',
                'maintenanceMessage',
                'updatedAt',
@@ -526,10 +527,11 @@ service cloud.firestore {
              data.latestVersion is string && data.latestVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
              data.recommendedVersion is string && data.recommendedVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
              data.minimumSupportedVersion is string && data.minimumSupportedVersion.matches('^[0-9]+\\.[0-9]+\\.[0-9]+$') &&
+             (!('minimumSupportedBuild' in data) || data.minimumSupportedBuild == null || (isNumeric(data.minimumSupportedBuild) && data.minimumSupportedBuild >= 0 && data.minimumSupportedBuild <= 1000000)) &&
              data.changelog is list && data.changelog.size() <= 20 &&
-             (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 1000)) &&
-             (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 200)) &&
-             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
+             (!('maintenanceMessage' in data) || data.maintenanceMessage == null || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 1000)) &&
+             (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 200)) &&
+             (!('updatedAt' in data) || data.updatedAt == null || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt)));
     }
 
     function hasValidSavingsPlan(data) {

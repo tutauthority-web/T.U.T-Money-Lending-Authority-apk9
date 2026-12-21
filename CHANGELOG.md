@@ -2,6 +2,15 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.3.2] (Build 9) — 2026-12-21 · PATCH
+- Disabled unused Vite WebSocket server (`ws: false`) alongside `hmr: false` in `server.ts` to stop port 24678 conflicts during dev server startup/pre-warming.
+- Restricted `uncaughtException` `EADDRINUSE` exit to the main app HTTP port and added clean startup error logging.
+
+## [1.3.1] (Build 8) — 2026-12-20 · PATCH
+- Fixed PWA Update Policy save failure caused by `minimumSupportedBuild` being rejected by `isValidAppUpdatePolicy` in `firestore.rules`.
+- Added Firestore read-back verification, dirty-edit protection, auto-synced read-only Latest/Recommended versions from `/version.json`, and visible error/success toasts (`আপডেট নীতি সংরক্ষিত হয়েছে`).
+- Added stale-policy guard so an older stored policy can never override the running app version.
+
 ## [1.3.0] (Build 7) — 2026-12-20 · MINOR
 - Permanent single-source-of-truth versioning across splash screen, profile/settings footer, notifications modal, admin sidebar, admin settings, and backup exports.
 - Added silent, write-efficient member app version tracking (`appVersion`, `appBuild`, `appLastSeenAt`) with Admin Latest/Old/Unknown badges and an Admin Overview summary.

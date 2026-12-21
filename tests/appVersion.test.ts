@@ -166,6 +166,90 @@ function run() {
   });
   assert.equal(mandatoryUpdate.level, 'mandatory');
 
+  // 7. Stale doc guard: old 1.1.0 policy must never override running 1.3.1 app
+  const stalePolicyResult = evaluateUpdatePolicy(
+    '1.3.1',
+    8,
+    {
+      latestVersion: '1.1.0',
+      recommendedVersion: '1.1.0',
+      minimumSupportedVersion: '1.0.0',
+      minimumSupportedBuild: 0,
+      changelog: ['Old note'],
+    },
+    false,
+    { version: '1.3.1', build: 8, bumpType: 'PATCH', minSupportedBuild: 0 }
+  );
+  assert.equal(stalePolicyResult.level, 'none', 'Stale 1.1.0 policy must not trigger downgrade/update');
+  assert.equal(stalePolicyResult.targetVersion, '1.3.1', 'targetVersion must remain running 1.3.1');
+  assert.equal(stalePolicyResult.targetBuild, 8, 'targetBuild must remain running 8');
+
+  // 8. Verify firestore.rules allows minimumSupportedBuild in isValidAppUpdatePolicy
+  const rulesText = fs.readFileSync(path.resolve('firestore.rules'), 'utf8');
+  const policyRuleMatch = rulesText.match(/function isValidAppUpdatePolicy\(data\)[\s\S]*?\n\s*}/);
+  assert.ok(policyRuleMatch, 'isValidAppUpdatePolicy must exist in firestore.rules');
+  assert.ok(
+    policyRuleMatch[0].includes("'minimumSupportedBuild'"),
+    'isValidAppUpdatePolicy must allow minimumSupportedBuild in hasOnly whitelist'
+  );
+
+  // 9. Verify AdminSettingsView save/read-back/toast/auto-sync wiring
+  const settingsText = fs.readFileSync(
+    path.resolve('src/components/admin/AdminSettingsView.tsx'),
+    'utf8'
+  );
+  assert.ok(settingsText.includes('getDocFromServer'), 'AdminSettingsView must verify writes with getDocFromServer');
+  assert.ok(
+    settingsText.includes('আপডেট নীতি সংরক্ষিত হয়েছে'),
+    'AdminSettingsView must show Bengali success toast only after confirmed save'
+  );
+  assert.ok(settingsText.includes('z-[120]'), 'Toast must render above modal overlay');
+
+  // 10. Simulate save/reload/reset flow logic for Min Supported 1.2.0 / Build 6 -> 0
+  const savedPolicyRound1 = {
+    latestVersion: APP_VERSION,
+    recommendedVersion: APP_VERSION,
+    minimumSupportedVersion: '1.2.0',
+    minimumSupportedBuild: 6,
+    changelog: [],
+  };
+  const evalWithMinBuild6ForOldBuild5 = evaluateUpdatePolicy(
+    '1.1.0',
+    5,
+    savedPolicyRound1,
+    false,
+    { version: APP_VERSION, build: APP_BUILD, bumpType: 'PATCH', minSupportedBuild: 0 }
+  );
+  assert.equal(evalWithMinBuild6ForOldBuild5.level, 'mandatory', 'Build 5 < MIN_SUPPORTED_BUILD 6 must be mandatory');
+
+  const evalWithMinBuild6ForRunningBuild8 = evaluateUpdatePolicy(
+    APP_VERSION,
+    APP_BUILD,
+    savedPolicyRound1,
+    false,
+    { version: APP_VERSION, build: APP_BUILD, bumpType: 'PATCH', minSupportedBuild: 0 }
+  );
+  assert.equal(evalWithMinBuild6ForRunningBuild8.level, 'none', 'Running build 8 >= 6 must not be mandatory');
+
+  const savedPolicyReset0 = { ...savedPolicyRound1, minimumSupportedBuild: 0 };
+  const evalWithReset0 = evaluateUpdatePolicy(
+    '1.1.0',
+    5,
+    savedPolicyReset0,
+    false,
+    { version: APP_VERSION, build: APP_BUILD, bumpType: 'PATCH', minSupportedBuild: 0 }
+  );
+  assert.equal(evalWithReset0.level, 'mandatory', '1.1.0 < minimumSupportedVersion 1.2.0 still enforces semver');
+
+  const evalWithReset0SameSemver = evaluateUpdatePolicy(
+    '1.2.0',
+    5,
+    savedPolicyReset0,
+    false,
+    { version: APP_VERSION, build: APP_BUILD, bumpType: 'PATCH', minSupportedBuild: 0 }
+  );
+  assert.notEqual(evalWithReset0SameSemver.level, 'mandatory', 'MIN_SUPPORTED_BUILD 0 must disable build-based mandatory lock');
+
   console.log('ALL_APP_VERSION_TESTS_PASSED', {
     version: APP_VERSION,
     build: APP_BUILD,

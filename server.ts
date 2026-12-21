@@ -14,9 +14,10 @@ dotenv.config();
 // Process-level safety safeguards to prevent crashes on network hiccups or unhandled promise failures
 process.on("uncaughtException", (error: any) => {
   console.error("[Fail-Safe] Uncaught Exception caught safely:", error);
-  if (error && error.code === "EADDRINUSE") {
+  const appPort = Number(process.env.PORT) || 3000;
+  if (error && error.code === "EADDRINUSE" && (!error.port || Number(error.port) === appPort)) {
     console.error(
-      `[Server Fatal] Port ${error.port || 3000} is already in use. Exiting to allow clean restart...`
+      `[Server Fatal] Port ${error.port || appPort} is already in use. Exiting to allow clean restart...`
     );
     process.exit(1);
   }
@@ -65,6 +66,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
         allowedHosts: true
       },
       appType: "spa"
@@ -96,4 +98,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("[Server Startup Fatal]:", err);
+  process.exit(1);
+});

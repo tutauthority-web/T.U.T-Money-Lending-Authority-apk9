@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
-  "build": 7,
-  "bumpType": "MINOR",
+  "version": "1.3.2",
+  "build": 9,
+  "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Added automatic member version tracking, Admin build status badges and overview summary, and a non-blocking PWA update refresh banner."
+  "whatsNew": "Fixed dev server startup WebSocket port conflict (disabled unused Vite ws server when HMR is off) and hardened uncaughtException port handling."
 }

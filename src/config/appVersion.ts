@@ -123,10 +123,15 @@ export function evaluateUpdatePolicy(
   hasWaitingWorker: boolean,
   remoteRelease: RemoteReleaseMeta | null = null
 ): UpdateEvaluationResult {
-  const latestPolicyVersion =
+  const rawPolicyLatest =
     policy && isValidSemVer(policy.latestVersion) ? policy.latestVersion.trim() : runningVersion;
-  const recommendedPolicyVersion =
+  // Stale doc guard: never let an older policy (e.g. 1.1.0) override a newer running app (e.g. 1.3.1)
+  const latestPolicyVersion =
+    compareSemVer(rawPolicyLatest, runningVersion) > 0 ? rawPolicyLatest : runningVersion;
+  const rawPolicyRecommended =
     policy && isValidSemVer(policy.recommendedVersion) ? policy.recommendedVersion.trim() : '0.0.0';
+  const recommendedPolicyVersion =
+    compareSemVer(rawPolicyRecommended, runningVersion) > 0 ? rawPolicyRecommended : '0.0.0';
   const minimumPolicyVersion =
     policy && isValidSemVer(policy.minimumSupportedVersion)
       ? policy.minimumSupportedVersion.trim()
@@ -170,7 +175,9 @@ export function evaluateUpdatePolicy(
       ? remoteVersion
       : compareSemVer(latestPolicyVersion, runningVersion) > 0
       ? latestPolicyVersion
-      : remoteVersion;
+      : compareSemVer(remoteVersion, runningVersion) >= 0
+      ? remoteVersion
+      : runningVersion;
   const bestTargetBuild = Math.max(runningBuild, remoteBuild);
 
   const combinedChangelog =

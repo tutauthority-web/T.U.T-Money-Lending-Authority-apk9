@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   User, 
   ShieldCheck, 
@@ -26,12 +26,13 @@ import {
 import { AdminSection } from './types';
 import { syncOfficialFinancialStatus } from '../../utils/financialSyncEngine';
 import { db } from '../../firebase';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, setDoc, serverTimestamp } from 'firebase/firestore';
 import {
   APP_BUILD,
   APP_VERSION,
   APP_VERSION_DISPLAY,
   MIN_SUPPORTED_BUILD,
+  compareSemVer,
   isValidSemVer,
   type AppUpdatePolicy,
 } from '../../config/appVersion';
@@ -123,24 +124,114 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   };
 
   // PWA Update Policy State (appConfig/update)
-  const [policyLatest, setPolicyLatest] = useState(APP_VERSION);
-  const [policyRecommended, setPolicyRecommended] = useState(APP_VERSION);
-  const [policyMinimum, setPolicyMinimum] = useState(APP_VERSION);
-  const [policyMinBuild, setPolicyMinBuild] = useState<string>(String(MIN_SUPPORTED_BUILD));
-  const [policyChangelogText, setPolicyChangelogText] = useState(
-    'নিরাপত্তা ও সিস্টেম পারফরম্যান্স উন্নত করা হয়েছে।\nবাগ ফিক্স এবং স্থায়িত্ব বৃদ্ধি।'
-  );
-  const [policyMaintenanceMsg, setPolicyMaintenanceMsg] = useState('');
+  // Latest & Recommended are always auto-synced from central version.json (read-only).
+  const [policyMinimum, setPolicyMinimum] = useState<string>('');
+  const [policyMinBuild, setPolicyMinBuild] = useState<string>('');
+  const [policyChangelogText, setPolicyChangelogText] = useState<string>('');
+  const [policyMaintenanceMsg, setPolicyMaintenanceMsg] = useState<string>('');
+  const [isPolicyLoading, setIsPolicyLoading] = useState(false);
+  const [isPolicyDirty, setIsPolicyDirty] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [savedPolicyMeta, setSavedPolicyMeta] = useState<{
+    exists: boolean;
+    storedLatest?: string;
+    storedRecommended?: string;
+    updatedAt?: string;
+    updatedBy?: string;
+    isStale: boolean;
+  } | null>(null);
   const [isSavingPolicy, setIsSavingPolicy] = useState(false);
+  const isPolicyDirtyRef = useRef(false);
 
-  // Load persistent settings from Firestore if available
   useEffect(() => {
-    const loadCloudSettings = async () => {
+    isPolicyDirtyRef.current = isPolicyDirty;
+  }, [isPolicyDirty]);
+
+  const applySavedPolicyToForm = useCallback((up: Partial<AppUpdatePolicy> | null) => {
+    if (!up) {
+      setPolicyMinimum(APP_VERSION);
+      setPolicyMinBuild(String(MIN_SUPPORTED_BUILD));
+      setPolicyChangelogText('');
+      setPolicyMaintenanceMsg('');
+      setSavedPolicyMeta({
+        exists: false,
+        isStale: false,
+      });
+      setIsPolicyDirty(false);
+      isPolicyDirtyRef.current = false;
+      return;
+    }
+
+    const storedLatest = typeof up.latestVersion === 'string' ? up.latestVersion.trim() : undefined;
+    const storedRecommended =
+      typeof up.recommendedVersion === 'string' ? up.recommendedVersion.trim() : undefined;
+    const isStale = Boolean(
+      storedLatest && isValidSemVer(storedLatest) && compareSemVer(storedLatest, APP_VERSION) < 0
+    );
+
+    setPolicyMinimum(
+      up.minimumSupportedVersion && isValidSemVer(up.minimumSupportedVersion)
+        ? up.minimumSupportedVersion.trim()
+        : APP_VERSION
+    );
+    setPolicyMinBuild(
+      typeof up.minimumSupportedBuild === 'number' && Number.isFinite(up.minimumSupportedBuild)
+        ? String(Math.max(0, Math.trunc(up.minimumSupportedBuild)))
+        : String(MIN_SUPPORTED_BUILD)
+    );
+    setPolicyChangelogText(
+      Array.isArray(up.changelog)
+        ? up.changelog.filter((line) => typeof line === 'string').join('\n')
+        : ''
+    );
+    setPolicyMaintenanceMsg(typeof up.maintenanceMessage === 'string' ? up.maintenanceMessage : '');
+    setSavedPolicyMeta({
+      exists: true,
+      storedLatest,
+      storedRecommended,
+      updatedAt: typeof up.updatedAt === 'string' ? up.updatedAt : undefined,
+      updatedBy: typeof up.updatedBy === 'string' ? up.updatedBy : undefined,
+      isStale,
+    });
+    setIsPolicyDirty(false);
+    isPolicyDirtyRef.current = false;
+  }, []);
+
+  const loadUpdatePolicyFromCloud = useCallback(
+    async (force = false) => {
+      if (!force && isPolicyDirtyRef.current) return;
+      setIsPolicyLoading(true);
+      setPolicyError(null);
+      const policyRef = doc(db, 'appConfig', 'update');
       try {
-        const [adminSnap, autoSnap, updateSnap] = await Promise.all([
+        let snap;
+        try {
+          snap = await getDocFromServer(policyRef);
+        } catch {
+          snap = await getDoc(policyRef);
+        }
+        if (!force && isPolicyDirtyRef.current) return;
+        if (snap.exists()) {
+          applySavedPolicyToForm(snap.data() as Partial<AppUpdatePolicy>);
+        } else {
+          applySavedPolicyToForm(null);
+        }
+      } catch (err: any) {
+        setPolicyError(err?.message || 'Failed to load saved update policy from Firestore.');
+      } finally {
+        setIsPolicyLoading(false);
+      }
+    },
+    [applySavedPolicyToForm]
+  );
+
+  // Load persistent settings from Firestore independently so unrelated doc errors never block policy load
+  useEffect(() => {
+    const loadAdminSettings = async () => {
+      try {
+        const [adminSnap, autoSnap] = await Promise.all([
           getDoc(doc(db, 'system_controls', 'admin_settings')),
-          getDoc(doc(db, 'system_controls', 'email_automation')),
-          getDoc(doc(db, 'appConfig', 'update'))
+          getDoc(doc(db, 'system_controls', 'email_automation'))
         ]);
         if (adminSnap.exists()) {
           const d = adminSnap.data();
@@ -156,36 +247,39 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             setGmailAlerts(ad.masterEnabled);
           }
         }
-        if (updateSnap.exists()) {
-          const up = updateSnap.data() as Partial<AppUpdatePolicy>;
-          if (up.latestVersion) setPolicyLatest(up.latestVersion);
-          if (up.recommendedVersion) setPolicyRecommended(up.recommendedVersion);
-          if (up.minimumSupportedVersion) setPolicyMinimum(up.minimumSupportedVersion);
-          if (typeof up.minimumSupportedBuild === 'number' && Number.isFinite(up.minimumSupportedBuild)) {
-            setPolicyMinBuild(String(Math.max(0, Math.trunc(up.minimumSupportedBuild))));
-          }
-          if (Array.isArray(up.changelog) && up.changelog.length > 0) {
-            setPolicyChangelogText(up.changelog.join('\n'));
-          }
-          if (typeof up.maintenanceMessage === 'string') {
-            setPolicyMaintenanceMsg(up.maintenanceMessage);
-          }
-        }
-      } catch (err) {
-        // Fallback to localStorage
+      } catch {
+        // Fallback to localStorage for local admin preferences
       }
     };
-    loadCloudSettings();
-  }, []);
+    loadAdminSettings();
+    loadUpdatePolicyFromCloud(false);
+  }, [loadUpdatePolicyFromCloud]);
+
+  // Reload fresh from server whenever the Update Policy modal opens (without overwriting unsaved edits)
+  useEffect(() => {
+    if (activeModal === 'updates') {
+      loadUpdatePolicyFromCloud(false);
+    }
+  }, [activeModal, loadUpdatePolicyFromCloud]);
 
   const handleSaveUpdatePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
-    const latest = policyLatest.trim();
-    const recommended = policyRecommended.trim();
+    setPolicyError(null);
     const minimum = policyMinimum.trim();
 
-    if (!isValidSemVer(latest) || !isValidSemVer(recommended) || !isValidSemVer(minimum)) {
-      showToast('All version fields must use SemVer format (e.g. 1.0.0).', 'error');
+    if (!isValidSemVer(minimum)) {
+      const msg = 'Min Supported Version must use SemVer format (e.g. 1.2.0).';
+      setPolicyError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    const rawBuildStr = policyMinBuild.trim();
+    const parsedMinBuild = rawBuildStr === '' ? 0 : Number(rawBuildStr);
+    if (!Number.isInteger(parsedMinBuild) || parsedMinBuild < 0 || parsedMinBuild > 1_000_000) {
+      const msg = 'MIN_SUPPORTED_BUILD must be a whole number between 0 and 1,000,000.';
+      setPolicyError(msg);
+      showToast(msg, 'error');
       return;
     }
 
@@ -196,23 +290,50 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       .slice(0, 20);
 
     setIsSavingPolicy(true);
+    const policyRef = doc(db, 'appConfig', 'update');
     try {
-      const parsedMinBuild = Math.max(0, parseInt(policyMinBuild || '0', 10) || 0);
       const payload: AppUpdatePolicy = {
-        latestVersion: latest,
-        recommendedVersion: recommended,
+        latestVersion: APP_VERSION,
+        recommendedVersion: APP_VERSION,
         minimumSupportedVersion: minimum,
         minimumSupportedBuild: parsedMinBuild,
         changelog,
         maintenanceMessage: policyMaintenanceMsg.trim(),
         updatedAt: new Date().toISOString(),
-        updatedBy: adminEmail || 'admin@tut.org'
+        updatedBy: adminEmail || 'admin@tut.org',
       };
-      await setDoc(doc(db, 'appConfig', 'update'), payload);
-      showToast('PWA update policy published to appConfig/update!', 'success');
-      setActiveModal(null);
+
+      await setDoc(policyRef, payload);
+
+      // Read-back verification from server to confirm what is actually stored
+      const verifiedSnap = await getDocFromServer(policyRef);
+      if (!verifiedSnap.exists()) {
+        throw new Error('Write completed, but appConfig/update could not be verified on server.');
+      }
+
+      const verifiedData = verifiedSnap.data() as Partial<AppUpdatePolicy>;
+      const verifiedMinBuild =
+        typeof verifiedData.minimumSupportedBuild === 'number'
+          ? Math.trunc(verifiedData.minimumSupportedBuild)
+          : null;
+
+      if (
+        verifiedData.minimumSupportedVersion !== minimum ||
+        verifiedMinBuild !== parsedMinBuild ||
+        verifiedData.latestVersion !== APP_VERSION ||
+        verifiedData.recommendedVersion !== APP_VERSION
+      ) {
+        throw new Error('Server read-back mismatch: saved values did not match submitted policy.');
+      }
+
+      applySavedPolicyToForm(verifiedData);
+      showToast('আপডেট নীতি সংরক্ষিত হয়েছে', 'success');
     } catch (err: any) {
-      showToast(err?.message || 'Failed to save update policy.', 'error');
+      const errMsg = err?.code
+        ? `${err.code}: ${err.message || 'Failed to save update policy.'}`
+        : err?.message || 'Failed to save update policy.';
+      setPolicyError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setIsSavingPolicy(false);
     }
@@ -443,15 +564,22 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 
   return (
     <div className="space-y-3 w-full max-w-4xl xl:max-w-5xl mx-auto animate-fadeIn pb-6 relative">
-      {/* Feedback Toast */}
+      {/* Feedback Toast (z-[120] so errors & confirmations always appear above modals) */}
       {toastMessage && (
-        <div className={`fixed bottom-6 right-6 z-50 px-3.5 py-2.5 rounded-lg border shadow-lg flex items-center gap-2 text-xs font-medium animate-scaleUp ${
-          toastMessage.type === 'error' 
-            ? 'bg-rose-950/90 text-rose-300 border-rose-800/80' 
-            : 'bg-emerald-950/90 text-emerald-300 border-emerald-800/80'
-        }`}>
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>{toastMessage.text}</span>
+        <div
+          role={toastMessage.type === 'error' ? 'alert' : 'status'}
+          className={`fixed bottom-6 right-6 z-[120] max-w-sm px-3.5 py-2.5 rounded-lg border shadow-2xl flex items-center gap-2 text-xs font-medium animate-scaleUp ${
+            toastMessage.type === 'error'
+              ? 'bg-rose-950/95 text-rose-200 border-rose-500/60'
+              : 'bg-emerald-950/95 text-emerald-200 border-emerald-500/60'
+          }`}
+        >
+          {toastMessage.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span className="break-words">{toastMessage.text}</span>
         </div>
       )}
 
@@ -995,83 +1123,130 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveUpdatePolicy} className="space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] flex items-center justify-between">
-                <span className="text-slate-400">Running App Release</span>
+              <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] flex items-center justify-between gap-2">
+                <span className="text-slate-400">Running App Release (Source of Truth)</span>
                 <span className="font-mono font-bold text-emerald-400">{APP_VERSION_DISPLAY}</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">Latest Version</label>
-                  <input
-                    type="text"
-                    value={policyLatest}
-                    onChange={(e) => setPolicyLatest(e.target.value)}
-                    placeholder={APP_VERSION}
-                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
-                    required
-                  />
+              {savedPolicyMeta?.isStale && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-amber-200 text-[11px] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Saved policy in Firestore currently lists <span className="font-mono font-bold">v{savedPolicyMeta.storedLatest}</span>, which is older than the running release <span className="font-mono font-bold">v{APP_VERSION}</span>. The app treats <span className="font-mono font-bold">v{APP_VERSION}</span> as latest; publishing will sync the stored document.
+                  </span>
                 </div>
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">Recommended Version</label>
-                  <input
-                    type="text"
-                    value={policyRecommended}
-                    onChange={(e) => setPolicyRecommended(e.target.value)}
-                    placeholder={APP_VERSION}
-                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">Min Supported Version</label>
-                  <input
-                    type="text"
-                    value={policyMinimum}
-                    onChange={(e) => setPolicyMinimum(e.target.value)}
-                    placeholder={APP_VERSION}
-                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">MIN_SUPPORTED_BUILD (0 = Off)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={Math.max(999999, APP_BUILD + 1000)}
-                    value={policyMinBuild}
-                    onChange={(e) => setPolicyMinBuild(e.target.value)}
-                    placeholder="0"
-                    className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
-                  />
-                </div>
-              </div>
+              )}
 
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">Bengali Changelog (One line per bullet)</label>
-                <textarea
-                  rows={3}
-                  value={policyChangelogText}
-                  onChange={(e) => setPolicyChangelogText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
-                />
-              </div>
+              {policyError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-[11px] flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span className="break-words">{policyError}</span>
+                </div>
+              )}
 
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1">Maintenance Message (Mandatory Notice)</label>
-                <input
-                  type="text"
-                  value={policyMaintenanceMsg}
-                  onChange={(e) => setPolicyMaintenanceMsg(e.target.value)}
-                  placeholder="নিরাপত্তার জন্য নতুন সংস্করণে আপডেট করা জরুরি।"
-                  className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
-                />
-              </div>
+              {isPolicyLoading && !savedPolicyMeta && !isPolicyDirty ? (
+                <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-400">
+                  <RefreshCw className="w-5 h-5 animate-spin text-amber-400" />
+                  <span>Loading saved policy from Firestore...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        Latest Version <span className="text-[10px] text-emerald-400 font-normal">(Auto-synced)</span>
+                      </label>
+                      <div className="w-full px-3 py-2 rounded-xl bg-[#070E22] border border-[#182C58]/80 text-emerald-300 font-mono flex items-center justify-between">
+                        <span>{APP_VERSION}</span>
+                        <span className="text-[10px] text-slate-500">Build {APP_BUILD}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        Recommended Version <span className="text-[10px] text-emerald-400 font-normal">(Auto-synced)</span>
+                      </label>
+                      <div className="w-full px-3 py-2 rounded-xl bg-[#070E22] border border-[#182C58]/80 text-emerald-300 font-mono flex items-center justify-between">
+                        <span>{APP_VERSION}</span>
+                        <span className="text-[10px] text-slate-500">Build {APP_BUILD}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">Min Supported Version</label>
+                      <input
+                        type="text"
+                        value={policyMinimum}
+                        onChange={(e) => {
+                          setPolicyMinimum(e.target.value);
+                          setIsPolicyDirty(true);
+                          isPolicyDirtyRef.current = true;
+                        }}
+                        placeholder={APP_VERSION}
+                        className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">MIN_SUPPORTED_BUILD (0 = Off)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={Math.max(999999, APP_BUILD + 1000)}
+                        value={policyMinBuild}
+                        onChange={(e) => {
+                          setPolicyMinBuild(e.target.value);
+                          setIsPolicyDirty(true);
+                          isPolicyDirtyRef.current = true;
+                        }}
+                        placeholder="0"
+                        className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-400 font-semibold mb-1">Bengali Changelog (One line per bullet)</label>
+                    <textarea
+                      rows={3}
+                      value={policyChangelogText}
+                      onChange={(e) => {
+                        setPolicyChangelogText(e.target.value);
+                        setIsPolicyDirty(true);
+                        isPolicyDirtyRef.current = true;
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-400 font-semibold mb-1">Maintenance Message (Mandatory Notice)</label>
+                    <input
+                      type="text"
+                      value={policyMaintenanceMsg}
+                      onChange={(e) => {
+                        setPolicyMaintenanceMsg(e.target.value);
+                        setIsPolicyDirty(true);
+                        isPolicyDirtyRef.current = true;
+                      }}
+                      placeholder="নিরাপত্তার জন্য নতুন সংস্করণে আপডেট করা জরুরি।"
+                      className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white focus:outline-none focus:border-amber-500/60"
+                    />
+                  </div>
+
+                  {savedPolicyMeta?.exists && savedPolicyMeta.updatedAt && (
+                    <div className="text-[10.5px] font-mono text-slate-500 flex items-center justify-between gap-2">
+                      <span>Last saved: {new Date(savedPolicyMeta.updatedAt).toLocaleString()}</span>
+                      {savedPolicyMeta.updatedBy && <span className="truncate">{savedPolicyMeta.updatedBy}</span>}
+                    </div>
+                  )}
+                </>
+              )}
 
               <div className="p-3 rounded-xl bg-[#090F24] border border-[#182C58] text-[11px] text-slate-400 space-y-1">
                 <div>• <strong className="text-slate-200">PATCH:</strong> silent background update, applied on next launch</div>
-                <div>• <strong className="text-amber-300">MINOR / MAJOR:</strong> dismissible update prompt shown once with release note</div>
+                <div>• <strong className="text-amber-300">MINOR / MAJOR:</strong> non-blocking update prompt with release note</div>
                 <div>• <strong className="text-rose-300">Mandatory:</strong> only when installed build &lt; MIN_SUPPORTED_BUILD (default 0 = off)</div>
               </div>
 
@@ -1079,17 +1254,21 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveModal(null)}
-                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-white transition-colors"
+                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-white transition-colors cursor-pointer"
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingPolicy}
+                  disabled={isSavingPolicy || (isPolicyLoading && !savedPolicyMeta)}
                   className="px-5 py-2 rounded-xl font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 transition-all shadow-md shadow-amber-500/20 flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isSavingPolicy ? 'Publishing...' : 'Publish Update Policy'}</span>
+                  {isSavingPolicy ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSavingPolicy ? 'সংরক্ষণ হচ্ছে...' : 'Publish Update Policy'}</span>
                 </button>
               </div>
             </form>
