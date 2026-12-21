@@ -2,6 +2,13 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.6.0] (Build 12) — 2026-12-21 · MINOR
+- Replaced all hardcoded fake partner deals, promo codes, CEO quotes, fake countdown timers, and inflated savings totals with a real database-driven Deals & Offers page (`MemberDealsView`). When zero sponsor campaigns are active, only T.U.T.'s own real offer (`T.U.T. অফার`) and the `/advertise` banner are shown.
+- Added single-source admin-editable Sponsorship Packages (`Listing` ৳19/৳39, `Banner` ৳29/৳59, `Banner + Popup` ৳49/৳99, 7 days, auto-switching after 10 founding sponsors) stored in `sponsorship_config/default`.
+- Added public unauthenticated Bangla-first `/advertise` sponsor application page with compressed logo/banner upload, admin-configured bKash/Nagad numbers (or WhatsApp fallback when unset), and payment TrxID submission.
+- Upgraded Admin Ad Control with Applications queue (4-point Halal & Safety checklist, approve/reject with reasons, 4-digit PIN generation + WhatsApp share), separate Sponsorship Income Ledger (isolated from Reserve/deposits, printable receipt modal, manual coupon lookup/redeem), Packages editor, `Reset Stats` button, and typed `DELETE ALL` Clear All confirmation.
+- Added unique per-member per-campaign coupon claiming (`My Coupons` with `Active`/`Used`/`Expired`), public PIN-protected `/verify-coupon` redemption endpoint, honest once-per-day per-member impression tracking, and strict max once/day popup rules (removed `Every Session` option, never shown during payment/checkout).
+
 ## [1.5.0] (Build 11) — 2026-12-21 · MINOR
 - Redesigned Profile page with a smooth animated two-tab segmented bar (`Profile` / `App Settings`) with a sliding gold pill and session-only tab memory.
 - Added instant `English` / `বাংলা` language switching (Navigation, Home, Profile, App Settings) persisted to Firestore & `localStorage`, with English digits for money amounts (`৳500`) and synced AI support language.

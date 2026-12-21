@@ -77,6 +77,17 @@ import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { APP_VERSION_DISPLAY } from './config/appVersion';
 import { reportMemberAppVersionIfNeeded } from './utils/memberVersionTracker';
 import { useAppPreferences } from './contexts/AppPreferencesContext';
+import {
+  getDhakaDateKey,
+  isCampaignLiveNow,
+  isPopupEligibleCampaign,
+  shouldShowEntrancePopupNow
+} from './utils/sponsorshipEngine';
+import {
+  recordHonestCampaignClick,
+  recordHonestDailyImpression
+} from './services/sponsorshipService';
+import type { SponsorPackageId, SponsorPaymentStatus } from './types/sponsorship';
 
 const CARD_PAYMENT_SYSTEM_ENABLED = false;
 import {
@@ -915,11 +926,23 @@ export interface SponsorshipCampaign {
   id: string;
   companyName: string;
   dealValue: number;
+  paidAmount?: number;
+  dueAmount?: number;
+  paymentStatus?: SponsorPaymentStatus;
+  paymentMethod?: string;
+  senderNumber?: string;
+  trxId?: string;
+  receiptNo?: string;
+  packageId?: SponsorPackageId;
+  applicationId?: string;
   status: 'active' | 'paused' | 'completed';
   campaignType: 'Premium Partner' | 'Strategic Collab' | 'Community Sponsor';
   promotionText: string;
+  offerTerms?: string;
   impressions: number;
   clicks?: number;
+  claimsCount?: number;
+  redeemedCount?: number;
   startDate: string;
   endDate: string;
   logoUrl?: string;
@@ -932,12 +955,13 @@ export interface SponsorshipCampaign {
   targetAudience?: 'all' | 'standard' | 'bronze' | 'silver' | 'gold' | 'active_borrowers' | 'depositors';
   priority?: number;
   isPinned?: boolean;
-  category?: 'Fintech' | 'Shopping' | 'Food' | 'Mobility' | 'Telecom' | 'General';
+  category?: string;
   discountBadge?: string;
   ctaLabel?: string;
   accentColor?: string;
   maxImpressions?: number;
   frequencyCapHours?: number;
+  isSponsored?: boolean;
   updatedAt?: string;
   createdBy?: string;
 }
@@ -1951,16 +1975,12 @@ export default function App() {
       });
     });
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getDhakaDateKey();
 
     return Array.from(mergedMap.values())
       .filter(s => {
-        if (s.status === 'completed') return false;
         if (localDeletedSponsors.includes(s.id)) return false;
-        if (s.startDate && s.startDate.length === 10 && s.startDate > todayStr) return false;
-        if (s.endDate && s.endDate.length === 10 && s.endDate < todayStr) return false;
-        if (s.maxImpressions && s.maxImpressions > 0 && (s.impressions || 0) >= s.maxImpressions) return false;
-        return true;
+        return isCampaignLiveNow(s, todayStr);
       })
       .sort((a, b) => {
         if (Boolean(b.isPinned) !== Boolean(a.isPinned)) return b.isPinned ? 1 : -1;
@@ -1968,10 +1988,8 @@ export default function App() {
       });
   }, [sponsorships, localSponsorChanges, localDeletedSponsors]);
 
-  // Master Financial Computations (Recomputed automatically when state shifts)
-  const sponsorProfit = useMemo(() => {
-    return activeSponsorships.reduce((sum, s) => sum + (s.dealValue || 0), 0);
-  }, [activeSponsorships]);
+  // Sponsorship income is strictly tracked in the separate sponsorship_ledger collection — NEVER mixed with member Reserve/deposits.
+  const sponsorProfit = 0;
 
   const totalLent = useMemo(() => {
     return allUsers.reduce((sum, u) => sum + (u.totalLoan || 0), 0);
@@ -4597,30 +4615,41 @@ export default function App() {
     return unsubAdSettings;
   }, []);
 
-  // Real-time Trigger for Entrance Dashboard Advertisement Popup (Honors Placement, Audience, Cooldown & Priority)
+  // Entrance Dashboard Advertisement Popup — STRICT rules:
+  // 1) Only Banner + Popup package (or explicit entrance_popup placement)
+  // 2) Maximum once per Dhaka calendar day per member (min 24h cooldown)
+  // 3) Never shown during payment/checkout flows
+  // 4) Respects entrancePopupEnabled toggle & records honest daily impression once
   useEffect(() => {
     if (!profile || profile.status !== 'approved' || hasAdBeenShown || activeSponsorships.length === 0) return;
-    if (!adSettings.entrancePopupEnabled) return;
 
-    const cooldownHours = adSettings.globalCooldownHours ?? 12;
-    if (cooldownHours > 0) {
-      try {
-        const lastShown = Number(localStorage.getItem('tut_ad_last_shown_at') || '0');
-        if (lastShown > 0 && Date.now() - lastShown < cooldownHours * 3600 * 1000) {
-          return;
-        }
-      } catch {}
-    }
+    const uid = profile.uid;
+    const todayKey = getDhakaDateKey();
+    const lastDateStorageKey = `tut_ad_last_shown_date_${uid}`;
+    const lastTsStorageKey = `tut_ad_last_shown_at_${uid}`;
+    let lastDateKey: string | null = null;
+    let lastTsMs = 0;
+    try {
+      lastDateKey = localStorage.getItem(lastDateStorageKey);
+      lastTsMs = Number(localStorage.getItem(lastTsStorageKey) || '0');
+    } catch {}
+
+    const canShow = shouldShowEntrancePopupNow({
+      enabled: adSettings.entrancePopupEnabled,
+      isPaymentOrCheckoutOpen: Boolean(activeTransactionView || tutCheckoutRequest),
+      lastShownDateKey: lastDateKey,
+      lastShownTimestampMs: lastTsMs,
+      cooldownHours: adSettings.globalCooldownHours ?? 24,
+      todayDateKey: todayKey
+    });
+    if (!canShow) return;
 
     const memberTier = (profile.subscriptionTier || 'standard').toLowerCase();
     const hasDebt = (profile.remainingDebt || 0) > 0;
     const hasDeposit = (profile.totalDeposit || 0) > 0;
 
     const eligibleList = activeSponsorships.filter(s => {
-      if (s.status !== 'active') return false;
-      const placement = s.placement || 'all';
-      if (placement !== 'all' && placement !== 'entrance_popup') return false;
-      if (s.maxImpressions && s.maxImpressions > 0 && (s.impressions || 0) >= s.maxImpressions) return false;
+      if (!isPopupEligibleCampaign(s, todayKey)) return false;
 
       const audience = s.targetAudience || 'all';
       if (audience === 'all') return true;
@@ -4630,7 +4659,6 @@ export default function App() {
     });
 
     if (eligibleList.length > 0) {
-      // Top pinned/priority campaigns get picked cleanly
       const sorted = [...eligibleList].sort((a, b) => {
         if (Boolean(b.isPinned) !== Boolean(a.isPinned)) return b.isPinned ? 1 : -1;
         return (b.priority || 0) - (a.priority || 0);
@@ -4639,29 +4667,17 @@ export default function App() {
       setActiveEntranceAd(chosenCampaign);
       setHasAdBeenShown(true);
       try {
-        localStorage.setItem('tut_ad_last_shown_at', String(Date.now()));
+        localStorage.setItem(lastDateStorageKey, todayKey);
+        localStorage.setItem(lastTsStorageKey, String(Date.now()));
       } catch {}
 
-      const chosenId = chosenCampaign.id;
-      if (!incrementedSponsorsRef.current.has(chosenId)) {
-        incrementedSponsorsRef.current.add(chosenId);
-        incrementAdImpression(chosenId);
-      }
-    }
-  }, [profile, activeSponsorships, hasAdBeenShown, adSettings]);
-
-  // Real-time Impression tracker for dashboard active collaborations displayed as cards
-  useEffect(() => {
-    if (profile && profile.status === 'approved' && activeSponsorships.length > 0) {
-      const activeList = activeSponsorships.filter(s => s.status === 'active');
-      activeList.forEach(s => {
-        if (!incrementedSponsorsRef.current.has(s.id)) {
-          incrementedSponsorsRef.current.add(s.id);
-          incrementAdImpression(s.id);
-        }
+      void recordHonestDailyImpression({
+        db,
+        campaign: chosenCampaign,
+        userId: uid
       });
     }
-  }, [profile, activeSponsorships]);
+  }, [profile, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest]);
 
   // Real-time Authority Capital Listener
   useEffect(() => {
@@ -5013,28 +5029,9 @@ export default function App() {
 
   const handleAdClick = async (rawId: string) => {
     const id = rawId.startsWith('sponsor-') ? rawId.slice(8) : rawId;
-    try {
-      // Instantly update local state for real-time visual responsiveness
-      setLocalSponsorChanges(prev => {
-        const existing = prev.find(item => item.id === id) || sponsorships.find(s => s.id === id) || DEFAULT_SPONSORSHIPS.find(s => s.id === id);
-        if (!existing) return prev;
-        const updated = {
-          ...existing,
-          clicks: (existing.clicks || 0) + 1
-        };
-        return [...prev.filter(item => item.id !== id), updated];
-      });
-
-      const existingDoc = sponsorships.find(s => s.id === id);
-      if (existingDoc) {
-        const docRef = doc(db, 'sponsorships', id);
-        await updateDoc(docRef, {
-          clicks: increment(1)
-        });
-      }
-    } catch (err) {
-      console.error("Ad click increment failed in background:", err);
-    }
+    const existingDoc = sponsorships.find(s => s.id === id);
+    if (!existingDoc || !isCampaignLiveNow(existingDoc)) return;
+    await recordHonestCampaignClick(db, existingDoc);
   };
 
   const handleAddSponsorship = async (e: React.FormEvent) => {
@@ -10708,7 +10705,7 @@ export default function App() {
       >
         <div className="space-y-4">
           <p className="text-xs text-blue-400/70 font-bold uppercase tracking-wider leading-relaxed">
-            This pool is the seed capital of the T.U.T. Private Authority. Loan distribution capacity is computed directly against this investment base + sponsorship profits.
+            This pool is the seed capital of the T.U.T. Private Authority. Sponsorship income is tracked separately and never mixed with member Reserve or deposits.
           </p>
           <div className="space-y-2">
             <Input 

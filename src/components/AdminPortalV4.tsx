@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
+  collection,
   doc, 
   updateDoc, 
   setDoc,
@@ -151,7 +152,24 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     return sponsorships.filter(s => s.id !== 'config_seeded' && !legacyIds.has(s.id));
   }, [sponsorships]);
 
-  const activeAdsCount = useMemo(() => liveCampaigns.filter(c => c.status === 'active').length, [liveCampaigns]);
+  const [pendingSponsorAppsCount, setPendingSponsorAppsCount] = useState(0);
+
+  useEffect(() => {
+    const unsubSponsorApps = onSnapshot(
+      collection(db, 'sponsorship_applications'),
+      (snap) => {
+        const pending = snap.docs.filter((d) => (d.data() as any)?.status === 'pending').length;
+        setPendingSponsorAppsCount(pending);
+      },
+      () => {}
+    );
+    return () => unsubSponsorApps();
+  }, [db]);
+
+  const activeAdsCount = useMemo(
+    () => pendingSponsorAppsCount + liveCampaigns.filter(c => c.status === 'active').length,
+    [liveCampaigns, pendingSponsorAppsCount]
+  );
 
   // -------------------------------------------------------------
   // Calculate Member Metrics for Queue

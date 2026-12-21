@@ -1,7 +1,7 @@
 {
-  "version": "1.5.0",
-  "build": 11,
+  "version": "1.6.0",
+  "build": 12,
   "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Redesigned Profile with smooth two-tab Profile / App Settings bar, instant English / Bangla language switch (nav, Home, Profile, App Settings), Navy Gold & Pure Black whole-app themes, real App Update status with Bangla changelog & Auto Update toggle, truthful KYC/membership display, and admin-only Update Management."
+  "whatsNew": "Complete real Sponsorship & Deals system: removed all fake partner offers/promo codes/countdowns, added public /advertise application page with admin-editable Founding/Regular packages (৳19/৳29/৳49), Halal & Safety approval workflow, 4-digit PIN coupon verification (/verify-coupon), My Coupons, honest daily impression tracking, separate sponsorship income ledger, and max once/day popup rules."
 }

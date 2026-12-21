@@ -16,6 +16,7 @@ import embeddedFirebaseConfig from "../firebase-applet-config.json";
 import { mountContributionRoutes } from "./contributionRoutes";
 import { mountSavingsRoutes } from "./savingsRoutes";
 import { mountPromoRoutes } from "./promoRoutes";
+import { mountSponsorshipRoutes } from "./sponsorshipRoutes";
 import { sendNotification as sendWebPushNotification, type PushSubscription as WebPushSubscription } from "web-push";
 
 dotenv.config();
@@ -2488,6 +2489,13 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
     extractPushSubscriptions,
     readFirestoreDocWithUserToken,
     checkRateLimit: checkGatewayRateLimit
+  });
+
+  mountSponsorshipRoutes({
+    app,
+    safeAsync,
+    firebaseConfig: FIREBASE_PUBLIC_CONFIG,
+    checkRateLimit: (key, maxRequests) => checkGatewayRateLimit(key, maxRequests)
   });
 
   // Guard unmatched /api/* endpoints from returning SPA HTML

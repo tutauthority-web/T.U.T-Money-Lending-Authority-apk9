@@ -1,0 +1,419 @@
+import React, { useMemo, useState } from 'react';
+import { Firestore } from 'firebase/firestore';
+import {
+  Banknote,
+  Receipt,
+  Search,
+  CheckCircle2,
+  KeyRound,
+  RefreshCw,
+  Ticket,
+  X,
+  Loader2,
+  ShieldCheck
+} from 'lucide-react';
+import type {
+  LiveSponsoredCampaign,
+  SponsorCouponDoc,
+  SponsorLedgerEntryDoc,
+  SponsorPinDoc
+} from '../../../types/sponsorship';
+import {
+  adminLookupCouponByCode,
+  adminRedeemCoupon,
+  ensureSponsorPinDoc,
+  regenerateSponsorPin
+} from '../../../services/sponsorshipService';
+
+interface AdminSponsorLedgerTabProps {
+  db: Firestore;
+  ledgerEntries: SponsorLedgerEntryDoc[];
+  campaigns: LiveSponsoredCampaign[];
+  adminEmail: string;
+  logAuditEvent: (action: string, details: string, severity?: 'info' | 'warning' | 'critical') => Promise<void>;
+  addToast: (title: string, body: string, type?: 'info' | 'success' | 'warning') => void;
+}
+
+export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
+  db,
+  ledgerEntries,
+  campaigns,
+  adminEmail,
+  logAuditEvent,
+  addToast
+}) => {
+  const [receiptModal, setReceiptModal] = useState<SponsorLedgerEntryDoc | null>(null);
+  const [pinModal, setPinModal] = useState<SponsorPinDoc | null>(null);
+  const [loadingPinId, setLoadingPinId] = useState<string | null>(null);
+
+  // Manual coupon lookup & redeem
+  const [couponQuery, setCouponQuery] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
+  const [foundCoupon, setFoundCoupon] = useState<SponsorCouponDoc | null>(null);
+  const [lookupError, setLookupError] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
+
+  const summary = useMemo(() => {
+    const totalIncome = ledgerEntries.reduce((s, e) => s + (Number(e.paidAmount) || 0), 0);
+    const totalDue = ledgerEntries.reduce((s, e) => s + (Number(e.dueAmount) || 0), 0);
+    const activeSponsors = campaigns.filter((c) => c.status === 'active').length;
+    const totalClaims = campaigns.reduce((s, c) => s + (Number(c.claimsCount) || 0), 0);
+    const totalRedeemed = campaigns.reduce((s, c) => s + (Number(c.redeemedCount) || 0), 0);
+    return { totalIncome, totalDue, activeSponsors, totalClaims, totalRedeemed };
+  }, [ledgerEntries, campaigns]);
+
+  const sortedLedger = useMemo(
+    () =>
+      [...ledgerEntries].sort((a, b) =>
+        String(b.recordedAt || '').localeCompare(String(a.recordedAt || ''))
+      ),
+    [ledgerEntries]
+  );
+
+  const handleOpenPin = async (campaignId: string, businessName: string) => {
+    setLoadingPinId(campaignId);
+    try {
+      const docData = await ensureSponsorPinDoc(db, campaignId, businessName);
+      setPinModal(docData);
+    } catch (err: any) {
+      addToast('PIN Error', err?.message || 'Could not load sponsor PIN.', 'warning');
+    } finally {
+      setLoadingPinId(null);
+    }
+  };
+
+  const handleRegeneratePin = async () => {
+    if (!pinModal) return;
+    setLoadingPinId(pinModal.campaignId);
+    try {
+      const fresh = await regenerateSponsorPin(db, pinModal.campaignId, pinModal.businessName);
+      setPinModal(fresh);
+      await logAuditEvent(
+        'SPONSOR_PIN_REGENERATED',
+        `Regenerated coupon PIN for ${pinModal.businessName} (${pinModal.campaignId})`,
+        'warning'
+      );
+      addToast('PIN Updated', `New 4-digit PIN issued for ${pinModal.businessName}.`, 'success');
+    } catch (err: any) {
+      addToast('Failed', err?.message || 'Could not regenerate PIN.', 'warning');
+    } finally {
+      setLoadingPinId(null);
+    }
+  };
+
+  const handleLookupCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLookupError('');
+    setFoundCoupon(null);
+    setLookingUp(true);
+    try {
+      const res = await adminLookupCouponByCode(db, couponQuery);
+      if (!res) {
+        setLookupError('No coupon found matching that code.');
+      } else {
+        setFoundCoupon(res);
+      }
+    } catch (err: any) {
+      setLookupError(err?.message || 'Lookup failed.');
+    } finally {
+      setLookingUp(false);
+    }
+  };
+
+  const handleManualRedeem = async () => {
+    if (!foundCoupon || redeeming) return;
+    setRedeeming(true);
+    try {
+      const updated = await adminRedeemCoupon(db, foundCoupon, adminEmail);
+      setFoundCoupon(updated);
+      await logAuditEvent(
+        'SPONSOR_COUPON_REDEEMED',
+        `Admin manually redeemed coupon ${foundCoupon.code} for ${foundCoupon.businessName}`,
+        'info'
+      );
+      addToast('Coupon Redeemed', `${foundCoupon.code} marked as Used.`, 'success');
+    } catch (err: any) {
+      addToast('Redeem Failed', err?.message || 'Could not redeem coupon.', 'warning');
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+        <ShieldCheck className="w-4 h-4 shrink-0 text-amber-400" />
+        <span>
+          Separate Sponsorship Income Ledger — completely isolated from member Reserve Pool and deposits.
+        </span>
+      </div>
+
+      {/* Summary KPIs */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {[
+          { label: 'Total Income', value: `৳${summary.totalIncome.toLocaleString()}`, tone: 'text-emerald-300' },
+          { label: 'Active Sponsors', value: String(summary.activeSponsors), tone: 'text-amber-300' },
+          { label: 'Claims', value: String(summary.totalClaims), tone: 'text-blue-300' },
+          { label: 'Redeemed', value: String(summary.totalRedeemed), tone: 'text-purple-300' },
+          { label: 'Due Amount', value: `৳${summary.totalDue.toLocaleString()}`, tone: 'text-rose-300' }
+        ].map((kpi) => (
+          <div key={kpi.label} className="rounded-2xl bg-[#0B1326] border border-white/10 p-3.5">
+            <div className="text-[11px] font-semibold text-slate-400">{kpi.label}</div>
+            <div className={`text-xl font-black font-mono mt-1 ${kpi.tone}`}>{kpi.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Manual Coupon Lookup & Redeem */}
+      <div className="rounded-2xl bg-[#0B1326] border border-white/10 p-4 space-y-3">
+        <div className="text-xs font-black text-white flex items-center gap-2">
+          <Ticket className="w-4 h-4 text-amber-400" />
+          Manual Coupon Lookup & Redeem
+        </div>
+        <form onSubmit={handleLookupCoupon} className="flex flex-wrap gap-2">
+          <input
+            value={couponQuery}
+            onChange={(e) => setCouponQuery(e.target.value.toUpperCase())}
+            placeholder="Enter coupon code (e.g. TUT-XXXX-XXXXXX)"
+            className="flex-1 min-w-[200px] rounded-xl bg-[#070D19] border border-white/15 px-3 py-2 text-xs font-mono uppercase text-white focus:outline-none focus:border-amber-400"
+          />
+          <button
+            type="submit"
+            disabled={lookingUp}
+            className="px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-xs cursor-pointer inline-flex items-center gap-1.5"
+          >
+            {lookingUp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+            Lookup
+          </button>
+        </form>
+        {lookupError && <div className="text-xs text-rose-300">{lookupError}</div>}
+        {foundCoupon && (
+          <div className="rounded-xl bg-[#070D19] border border-white/10 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5">
+              <div className="font-mono font-black text-amber-300">{foundCoupon.code}</div>
+              <div className="text-white font-bold">
+                {foundCoupon.businessName} — {foundCoupon.offerHeadline}
+              </div>
+              <div className="text-slate-400">
+                Member: {foundCoupon.memberName || foundCoupon.userId} · Exp: {foundCoupon.expiryDate} · Status:{' '}
+                <strong className="uppercase">{foundCoupon.status}</strong>
+              </div>
+            </div>
+            {foundCoupon.status === 'active' ? (
+              <button
+                type="button"
+                disabled={redeeming}
+                onClick={handleManualRedeem}
+                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer inline-flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {redeeming ? 'Redeeming...' : 'Mark Redeemed'}
+              </button>
+            ) : (
+              <span className="px-2.5 py-1 rounded bg-white/5 text-slate-400 font-bold uppercase text-[10px]">
+                {foundCoupon.status}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Ledger Table */}
+      <div className="rounded-2xl bg-[#0B1326] border border-white/10 overflow-hidden">
+        <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2 text-xs font-black text-white">
+          <Banknote className="w-4 h-4 text-emerald-400" />
+          Sponsorship Payment Ledger ({sortedLedger.length})
+        </div>
+        {sortedLedger.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400">
+            No sponsorship payments recorded yet. Approve a sponsor application to populate this ledger.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#070D19] text-slate-400 uppercase text-[10px]">
+                <tr>
+                  <th className="px-4 py-2.5">Receipt</th>
+                  <th className="px-4 py-2.5">Business</th>
+                  <th className="px-4 py-2.5">Package</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Paid / Due</th>
+                  <th className="px-4 py-2.5">Method / TrxID</th>
+                  <th className="px-4 py-2.5">Dates</th>
+                  <th className="px-4 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {sortedLedger.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-white/[0.02]">
+                    <td className="px-4 py-3 font-mono text-amber-300">{entry.receiptNo}</td>
+                    <td className="px-4 py-3 font-bold text-white">{entry.businessName}</td>
+                    <td className="px-4 py-3 text-slate-300">{entry.packageName}</td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                          entry.paymentStatus === 'paid'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                            : entry.paymentStatus === 'partial'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                        }`}
+                      >
+                        {entry.paymentStatus}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-mono">
+                      <span className="text-emerald-300">৳{entry.paidAmount}</span>
+                      {entry.dueAmount > 0 && (
+                        <span className="text-rose-300"> / ৳{entry.dueAmount} due</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
+                      {entry.paymentMethod}
+                      {entry.trxId ? ` · ${entry.trxId}` : ''}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400">
+                      {entry.startDate} → {entry.endDate}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPin(entry.campaignId, entry.businessName)}
+                        disabled={loadingPinId === entry.campaignId}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3 h-3" /> PIN
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReceiptModal(entry)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Receipt className="w-3 h-3" /> Receipt
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Receipt Modal */}
+      {receiptModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white text-slate-950 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                  T.U.T. Sponsorship Income Receipt
+                </div>
+                <div className="text-base font-black text-slate-950">{receiptModal.businessName}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptModal(null)}
+                className="text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Receipt No</span>
+                <span className="font-mono font-bold">{receiptModal.receiptNo}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Package</span>
+                <span className="font-bold">{receiptModal.packageName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Campaign Dates</span>
+                <span className="font-mono">
+                  {receiptModal.startDate} to {receiptModal.endDate}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Payment Method</span>
+                <span className="font-bold">{receiptModal.paymentMethod}</span>
+              </div>
+              {receiptModal.trxId && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">TrxID</span>
+                  <span className="font-mono font-bold">{receiptModal.trxId}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-slate-200 pt-2">
+                <span className="font-bold">Paid Amount</span>
+                <span className="font-mono font-black text-emerald-700 text-sm">
+                  ৳{receiptModal.paidAmount}
+                </span>
+              </div>
+              {receiptModal.dueAmount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Due Amount</span>
+                  <span className="font-mono font-bold text-rose-600">৳{receiptModal.dueAmount}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-slate-500">Recorded At</span>
+                <span className="font-mono text-[11px]">
+                  {new Date(receiptModal.recordedAt).toLocaleString('en-GB')}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              >
+                Print
+              </button>
+              <button
+                type="button"
+                onClick={() => setReceiptModal(null)}
+                className="px-4 py-2 rounded-lg bg-slate-200 text-slate-900 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sponsor PIN Viewer Modal */}
+      {pinModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0B1326] border border-amber-500/35 rounded-2xl max-w-sm w-full p-5 space-y-4 text-center shadow-2xl">
+            <h3 className="text-sm font-black text-white">{pinModal.businessName} — Sponsor PIN</h3>
+            <div className="text-3xl font-mono font-black tracking-[0.3em] text-amber-300 bg-slate-950 rounded-xl py-4 border border-white/10">
+              {pinModal.pin}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Keep private — share only with the sponsor owner via WhatsApp for /verify-coupon.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleRegeneratePin}
+                disabled={loadingPinId === pinModal.campaignId}
+                className="flex-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Regenerate
+              </button>
+              <button
+                type="button"
+                onClick={() => setPinModal(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

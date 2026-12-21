@@ -1,7 +1,9 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Firestore,
+  collection,
   doc,
+  onSnapshot,
   setDoc,
   updateDoc,
   deleteDoc
@@ -43,6 +45,21 @@ import {
   AdTargetAudience,
   AdCategory
 } from './types';
+import type {
+  SponsorshipApplicationDoc,
+  SponsorLedgerEntryDoc,
+  SponsorshipConfigDoc
+} from '../../types/sponsorship';
+import {
+  DEFAULT_SPONSORSHIP_CONFIG,
+  SPONSOR_CATEGORIES,
+  mergeSponsorshipConfig,
+  normalizeSponsorCategory
+} from '../../utils/sponsorshipEngine';
+import { resetCampaignStatsToZero } from '../../services/sponsorshipService';
+import { AdminSponsorApplicationsTab } from './sponsorship/AdminSponsorApplicationsTab';
+import { AdminSponsorLedgerTab } from './sponsorship/AdminSponsorLedgerTab';
+import { AdminSponsorPackagesTab } from './sponsorship/AdminSponsorPackagesTab';
 
 interface AdminAdsViewProps {
   db: Firestore;
@@ -54,10 +71,10 @@ interface AdminAdsViewProps {
 }
 
 const ACCENT_PRESETS = [
-  { label: 'bKash Magenta', hex: '#E2136E' },
+  { label: 'Rose Magenta', hex: '#E11D48' },
   { label: 'Sovereign Gold', hex: '#D97706' },
   { label: 'Emerald Vault', hex: '#10B981' },
-  { label: 'Nagad Flame', hex: '#F6921E' },
+  { label: 'Amber Flame', hex: '#F59E0B' },
   { label: 'Cobalt Trust', hex: '#2563EB' },
   { label: 'Slate Carbon', hex: '#475569' }
 ];
@@ -80,7 +97,7 @@ const AUDIENCE_LABELS: Record<AdTargetAudience, string> = {
   depositors: 'Vault Depositors'
 };
 
-const CATEGORIES: AdCategory[] = ['Fintech', 'Shopping', 'Food', 'Mobility', 'Telecom', 'General'];
+const CATEGORIES: AdCategory[] = [...SPONSOR_CATEGORIES];
 
 async function compressImageToDataUrl(file: File, maxDim: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -144,31 +161,79 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const [previewCampaign, setPreviewCampaign] = useState<SponsorshipCampaign | null>(null);
   const [previewMode, setPreviewMode] = useState<'card' | 'popup'>('popup');
 
+  // Sub-tabs for upgraded Sponsorship & Deals Control
+  const [activeSubTab, setActiveSubTab] = useState<'campaigns' | 'applications' | 'ledger' | 'packages'>('campaigns');
+  const [applications, setApplications] = useState<SponsorshipApplicationDoc[]>([]);
+  const [ledgerEntries, setLedgerEntries] = useState<SponsorLedgerEntryDoc[]>([]);
+  const [sponsorConfig, setSponsorConfig] = useState<SponsorshipConfigDoc>(DEFAULT_SPONSORSHIP_CONFIG);
+  const [clearAllConfirmText, setClearAllConfirmText] = useState('');
+  const [isResettingStats, setIsResettingStats] = useState(false);
+
+  useEffect(() => {
+    const unsubApps = onSnapshot(
+      collection(db, 'sponsorship_applications'),
+      (snap) => {
+        setApplications(
+          snap.docs.map((d) => ({ ...(d.data() as SponsorshipApplicationDoc), id: d.id }))
+        );
+      },
+      (err) => console.warn('Could not listen to sponsorship_applications:', err)
+    );
+    const unsubLedger = onSnapshot(
+      collection(db, 'sponsorship_ledger'),
+      (snap) => {
+        setLedgerEntries(
+          snap.docs.map((d) => ({ ...(d.data() as SponsorLedgerEntryDoc), id: d.id }))
+        );
+      },
+      (err) => console.warn('Could not listen to sponsorship_ledger:', err)
+    );
+    const unsubCfg = onSnapshot(
+      doc(db, 'sponsorship_config', 'default'),
+      (snap) => {
+        if (snap.exists()) {
+          setSponsorConfig(mergeSponsorshipConfig(snap.data() as Partial<SponsorshipConfigDoc>));
+        }
+      },
+      (err) => console.warn('Could not listen to sponsorship_config/default:', err)
+    );
+    return () => {
+      unsubApps();
+      unsubLedger();
+      unsubCfg();
+    };
+  }, [db]);
+
+  const pendingAppsCount = useMemo(
+    () => applications.filter((a) => a.status === 'pending').length,
+    [applications]
+  );
+
   // Guarded delete states
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
   const [isClearingAll, setIsClearingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Form states
+  // Form states (no fake 50000 default)
   const [companyName, setCompanyName] = useState('');
-  const [dealValue, setDealValue] = useState('50000');
-  const [campaignType, setCampaignType] = useState<'Premium Partner' | 'Strategic Collab' | 'Community Sponsor'>('Premium Partner');
+  const [dealValue, setDealValue] = useState('0');
+  const [campaignType, setCampaignType] = useState<'Premium Partner' | 'Strategic Collab' | 'Community Sponsor'>('Community Sponsor');
   const [status, setStatus] = useState<'active' | 'paused' | 'completed'>('active');
   const [promotionText, setPromotionText] = useState('');
-  const [placement, setPlacement] = useState<AdPlacement>('all');
+  const [placement, setPlacement] = useState<AdPlacement>('partner_grid');
   const [targetAudience, setTargetAudience] = useState<AdTargetAudience>('all');
-  const [category, setCategory] = useState<AdCategory>('Fintech');
-  const [priority, setPriority] = useState<number>(7);
+  const [category, setCategory] = useState<AdCategory>('Coaching');
+  const [priority, setPriority] = useState<number>(5);
   const [isPinned, setIsPinned] = useState<boolean>(false);
-  const [discountBadge, setDiscountBadge] = useState('EXCLUSIVE');
-  const [ctaLabel, setCtaLabel] = useState('Claim Offer');
+  const [discountBadge, setDiscountBadge] = useState('');
+  const [ctaLabel, setCtaLabel] = useState('Claim Coupon');
   const [specialOffer, setSpecialOffer] = useState('');
   const [accentColor, setAccentColor] = useState('#D97706');
   const [startDate, setStartDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
-  const [endDate, setEndDate] = useState(() => format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
+  const [endDate, setEndDate] = useState(() => format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
   const [maxImpressions, setMaxImpressions] = useState('0');
-  const [frequencyCapHours, setFrequencyCapHours] = useState('12');
+  const [frequencyCapHours, setFrequencyCapHours] = useState('24');
   const [logoUrl, setLogoUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
@@ -249,23 +314,23 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const openCreateStudio = () => {
     setEditingId(null);
     setCompanyName('');
-    setDealValue('50000');
-    setCampaignType('Premium Partner');
+    setDealValue('0');
+    setCampaignType('Community Sponsor');
     setStatus('active');
     setPromotionText('');
-    setPlacement('all');
+    setPlacement('partner_grid');
     setTargetAudience('all');
-    setCategory('Fintech');
-    setPriority(8);
+    setCategory('Coaching');
+    setPriority(5);
     setIsPinned(false);
-    setDiscountBadge('EXCLUSIVE');
-    setCtaLabel('Claim Offer');
+    setDiscountBadge('');
+    setCtaLabel('Claim Coupon');
     setSpecialOffer('');
     setAccentColor('#D97706');
     setStartDate(format(new Date(), 'yyyy-MM-dd'));
-    setEndDate(format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
+    setEndDate(format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
     setMaxImpressions('0');
-    setFrequencyCapHours('12');
+    setFrequencyCapHours('24');
     setLogoUrl('');
     setImageUrl('');
     setVideoUrl('');
@@ -278,22 +343,22 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
     setEditingId(c.id);
     setCompanyName(c.companyName || '');
     setDealValue(String(c.dealValue ?? 0));
-    setCampaignType(c.campaignType || 'Premium Partner');
+    setCampaignType(c.campaignType || 'Community Sponsor');
     setStatus(c.status || 'active');
     setPromotionText(c.promotionText || '');
-    setPlacement(c.placement || 'all');
+    setPlacement(c.placement || 'partner_grid');
     setTargetAudience(c.targetAudience || 'all');
-    setCategory(c.category || 'Fintech');
+    setCategory(normalizeSponsorCategory(c.category));
     setPriority(c.priority ?? 5);
     setIsPinned(!!c.isPinned);
-    setDiscountBadge(c.discountBadge || 'EXCLUSIVE');
-    setCtaLabel(c.ctaLabel || 'Claim Offer');
+    setDiscountBadge(c.discountBadge || '');
+    setCtaLabel(c.ctaLabel || 'Claim Coupon');
     setSpecialOffer(c.specialOffer || '');
     setAccentColor(c.accentColor || '#D97706');
     setStartDate(c.startDate || format(new Date(), 'yyyy-MM-dd'));
-    setEndDate(c.endDate || format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
+    setEndDate(c.endDate || format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
     setMaxImpressions(String(c.maxImpressions ?? 0));
-    setFrequencyCapHours(String(c.frequencyCapHours ?? 12));
+    setFrequencyCapHours(String(Math.max(24, Number(c.frequencyCapHours) || 24)));
     setLogoUrl(c.logoUrl || '');
     setImageUrl(c.imageUrl || '');
     setVideoUrl(c.videoUrl || '');
@@ -323,17 +388,17 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         impressions: existing ? (Number(existing.impressions) || 0) : 0,
         clicks: existing ? (Number(existing.clicks) || 0) : 0,
         startDate: startDate || format(new Date(), 'yyyy-MM-dd'),
-        endDate: endDate || format(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'),
+        endDate: endDate || format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'),
         placement,
         targetAudience,
         priority: Math.min(10, Math.max(1, Number(priority) || 5)),
         isPinned,
         category,
-        discountBadge: discountBadge.trim() || 'PARTNER',
-        ctaLabel: ctaLabel.trim() || 'Claim Offer',
+        discountBadge: discountBadge.trim() || 'OFFER',
+        ctaLabel: ctaLabel.trim() || 'Claim Coupon',
         accentColor: accentColor.trim() || '#D97706',
         maxImpressions: Math.max(0, Number(maxImpressions) || 0),
-        frequencyCapHours: Math.max(0, Number(frequencyCapHours) || 0),
+        frequencyCapHours: Math.max(24, Number(frequencyCapHours) || 24),
         updatedAt: nowIso,
         createdBy: existing?.createdBy || adminEmail
       };
@@ -425,10 +490,26 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       await logAuditEvent('ALL_CAMPAIGNS_CLEARED', `Purged ${campaigns.length} sponsorship campaigns`, 'critical');
       addToast('All Campaigns Cleared', 'All sponsorship ads removed from active rotation.', 'info');
       setShowClearAllConfirm(false);
+      setClearAllConfirmText('');
     } catch (err: any) {
       addToast('Clear Error', err.message || 'Could not clear all ads.', 'warning');
     } finally {
       setIsClearingAll(false);
+    }
+  };
+
+  const handleResetAllStats = async () => {
+    const ids = campaigns.filter((c) => c.id !== 'config_seeded').map((c) => c.id);
+    if (ids.length === 0) return;
+    setIsResettingStats(true);
+    try {
+      await resetCampaignStatsToZero(db, ids, adminEmail);
+      await logAuditEvent('AD_STATS_RESET', `Reset impression/click/claim/redeem stats to 0 for ${ids.length} campaigns`, 'warning');
+      addToast('Stats Reset', `Counters reset to 0 for ${ids.length} campaigns.`, 'success');
+    } catch (err: any) {
+      addToast('Reset Failed', err?.message || 'Could not reset stats.', 'warning');
+    } finally {
+      setIsResettingStats(false);
     }
   };
 
@@ -480,32 +561,43 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
             <span>Entrance Popup: {adSettings.entrancePopupEnabled ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Global Cooldown Select */}
+          {/* Global Cooldown Select — Minimum 24 Hours (no "Every Session") */}
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#080F20] border border-white/10">
             <Sliders className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-[11px] text-slate-400 hidden sm:inline">Cooldown:</span>
+            <span className="text-[11px] text-slate-400 hidden sm:inline">Popup Cap:</span>
             <select
-              value={String(adSettings.globalCooldownHours)}
+              value={String(Math.max(24, Number(adSettings.globalCooldownHours) || 24))}
               disabled={isSavingEngine}
-              onChange={(e) => handleUpdateDeliverySettings({ globalCooldownHours: Number(e.target.value) })}
+              onChange={(e) => handleUpdateDeliverySettings({ globalCooldownHours: Math.max(24, Number(e.target.value)) })}
               className="bg-transparent text-xs font-semibold text-amber-300 focus:outline-none cursor-pointer"
             >
-              <option value="0" className="bg-[#0B1326]">Every Session</option>
-              <option value="6" className="bg-[#0B1326]">6 Hours</option>
-              <option value="12" className="bg-[#0B1326]">12 Hours</option>
-              <option value="24" className="bg-[#0B1326]">24 Hours</option>
-              <option value="72" className="bg-[#0B1326]">72 Hours</option>
+              <option value="24" className="bg-[#0B1326]">Max 1/day (24h)</option>
+              <option value="48" className="bg-[#0B1326]">Every 48 Hours</option>
+              <option value="72" className="bg-[#0B1326]">Every 72 Hours</option>
             </select>
           </div>
 
-          {campaigns.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowClearAllConfirm(true)}
-              className="px-3 py-2 rounded-lg text-xs font-semibold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 transition-colors cursor-pointer"
-            >
-              Clear All
-            </button>
+          {campaigns.length > 0 && activeSubTab === 'campaigns' && (
+            <>
+              <button
+                type="button"
+                disabled={isResettingStats}
+                onClick={handleResetAllStats}
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isResettingStats ? 'Resetting...' : 'Reset Stats'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setClearAllConfirmText('');
+                  setShowClearAllConfirm(true);
+                }}
+                className="px-3 py-2 rounded-lg text-xs font-semibold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 transition-colors cursor-pointer"
+              >
+                Clear All
+              </button>
+            </>
           )}
 
           <button
@@ -518,6 +610,75 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Sub-navigation tabs */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: 'campaigns' as const, label: `Campaigns (${campaigns.length})` },
+          { id: 'applications' as const, label: 'Applications', badge: pendingAppsCount },
+          { id: 'ledger' as const, label: `Income Ledger (${ledgerEntries.length})` },
+          { id: 'packages' as const, label: 'Packages & Settings' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveSubTab(tab.id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              activeSubTab === tab.id
+                ? 'bg-amber-400 text-slate-950 border-amber-400'
+                : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+            }`}
+          >
+            <span>{tab.label}</span>
+            {tab.badge !== undefined && tab.badge > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                  activeSubTab === tab.id
+                    ? 'bg-slate-950 text-amber-300'
+                    : 'bg-rose-500 text-white'
+                }`}
+              >
+                {tab.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {activeSubTab === 'applications' && (
+        <AdminSponsorApplicationsTab
+          db={db}
+          applications={applications}
+          adminEmail={adminEmail}
+          logAuditEvent={logAuditEvent}
+          addToast={addToast}
+        />
+      )}
+
+      {activeSubTab === 'ledger' && (
+        <AdminSponsorLedgerTab
+          db={db}
+          ledgerEntries={ledgerEntries}
+          campaigns={campaigns}
+          adminEmail={adminEmail}
+          logAuditEvent={logAuditEvent}
+          addToast={addToast}
+        />
+      )}
+
+      {activeSubTab === 'packages' && (
+        <AdminSponsorPackagesTab
+          db={db}
+          config={sponsorConfig}
+          adminEmail={adminEmail}
+          onSaved={setSponsorConfig}
+          logAuditEvent={logAuditEvent}
+          addToast={addToast}
+        />
+      )}
+
+      {activeSubTab === 'campaigns' && (
+      <>
 
       {/* 2. 4 KPI SUMMARY CARDS */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -914,7 +1075,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                       required
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="e.g. bKash, Pathao, Daraz"
+                      placeholder="e.g. Campus Book House"
                       className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-white/10 text-white focus:outline-none focus:border-amber-500/60"
                     />
                   </div>
@@ -1021,18 +1182,18 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                       maxLength={32}
                       value={discountBadge}
                       onChange={(e) => setDiscountBadge(e.target.value)}
-                      placeholder="0% FEE"
+                      placeholder="e.g. 15% OFF"
                       className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-white/10 text-white font-mono focus:outline-none focus:border-amber-500/60"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Promo Code</label>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Offer Headline</label>
                     <input
                       type="text"
                       value={specialOffer}
                       onChange={(e) => setSpecialOffer(e.target.value)}
-                      placeholder="TUTVIP26"
-                      className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-white/10 text-white font-mono focus:outline-none focus:border-amber-500/60"
+                      placeholder="e.g. 15% off all textbooks"
+                      className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-white/10 text-white focus:outline-none focus:border-amber-500/60"
                     />
                   </div>
                   <div>
@@ -1438,9 +1599,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* CLEAR ALL GUARD MODAL */}
-      {/* ========================================================================= */}
+      {/* CLEAR ALL GUARD MODAL — REQUIRES TYPING DELETE ALL */}
       {showClearAllConfirm && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#0B1326] border border-rose-500/35 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
@@ -1449,28 +1608,40 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
               <h3 className="text-sm font-bold text-white">Clear All Sponsorship Campaigns?</h3>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              This will permanently remove all {campaigns.length} campaign records from Firestore and stop all entrance popups & partner deals immediately.
+              This will permanently remove all {campaigns.length} campaign records from Firestore and stop all entrance popups & sponsored deals immediately. Type <strong className="font-mono text-rose-300">DELETE ALL</strong> to confirm.
             </p>
+            <input
+              type="text"
+              value={clearAllConfirmText}
+              onChange={(e) => setClearAllConfirmText(e.target.value)}
+              placeholder="Type DELETE ALL"
+              className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-rose-500/35 text-xs font-mono uppercase text-white focus:outline-none focus:border-rose-400"
+            />
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 disabled={isClearingAll}
-                onClick={() => setShowClearAllConfirm(false)}
+                onClick={() => {
+                  setShowClearAllConfirm(false);
+                  setClearAllConfirmText('');
+                }}
                 className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={isClearingAll}
+                disabled={isClearingAll || clearAllConfirmText.trim().toUpperCase() !== 'DELETE ALL'}
                 onClick={handleClearAllCampaigns}
-                className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white cursor-pointer"
               >
                 {isClearingAll ? 'Clearing...' : 'Yes, Purge All Ads'}
               </button>
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

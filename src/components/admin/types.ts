@@ -44,7 +44,7 @@ export interface AdminAllNotificationItem {
 
 export type AdPlacement = 'all' | 'entrance_popup' | 'deals_hero' | 'featured_carousel' | 'partner_grid';
 export type AdTargetAudience = 'all' | 'standard' | 'bronze' | 'silver' | 'gold' | 'active_borrowers' | 'depositors';
-export type AdCategory = 'Fintech' | 'Shopping' | 'Food' | 'Mobility' | 'Telecom' | 'General';
+export type AdCategory = 'Coaching' | 'Food' | 'Books' | 'Mobile' | 'Online Shop' | 'Others';
 
 export interface AdDeliverySettings {
   entrancePopupEnabled: boolean;
