@@ -2,6 +2,11 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.6.1] (Build 13) — 2026-12-21 · PATCH
+- Replaced the top-right red Log Out button in the app header with a neutral/gold Settings gear button matching the notification bell style across all main pages.
+- Created dedicated standalone `AppSettingsPage` with slide-in animation, back button, and strictly only App Settings rows (`Language`, `Theme` Navy Gold/Pure Black, `App Update`, `Notifications`, `Help & Support`, `About`, and admin-only `Update Management`) — no profile items and no Log Out.
+- Simplified `ProfileSettingsView` by removing the Profile/App Settings two-tab bar so Profile shows only profile items, and updated the bottom Log Out button to a subtle red-outline style with a confirmation dialog before signing out.
+
 ## [1.6.0] (Build 12) — 2026-12-21 · MINOR
 - Replaced all hardcoded fake partner deals, promo codes, CEO quotes, fake countdown timers, and inflated savings totals with a real database-driven Deals & Offers page (`MemberDealsView`). When zero sponsor campaigns are active, only T.U.T.'s own real offer (`T.U.T. অফার`) and the `/advertise` banner are shown.
 - Added single-source admin-editable Sponsorship Packages (`Listing` ৳19/৳39, `Banner` ৳29/৳59, `Banner + Popup` ৳49/৳99, 7 days, auto-switching after 10 founding sponsors) stored in `sponsorship_config/default`.

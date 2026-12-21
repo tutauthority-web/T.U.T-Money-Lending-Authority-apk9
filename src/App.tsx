@@ -77,6 +77,7 @@ import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { APP_VERSION_DISPLAY } from './config/appVersion';
 import { reportMemberAppVersionIfNeeded } from './utils/memberVersionTracker';
 import { useAppPreferences } from './contexts/AppPreferencesContext';
+import { AppSettingsPage } from './components/AppSettingsPage';
 import {
   getDhakaDateKey,
   isCampaignLiveNow,
@@ -157,7 +158,6 @@ import {
   CheckCircle2, 
   Clock, 
   AlertCircle, 
-  LogOut, 
   Menu, 
   X, 
   MessageCircle, 
@@ -2192,6 +2192,7 @@ export default function App() {
   });
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   const [notificationSettingsMode, setNotificationSettingsMode] = useState(false);
+  const [showAppSettings, setShowAppSettings] = useState(false);
   const [gmailNotificationsEnabled, setGmailNotificationsEnabled] = useState(() => {
     const saved = localStorage.getItem('tut_gmail_notifications');
     return saved !== 'false';
@@ -3980,6 +3981,9 @@ export default function App() {
       } else if (showNotificationCenter) {
         setShowNotificationCenter(false);
         intercepted = true;
+      } else if (showAppSettings) {
+        setShowAppSettings(false);
+        intercepted = true;
       } else if (adminTab !== 'overview') {
         setAdminTab('overview');
         intercepted = true;
@@ -4004,6 +4008,7 @@ export default function App() {
     showRequestModal,
     showProfileModal,
     showNotificationCenter,
+    showAppSettings,
     adminTab
   ]);
 
@@ -4017,7 +4022,8 @@ export default function App() {
       showSponsorModal,
       showRequestModal,
       showProfileModal,
-      showNotificationCenter
+      showNotificationCenter,
+      showAppSettings
     ].filter(Boolean).length;
 
     // Push states for back consumption but keep index safe
@@ -4038,7 +4044,8 @@ export default function App() {
     showSponsorModal,
     showRequestModal,
     showProfileModal,
-    showNotificationCenter
+    showNotificationCenter,
+    showAppSettings
   ]);
 
   useEffect(() => {
@@ -9556,6 +9563,7 @@ export default function App() {
                 if (user && profile?.status === 'approved') {
                   setShowProfileModal(false);
                   setShowNotificationCenter(false);
+                  setShowAppSettings(false);
                   setActiveTransactionView(null);
                   setActiveMemberTab('dashboard');
                   window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -9591,7 +9599,7 @@ export default function App() {
                   { id: 'profile', label: t('nav.profile'), icon: User },
                 ].map((item) => {
                   const Icon = item.icon;
-                  const isSelected = !showProfileModal && !showNotificationCenter && (
+                  const isSelected = !showProfileModal && !showNotificationCenter && !showAppSettings && (
                     activeMemberTab === item.id || (item.id === 'profile' && activeMemberTab === 'wallets')
                   );
                   return (
@@ -9601,6 +9609,7 @@ export default function App() {
                       onClick={() => {
                         setShowProfileModal(false);
                         setShowNotificationCenter(false);
+                        setShowAppSettings(false);
                         setActiveTransactionView(null);
                         setActiveMemberTab(item.id as any);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -9652,6 +9661,7 @@ export default function App() {
                       const next = !prev;
                       if (next) {
                         setShowProfileModal(false);
+                        setShowAppSettings(false);
                         setActiveTransactionView(null);
                         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
                       } else {
@@ -9677,12 +9687,30 @@ export default function App() {
                     </span>
                   )}
                 </button>
-                <button 
-                  onClick={() => signOutUnified(auth)} 
-                  className="w-9.5 h-9.5 sm:w-10 sm:h-10 rounded-xl border border-rose-500/25 text-rose-400 bg-slate-900/70 hover:bg-rose-500/10 hover:border-rose-500/40 transition-colors flex-shrink-0 cursor-pointer flex items-center justify-center"
-                  title="Sign Out"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAppSettings((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setShowProfileModal(false);
+                        setShowNotificationCenter(false);
+                        setActiveTransactionView(null);
+                        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+                      }
+                      return next;
+                    });
+                  }}
+                  className={cn(
+                    "w-9.5 h-9.5 sm:w-10 sm:h-10 rounded-xl border transition-colors flex-shrink-0 cursor-pointer flex items-center justify-center",
+                    showAppSettings
+                      ? "bg-[#D4AF37]/20 border-[#D4AF37]/60 text-[#E5C76B]"
+                      : "bg-slate-900/75 border-white/10 text-slate-300 hover:text-[#E5C76B] hover:border-[#D4AF37]/40 hover:bg-[#D4AF37]/10"
+                  )}
+                  title={t('profile.tabAppSettings')}
+                  aria-label={t('profile.tabAppSettings')}
                 >
-                  <LogOut className="w-4 h-4" />
+                  <Settings className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -10378,6 +10406,45 @@ export default function App() {
                 'Verification',
                 true
               );
+            }}
+          />
+        ) : showAppSettings ? (
+          <AppSettingsPage
+            isAdmin={Boolean(
+              profile?.role === 'admin' ||
+                isKnownAdminIdentity(user?.uid, user?.email) ||
+                profile?.email?.toLowerCase() === 'tahsinullahtusher999@gmail.com'
+            )}
+            onBack={() => {
+              setShowAppSettings(false);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenNotifications={() => {
+              setShowAppSettings(false);
+              setShowProfileModal(false);
+              setNotificationSettingsMode(true);
+              setShowNotificationCenter(true);
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenAdminUpdatePolicy={() => {
+              try {
+                sessionStorage.setItem('tut_open_admin_update_policy', '1');
+              } catch {
+                // ignore storage limits
+              }
+              setShowAppSettings(false);
+              setShowAdminLogin(true);
+            }}
+            pwaUpdateInfo={{
+              runningVersion: pwaUpdate.runningVersion,
+              runningBuild: pwaUpdate.runningBuild,
+              level: pwaUpdate.level,
+              hasWaitingWorker: pwaUpdate.hasWaitingWorker,
+              targetVersion: pwaUpdate.targetVersion,
+              targetBuild: pwaUpdate.targetBuild,
+              changelog: pwaUpdate.changelog,
+              checkForUpdatesNow: pwaUpdate.checkForUpdatesNow,
+              applyUpdateNow: pwaUpdate.applyUpdateNow,
             }}
           />
         ) : (

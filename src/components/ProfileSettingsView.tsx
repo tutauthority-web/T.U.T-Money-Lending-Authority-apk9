@@ -12,16 +12,10 @@ import {
   Cpu,
   CreditCard,
   Download,
-  ExternalLink,
   FileText,
   Fingerprint,
-  Globe,
-  HelpCircle,
-  Info,
   Lock,
   LogOut,
-  MessageSquare,
-  Palette,
   RefreshCw,
   Shield,
   ShieldCheck,
@@ -34,26 +28,13 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 import { BkashLogo, NagadLogo } from './PaymentBrandLogos';
-import { APP_BUILD, APP_VERSION, APP_VERSION_DISPLAY, type UpdateLevel } from '../config/appVersion';
-import { APP_WHATS_NEW_BN, formatTakaEn } from '../i18n/translations';
+import { APP_VERSION_DISPLAY } from '../config/appVersion';
+import { formatTakaEn } from '../i18n/translations';
 import { useAppPreferences } from '../contexts/AppPreferencesContext';
 import type { PushPlatform, NativineSdkStatus } from '../services/nativinePushService';
+import type { PwaUpdateSummary } from './AppSettingsPage';
 
-const SUBTAB_SESSION_KEY = 'tut_profile_subtab';
-
-export type ProfileSubTab = 'profile' | 'settings';
-
-export interface PwaUpdateSummary {
-  runningVersion: string;
-  runningBuild: number;
-  level: UpdateLevel;
-  hasWaitingWorker: boolean;
-  targetVersion: string;
-  targetBuild: number;
-  changelog: string[];
-  checkForUpdatesNow: () => Promise<void>;
-  applyUpdateNow: () => Promise<void>;
-}
+export type { PwaUpdateSummary };
 
 export interface ProfileSettingsViewProps {
   profile: any;
@@ -88,15 +69,6 @@ export interface ProfileSettingsViewProps {
 import { calculateProfileCompleteness } from '../utils/profileCompleteness';
 export { calculateProfileCompleteness };
 
-function readInitialSubTab(): ProfileSubTab {
-  try {
-    const saved = sessionStorage.getItem(SUBTAB_SESSION_KEY);
-    return saved === 'settings' ? 'settings' : 'profile';
-  } catch {
-    return 'profile';
-  }
-}
-
 export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   profile,
   remainingDebtVal,
@@ -114,7 +86,6 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   onOpenLoanHistory,
   onOpenVaultStatements,
   onOpenNotifications,
-  onOpenAdminUpdatePolicy,
   onSignOut,
   pushStatus,
   pushPlatform,
@@ -124,34 +95,14 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   onEnablePushNotifications,
   onDisablePushNotifications,
   onRecheckPushStatus,
-  pwaUpdateInfo,
 }) => {
-  const { language, theme, autoUpdate, setLanguage, setTheme, setAutoUpdate, t } = useAppPreferences();
+  const { language, t } = useAppPreferences();
 
-  const [activeSubTab, setActiveSubTab] = useState<ProfileSubTab>(() => readInitialSubTab());
-  const [slideDirection, setSlideDirection] = useState<number>(1);
   const [openProfileRow, setOpenProfileRow] = useState<string | null>(null);
-  const [openSettingsRow, setOpenSettingsRow] = useState<string | null>(null);
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckFeedback, setUpdateCheckFeedback] = useState<'none' | 'latest' | 'available'>('none');
-
-  const handleSelectSubTab = (next: ProfileSubTab) => {
-    if (next === activeSubTab) return;
-    setSlideDirection(next === 'settings' ? 1 : -1);
-    setActiveSubTab(next);
-    try {
-      sessionStorage.setItem(SUBTAB_SESSION_KEY, next);
-    } catch {
-      // ignore sessionStorage failure
-    }
-  };
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const toggleProfileRow = (id: string) => {
     setOpenProfileRow((prev) => (prev === id ? null : id));
-  };
-
-  const toggleSettingsRow = (id: string) => {
-    setOpenSettingsRow((prev) => (prev === id ? null : id));
   };
 
   const limit =
@@ -224,38 +175,6 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     ? t('profile.govIdSubPending')
     : t('profile.govIdSubMissing');
 
-  // Real update availability from pwaUpdateInfo
-  const runningVersion = pwaUpdateInfo?.runningVersion || APP_VERSION;
-  const runningBuild = pwaUpdateInfo?.runningBuild ?? APP_BUILD;
-  const targetBuild = pwaUpdateInfo?.targetBuild ?? runningBuild;
-  const hasServerUpdate = Boolean(
-    pwaUpdateInfo &&
-      (pwaUpdateInfo.hasWaitingWorker ||
-        pwaUpdateInfo.level === 'mandatory' ||
-        pwaUpdateInfo.level === 'recommended' ||
-        pwaUpdateInfo.level === 'silent' ||
-        targetBuild > runningBuild)
-  );
-
-  const handleCheckUpdate = async () => {
-    setIsCheckingUpdate(true);
-    setUpdateCheckFeedback('none');
-    try {
-      if (pwaUpdateInfo?.checkForUpdatesNow) {
-        await pwaUpdateInfo.checkForUpdatesNow();
-      }
-      setUpdateCheckFeedback(hasServerUpdate ? 'available' : 'latest');
-    } catch {
-      setUpdateCheckFeedback('latest');
-    } finally {
-      setIsCheckingUpdate(false);
-    }
-  };
-
-  const handleOpenAiSupport = () => {
-    window.dispatchEvent(new CustomEvent('tut-open-ai-support'));
-  };
-
   const rowDividerClass = 'divide-y divide-white/[0.06]';
   const groupedCardClass =
     'rounded-2xl bg-[#0B1222] border border-white/[0.08] overflow-hidden shadow-lg';
@@ -278,11 +197,6 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   const emailSummaryText =
     profile.emailNotificationsEnabled !== false ? t('profile.active') : t('profile.muted');
-
-  const changelogItems =
-    pwaUpdateInfo?.changelog && pwaUpdateInfo.changelog.length > 0
-      ? pwaUpdateInfo.changelog
-      : APP_WHATS_NEW_BN;
 
   return (
     <div className="w-full max-w-3xl space-y-4 text-left pb-24 md:pb-10 mx-auto">
@@ -560,67 +474,17 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Segmented Two-Tab Control Bar (Sliding Gold Pill) */}
-      <div
-        role="tablist"
-        aria-label="Profile and App Settings tabs"
-        className="relative grid grid-cols-2 p-1 rounded-2xl bg-[#0A132C] border border-white/[0.09] shadow-inner select-none"
-      >
-        <div
-          aria-hidden="true"
-          className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-[#D4AF37] shadow-[0_4px_14px_rgba(212,175,55,0.28)] transition-transform duration-300 ease-out"
-          style={{
-            transform: activeSubTab === 'settings' ? 'translateX(100%)' : 'translateX(0%)',
-          }}
-        />
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'profile'}
-          onClick={() => handleSelectSubTab('profile')}
-          className={cn(
-            'relative z-10 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors duration-200 cursor-pointer flex items-center justify-center gap-1.5',
-            activeSubTab === 'profile' ? 'text-[#040814]' : 'text-slate-300 hover:text-white'
-          )}
-        >
-          <User className="w-4 h-4" />
-          <span>{t('profile.tabProfile')}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSubTab === 'settings'}
-          onClick={() => handleSelectSubTab('settings')}
-          className={cn(
-            'relative z-10 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors duration-200 cursor-pointer flex items-center justify-center gap-1.5',
-            activeSubTab === 'settings' ? 'text-[#040814]' : 'text-slate-300 hover:text-white'
-          )}
-        >
-          <Palette className="w-4 h-4" />
-          <span>{t('profile.tabAppSettings')}</span>
-        </button>
-      </div>
-
-      {/* Animated Content Switch */}
-      <AnimatePresence mode="wait" initial={false}>
-        {activeSubTab === 'profile' ? (
-          <motion.div
-            key="subtab-profile"
-            initial={{ opacity: 0, x: slideDirection > 0 ? 18 : -18 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: slideDirection > 0 ? -18 : 18 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-4"
-          >
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {t('profile.sectionTitle')}
-              </h3>
-              <span className="text-[11px] font-medium text-slate-400">
-                {t('profile.profileCompletion')}:{' '}
-                <span className="font-mono font-semibold text-[#E5C76B]">{completeness}%</span>
-              </span>
-            </div>
+      {/* Profile Account Details Section */}
+      <div className="space-y-3 pt-1">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            {t('profile.sectionTitle')}
+          </h3>
+          <span className="text-[11px] font-medium text-slate-400">
+            {t('profile.profileCompletion')}:{' '}
+            <span className="font-mono font-semibold text-[#E5C76B]">{completeness}%</span>
+          </span>
+        </div>
 
             {/* Single Grouped Card List (Profile Side) */}
             <div className={cn(groupedCardClass, rowDividerClass)}>
@@ -1084,469 +948,78 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Log Out at the VERY BOTTOM of Profile tab */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="w-full py-3.5 px-4 rounded-2xl bg-rose-500/10 hover:bg-rose-500/15 border border-rose-500/30 text-rose-400 text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>{t('profile.logout')}</span>
-              </button>
-              <p className="text-[11px] text-slate-500 text-center mt-1.5">
-                {t('profile.logoutHint')}
-              </p>
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="subtab-settings"
-            initial={{ opacity: 0, x: slideDirection > 0 ? 18 : -18 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: slideDirection > 0 ? -18 : 18 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-4"
+        {/* Log Out at the VERY BOTTOM of Profile page (subtle red-outline + confirmation) */}
+        <div className="pt-3">
+          <button
+            type="button"
+            onClick={() => setShowLogoutConfirm(true)}
+            className="w-full py-3.5 px-4 rounded-2xl bg-transparent hover:bg-rose-500/10 border border-rose-500/40 hover:border-rose-500/60 text-rose-400 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer active:scale-[0.99]"
           >
-            <div className="px-1">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                {t('settings.sectionTitle')}
-              </h3>
-            </div>
-
-            {/* Single Grouped Card List (App Settings Side — Gold Icons) */}
-            <div className={cn(groupedCardClass, rowDividerClass)}>
-              {/* a) Language */}
-              <div className="px-4 py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <Globe className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white leading-snug">
-                      {t('settings.language')}
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug">
-                      {t('settings.languageSub')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center p-1 rounded-xl bg-black/35 border border-white/10 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setLanguage('en')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
-                      language === 'en'
-                        ? 'bg-[#D4AF37] text-[#040814] shadow-sm'
-                        : 'text-slate-300 hover:text-white'
-                    )}
-                  >
-                    English
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLanguage('bn')}
-                    className={cn(
-                      'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
-                      language === 'bn'
-                        ? 'bg-[#D4AF37] text-[#040814] shadow-sm'
-                        : 'text-slate-300 hover:text-white'
-                    )}
-                  >
-                    বাংলা
-                  </button>
-                </div>
-              </div>
-
-              {/* b) Theme (Strictly Navy Gold & Pure Black only) */}
-              <div className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <Palette className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white leading-snug">
-                      {t('settings.theme')}
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug">
-                      {t('settings.themeSub')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 pl-13 sm:pl-0 shrink-0">
-                  {/* Navy Gold */}
-                  <button
-                    type="button"
-                    onClick={() => setTheme('navy-gold')}
-                    className={cn(
-                      'flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer',
-                      theme === 'navy-gold'
-                        ? 'border-[#D4AF37] bg-[#D4AF37]/10'
-                        : 'border-white/10 hover:border-white/25'
-                    )}
-                    aria-pressed={theme === 'navy-gold'}
-                  >
-                    <span
-                      className="relative w-7 h-7 rounded-full border-2 border-[#D4AF37] flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: '#0A132C' }}
-                    >
-                      {theme === 'navy-gold' && (
-                        <Check className="w-3.5 h-3.5 text-[#E5C76B]" strokeWidth={3} />
-                      )}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
-                      {t('settings.themeNavyGold')}
-                    </span>
-                  </button>
-
-                  {/* Pure Black */}
-                  <button
-                    type="button"
-                    onClick={() => setTheme('pure-black')}
-                    className={cn(
-                      'flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer',
-                      theme === 'pure-black'
-                        ? 'border-[#D4AF37] bg-[#D4AF37]/10'
-                        : 'border-white/10 hover:border-white/25'
-                    )}
-                    aria-pressed={theme === 'pure-black'}
-                  >
-                    <span
-                      className="relative w-7 h-7 rounded-full border-2 border-[#D4AF37] flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: '#000000' }}
-                    >
-                      {theme === 'pure-black' && (
-                        <Check className="w-3.5 h-3.5 text-[#E5C76B]" strokeWidth={3} />
-                      )}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-100 whitespace-nowrap">
-                      {t('settings.themePureBlack')}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* c) App Update */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleSettingsRow('update')}
-                  className="w-full px-4 py-3.5 flex items-center gap-3.5 hover:bg-white/[0.025] transition-colors cursor-pointer text-left"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <RefreshCw className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-white leading-snug">
-                        {t('settings.appUpdate')}
-                      </span>
-                      <span
-                        className={cn(
-                          'text-[10px] font-bold px-2 py-0.5 rounded-md border leading-none',
-                          hasServerUpdate
-                            ? 'text-amber-300 bg-amber-500/12 border-amber-500/30'
-                            : 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30'
-                        )}
-                      >
-                        {hasServerUpdate
-                          ? t('settings.statusUpdateAvailable')
-                          : t('settings.statusLatest')}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug mt-0.5 font-mono">
-                      Version {runningVersion} (Build {runningBuild})
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className={cn(
-                      'w-4 h-4 text-slate-500 transition-transform duration-200 shrink-0',
-                      openSettingsRow === 'update' && 'rotate-90 text-[#E5C76B]'
-                    )}
-                  />
-                </button>
-
-                {openSettingsRow === 'update' && (
-                  <div className="px-4 pb-4 pt-2.5 border-t border-white/[0.05] space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={isCheckingUpdate}
-                        onClick={handleCheckUpdate}
-                        className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#040814] text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
-                      >
-                        <RefreshCw className={cn('w-3.5 h-3.5', isCheckingUpdate && 'animate-spin')} />
-                        <span>
-                          {isCheckingUpdate
-                            ? t('settings.checking')
-                            : t('settings.checkForUpdate')}
-                        </span>
-                      </button>
-
-                      {hasServerUpdate && pwaUpdateInfo?.applyUpdateNow && (
-                        <button
-                          type="button"
-                          onClick={pwaUpdateInfo.applyUpdateNow}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-bold cursor-pointer transition-colors"
-                        >
-                          {t('settings.applyUpdate')}
-                        </button>
-                      )}
-                    </div>
-
-                    {updateCheckFeedback !== 'none' && (
-                      <p
-                        className={cn(
-                          'text-xs font-medium',
-                          updateCheckFeedback === 'available'
-                            ? 'text-amber-300'
-                            : 'text-emerald-400'
-                        )}
-                      >
-                        {updateCheckFeedback === 'available'
-                          ? t('settings.updateFoundMsg')
-                          : t('settings.upToDateMsg')}
-                      </p>
-                    )}
-
-                    {/* Auto Update Toggle */}
-                    <div className="flex items-center justify-between gap-3 py-2 border-y border-white/[0.06]">
-                      <div>
-                        <div className="text-xs font-semibold text-white">
-                          {t('settings.autoUpdate')}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {t('settings.autoUpdateSub')}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoUpdate}
-                        onClick={() => setAutoUpdate(!autoUpdate)}
-                        className={cn(
-                          'relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer shrink-0 border',
-                          autoUpdate
-                            ? 'bg-[#D4AF37] border-[#E5C76B]'
-                            : 'bg-slate-800 border-white/15'
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-[#040814] transition-transform duration-200',
-                            autoUpdate ? 'translate-x-5' : 'translate-x-0 bg-slate-300'
-                          )}
-                        />
-                      </button>
-                    </div>
-
-                    {/* What's New Changelog in Bangla */}
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-semibold text-[#E5C76B]">
-                        {t('settings.whatsNew')}
-                      </div>
-                      <ul className="space-y-1.5 text-[11.5px] text-slate-300 leading-relaxed">
-                        {changelogItems.map((line, idx) => (
-                          <li key={idx} className="flex items-start gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] mt-1.5 shrink-0" />
-                            <span>{line}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* d) Notifications */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenNotifications) {
-                    onOpenNotifications();
-                  } else {
-                    handleSelectSubTab('profile');
-                    setOpenProfileRow('notifications');
-                  }
-                }}
-                className="w-full px-4 py-3.5 flex items-center gap-3.5 hover:bg-white/[0.025] transition-colors cursor-pointer text-left"
-              >
-                <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                  <Bell className="w-5 h-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold text-white leading-snug">
-                    {t('settings.notifications')}
-                  </div>
-                  <div className="text-xs text-slate-400 leading-snug">
-                    {t('settings.notificationsSub')}
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
-              </button>
-
-              {/* e) Help & Support */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleSettingsRow('help')}
-                  className="w-full px-4 py-3.5 flex items-center gap-3.5 hover:bg-white/[0.025] transition-colors cursor-pointer text-left"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <HelpCircle className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-white leading-snug">
-                      {t('settings.helpSupport')}
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug">
-                      {t('settings.helpSupportSub')}
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className={cn(
-                      'w-4 h-4 text-slate-500 transition-transform duration-200 shrink-0',
-                      openSettingsRow === 'help' && 'rotate-90 text-[#E5C76B]'
-                    )}
-                  />
-                </button>
-                {openSettingsRow === 'help' && (
-                  <div className="px-4 pb-4 pt-2.5 border-t border-white/[0.05] space-y-2.5 text-xs">
-                    <a
-                      href="https://wa.me/8801713710607"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-white">{t('settings.whatsappSupport')}</div>
-                          <div className="text-[11px] text-slate-400">{t('settings.whatsappSub')}</div>
-                        </div>
-                      </div>
-                      <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={handleOpenAiSupport}
-                      className="w-full flex items-center justify-between p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] transition-colors cursor-pointer text-left"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Sparkles className="w-4 h-4 text-[#E5C76B] shrink-0" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-white">{t('settings.aiAgents')}</div>
-                          <div className="text-[11px] text-slate-400">{t('settings.aiAgentsSub')}</div>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                    </button>
-
-                    <div className="pt-1 space-y-2">
-                      <div className="text-[11px] font-semibold text-[#E5C76B]">
-                        {t('settings.faq')}
-                      </div>
-                      {[
-                        [t('settings.faqQ1'), t('settings.faqA1')],
-                        [t('settings.faqQ2'), t('settings.faqA2')],
-                        [t('settings.faqQ3'), t('settings.faqA3')],
-                      ].map(([q, a]) => (
-                        <div key={String(q)} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.05]">
-                          <p className="font-semibold text-slate-100">{q}</p>
-                          <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{a}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* f) About */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => toggleSettingsRow('about')}
-                  className="w-full px-4 py-3.5 flex items-center gap-3.5 hover:bg-white/[0.025] transition-colors cursor-pointer text-left"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/12 border border-[#D4AF37]/30 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <Info className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-white leading-snug">
-                      {t('settings.about')}
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug">
-                      {t('settings.aboutSub')}
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className={cn(
-                      'w-4 h-4 text-slate-500 transition-transform duration-200 shrink-0',
-                      openSettingsRow === 'about' && 'rotate-90 text-[#E5C76B]'
-                    )}
-                  />
-                </button>
-                {openSettingsRow === 'about' && (
-                  <div className="px-4 pb-4 pt-2.5 border-t border-white/[0.05] space-y-2.5 text-xs">
-                    <div className="flex justify-between items-center py-1 border-b border-white/[0.04]">
-                      <span className="text-slate-400">T.U.T. Private Lending Authority</span>
-                      <span className="font-mono font-semibold text-[#E5C76B]">
-                        v{runningVersion} ({runningBuild})
-                      </span>
-                    </div>
-                    {[
-                      [t('settings.shariahPolicy'), t('settings.shariahBody')],
-                      [t('settings.terms'), t('settings.termsBody')],
-                      [t('settings.privacy'), t('settings.privacyBody')],
-                    ].map(([heading, body]) => (
-                      <div key={String(heading)} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.05]">
-                        <p className="font-semibold text-slate-100">{heading}</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{body}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* g) ADMIN ONLY: Update Management */}
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAdminUpdatePolicy?.()}
-                  className="w-full px-4 py-3.5 flex items-center gap-3.5 hover:bg-[#D4AF37]/[0.06] transition-colors cursor-pointer text-left"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#E5C76B] shrink-0">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-[#E5C76B] leading-snug">
-                        {t('settings.updateManagement')}
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#D4AF37]/15 border border-[#D4AF37]/35 text-[#E5C76B] leading-none">
-                        {t('settings.adminOnly')}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400 leading-snug mt-0.5">
-                      {t('settings.updateManagementSub')}
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[#E5C76B] shrink-0" />
-                </button>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <LogOut className="w-4 h-4" />
+            <span>{t('profile.logout')}</span>
+          </button>
+          <p className="text-[11px] text-slate-500 text-center mt-1.5">
+            {t('profile.logoutHint')}
+          </p>
+        </div>
+      </div>
 
       {/* Central Version Footer */}
       <div className="pt-2 pb-1 flex items-center justify-center text-center">
         <span className="text-[11px] font-mono text-slate-500">{APP_VERSION_DISPLAY}</span>
       </div>
+
+      {/* Log Out Confirmation Dialog */}
+      <AnimatePresence>
+        {showLogoutConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="logout-confirm-title"
+              initial={{ opacity: 0, scale: 0.94, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 8 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full max-w-sm rounded-2xl bg-[#0B1222] border border-white/10 p-5 shadow-2xl space-y-4 text-left"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/12 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+                  <LogOut className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h3 id="logout-confirm-title" className="text-sm sm:text-base font-bold text-white leading-snug">
+                    {t('profile.logoutConfirmTitle')}
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {t('profile.logoutConfirmBody')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowLogoutConfirm(false)}
+                  className="py-2.5 px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs sm:text-sm font-semibold text-slate-200 transition-colors cursor-pointer"
+                >
+                  {t('profile.logoutCancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLogoutConfirm(false);
+                    onSignOut();
+                  }}
+                  className="py-2.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/45 text-xs sm:text-sm font-bold text-rose-300 transition-colors cursor-pointer"
+                >
+                  {t('profile.logoutConfirmBtn')}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

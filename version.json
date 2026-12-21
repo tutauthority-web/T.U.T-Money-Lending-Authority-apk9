@@ -1,7 +1,7 @@
 {
-  "version": "1.6.0",
-  "build": 12,
-  "bumpType": "MINOR",
+  "version": "1.6.1",
+  "build": 13,
+  "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Complete real Sponsorship & Deals system: removed all fake partner offers/promo codes/countdowns, added public /advertise application page with admin-editable Founding/Regular packages (৳19/৳29/৳49), Halal & Safety approval workflow, 4-digit PIN coupon verification (/verify-coupon), My Coupons, honest daily impression tracking, separate sponsorship income ledger, and max once/day popup rules."
+  "whatsNew": "Replaced header red Log Out button with a neutral/gold Settings gear button opening a dedicated App Settings page (Language, Theme, App Update, Notifications, Help & Support, About, and admin-only Update Management). Simplified Profile page to remove the two-tab bar and added a confirmation dialog to the bottom Log Out button."
 }

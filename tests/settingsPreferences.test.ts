@@ -45,9 +45,13 @@ assert.equal(
   31
 );
 
-// 4. Forbidden legacy claims & excluded settings must not exist in ProfileSettingsView
+// 4. Forbidden legacy claims & excluded settings must not exist in ProfileSettingsView or AppSettingsPage
 const profileViewSrc = fs.readFileSync(
   path.join(process.cwd(), 'src/components/ProfileSettingsView.tsx'),
+  'utf8'
+);
+const appSettingsSrc = fs.readFileSync(
+  path.join(process.cwd(), 'src/components/AppSettingsPage.tsx'),
   'utf8'
 );
 
@@ -68,29 +72,56 @@ for (const snippet of forbiddenSnippets) {
     !profileViewSrc.includes(snippet),
     `Forbidden text found in ProfileSettingsView.tsx: "${snippet}"`
   );
+  assert.ok(
+    !appSettingsSrc.includes(snippet),
+    `Forbidden text found in AppSettingsPage.tsx: "${snippet}"`
+  );
 }
 
-// 5. Ensure admin-only Update Management is strictly gated behind isAdmin
+// 5. AppSettingsPage contains strictly app settings rows & admin-only Update Management (no Profile items, no Log Out)
 assert.ok(
-  profileViewSrc.includes('{isAdmin && (') && profileViewSrc.includes("t('settings.updateManagement')"),
-  'Update Management row must be gated behind isAdmin'
+  appSettingsSrc.includes('{isAdmin && (') && appSettingsSrc.includes("t('settings.updateManagement')"),
+  'Update Management row must be gated behind isAdmin in AppSettingsPage.tsx'
+);
+for (const disallowedInSettings of [
+  'LogOut',
+  'onSignOut',
+  'profile.personalInfo',
+  'profile.govId',
+  'profile.membershipLimits',
+  'profile.linkedWallets',
+]) {
+  assert.ok(
+    !appSettingsSrc.includes(disallowedInSettings),
+    `Profile/LogOut item "${disallowedInSettings}" must not appear in AppSettingsPage.tsx`
+  );
+}
+
+// 6. ProfileSettingsView is simplified (no two-tab bar, no duplicate App Settings) and has Log Out confirmation dialog
+assert.ok(
+  !profileViewSrc.includes('SUBTAB_SESSION_KEY') && !profileViewSrc.includes("t('profile.tabAppSettings')"),
+  'ProfileSettingsView.tsx must not contain the old two-tab segmented bar or duplicate App Settings'
+);
+assert.ok(
+  profileViewSrc.includes('showLogoutConfirm') && profileViewSrc.includes("t('profile.logoutConfirmTitle')"),
+  'ProfileSettingsView.tsx must include a confirmation dialog before logging out'
 );
 
-// 6. Ensure session-only memory for Profile / App Settings tab
-assert.ok(
-  profileViewSrc.includes("sessionStorage.setItem(SUBTAB_SESSION_KEY"),
-  'Active subtab must be persisted in sessionStorage only'
-);
-assert.ok(
-  !profileViewSrc.includes('localStorage.setItem(SUBTAB_SESSION_KEY'),
-  'Active subtab must NOT be persisted in localStorage'
-);
-
-// 7. Ensure App.tsx no longer sets hardcoded fake admin NID
+// 7. App.tsx header has Settings gear button and NO LogOut button inside <header>, and no hardcoded fake admin NID
 const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
 assert.ok(
   !appSrc.includes('nid: "1234567890"'),
   'src/App.tsx must not contain hardcoded fake admin NID "1234567890"'
+);
+const headerMatch = appSrc.match(/<header[\s\S]*?<\/header>/);
+assert.ok(headerMatch, 'App.tsx must contain a <header> block');
+assert.ok(
+  !headerMatch[0].includes('LogOut') && !headerMatch[0].includes('signOutUnified'),
+  'App.tsx <header> must not contain a LogOut button or signOutUnified call'
+);
+assert.ok(
+  headerMatch[0].includes('<Settings ') && headerMatch[0].includes('setShowAppSettings'),
+  'App.tsx <header> must contain the Settings gear button wired to setShowAppSettings'
 );
 
 console.log('✅ All settings & preferences tests passed!');

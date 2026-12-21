@@ -2,11 +2,11 @@ export type AppLanguage = 'en' | 'bn';
 export type AppThemeMode = 'navy-gold' | 'pure-black';
 
 export const APP_WHATS_NEW_BN: string[] = [
-  'প্রোফাইল পেজ নতুনভাবে সাজানো হয়েছে: এখন দুটি আলাদা ট্যাব — Profile এবং App Settings।',
-  'বাংলা ও English ভাষার মধ্যে তাৎক্ষণিক পরিবর্তনের সুবিধা যোগ হয়েছে (হোম, নেভিগেশন, প্রোফাইল ও সেটিংস)।',
+  'হেডারের উপরে ডানপাশে নতুন Settings (গিয়ার) বাটন যোগ হয়েছে — এক ট্যাপেই আলাদা App Settings পেজ খুলবে।',
+  'বাংলা ও English ভাষার মধ্যে তাৎক্ষণিক পরিবর্তনের সুবিধা (হোম, নেভিগেশন, প্রোফাইল ও সেটিংস)।',
   'নতুন Pure Black থিম যোগ হয়েছে — একই গোল্ড অ্যাকসেন্টসহ পুরো অ্যাপের জন্য।',
   'App Update সেকশনে এখন সরাসরি নতুন আপডেট চেক, বাংলা Changelog ও Auto Update চালু/বন্ধ করা যায়।',
-  'প্রোফাইলের তথ্য যাচাই ও স্ট্যাটাস আরও সত্য ও নির্ভুল করা হয়েছে।'
+  'লগ আউট বাটন এখন প্রোফাইল পেজের একদম নিচে নিশ্চিতকরণ ডায়ালগসহ রাখা হয়েছে।'
 ];
 
 export const EN_DICT = {
@@ -88,7 +88,7 @@ export const EN_DICT = {
 
   // Profile Header & Tabs
   'profile.title': 'Member Profile',
-  'profile.subtitle': 'Identity, security, and app settings',
+  'profile.subtitle': 'Identity, verification, and security',
   'profile.editProfile': 'Edit Profile',
   'profile.tabProfile': 'Profile',
   'profile.tabAppSettings': 'App Settings',
@@ -172,6 +172,10 @@ export const EN_DICT = {
   'profile.recheck': 'Recheck Status',
   'profile.logout': 'Log Out',
   'profile.logoutHint': 'Sign out from this device',
+  'profile.logoutConfirmTitle': 'Log out of your account?',
+  'profile.logoutConfirmBody': 'You will need to sign in again to access your member dashboard, balances, and notifications.',
+  'profile.logoutCancel': 'Cancel',
+  'profile.logoutConfirmBtn': 'Yes, Log Out',
 
   // App Settings
   'settings.sectionTitle': 'App Preferences',
@@ -222,7 +226,9 @@ export const EN_DICT = {
   'settings.saved': 'Saved',
   'settings.on': 'On',
   'settings.off': 'Off',
-  'settings.close': 'Close'
+  'settings.close': 'Close',
+  'settings.subtitle': 'Language, theme, updates, and support',
+  'settings.back': 'Back'
 } as const;
 
 export type TranslationKey = keyof typeof EN_DICT;
@@ -306,7 +312,7 @@ export const BN_DICT: Record<TranslationKey, string> = {
 
   // Profile Header & Tabs
   'profile.title': 'সদস্য প্রোফাইল',
-  'profile.subtitle': 'পরিচয়, নিরাপত্তা ও অ্যাপ সেটিংস',
+  'profile.subtitle': 'পরিচয়, যাচাই ও নিরাপত্তা',
   'profile.editProfile': 'প্রোফাইল সম্পাদনা',
   'profile.tabProfile': 'প্রোফাইল',
   'profile.tabAppSettings': 'অ্যাপ সেটিংস',
@@ -390,6 +396,10 @@ export const BN_DICT: Record<TranslationKey, string> = {
   'profile.recheck': 'আবার যাচাই করুন',
   'profile.logout': 'লগ আউট',
   'profile.logoutHint': 'এই ডিভাইস থেকে সাইন আউট করুন',
+  'profile.logoutConfirmTitle': 'আপনি কি লগ আউট করতে চান?',
+  'profile.logoutConfirmBody': 'আপনার ড্যাশবোর্ড, ব্যালেন্স ও নোটিফিকেশন দেখতে আবার সাইন ইন করতে হবে।',
+  'profile.logoutCancel': 'বাতিল করুন',
+  'profile.logoutConfirmBtn': 'হ্যাঁ, লগ আউট করুন',
 
   // App Settings
   'settings.sectionTitle': 'অ্যাপ পছন্দসমূহ',
@@ -440,7 +450,9 @@ export const BN_DICT: Record<TranslationKey, string> = {
   'settings.saved': 'সংরক্ষিত',
   'settings.on': 'চালু',
   'settings.off': 'বন্ধ',
-  'settings.close': 'বন্ধ করুন'
+  'settings.close': 'বন্ধ করুন',
+  'settings.subtitle': 'ভাষা, থিম, আপডেট ও সহায়তা',
+  'settings.back': 'ফিরে যান'
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {
