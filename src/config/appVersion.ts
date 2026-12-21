@@ -276,3 +276,183 @@ export function evaluateUpdatePolicy(
     changelog: [],
   };
 }
+
+export const MEMBER_VERSION_REPORT_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export type MemberBuildStatus = 'latest' | 'old' | 'unknown';
+
+export interface MemberVersionBadgeInfo {
+  status: MemberBuildStatus;
+  label: string;
+  version: string | null;
+  build: number | null;
+  displayText: string;
+}
+
+export interface MemberVersionSummary {
+  latestCount: number;
+  oldCount: number;
+  unknownCount: number;
+  total: number;
+}
+
+export function parseSafeTimestampMs(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  if (typeof val === 'string') {
+    const ms = Date.parse(val);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof val === 'object') {
+    const obj = val as { toMillis?: () => number; toDate?: () => Date; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      const ms = obj.toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.toDate === 'function') {
+      const ms = obj.toDate().getTime();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      return obj.seconds * 1000;
+    }
+  }
+  return null;
+}
+
+/**
+ * Determines whether a member's Firestore record needs an app version update.
+ * Updates only when version/build changed or last-seen is missing / older than 24h.
+ */
+export function shouldReportMemberVersion(
+  existing: {
+    appVersion?: string | null;
+    appBuild?: number | null;
+    appLastSeenAt?: unknown;
+  } | null | undefined,
+  currentVersion: string = APP_VERSION,
+  currentBuild: number = APP_BUILD,
+  nowMs: number = Date.now(),
+  minIntervalMs: number = MEMBER_VERSION_REPORT_INTERVAL_MS
+): boolean {
+  if (!existing) return true;
+  const savedVersion = typeof existing.appVersion === 'string' ? existing.appVersion.trim() : '';
+  const savedBuild =
+    typeof existing.appBuild === 'number' && Number.isFinite(existing.appBuild)
+      ? Math.trunc(existing.appBuild)
+      : null;
+
+  if (savedVersion !== currentVersion || savedBuild !== currentBuild) {
+    return true;
+  }
+
+  const lastSeenMs = parseSafeTimestampMs(existing.appLastSeenAt);
+  if (lastSeenMs === null) {
+    return true;
+  }
+
+  return nowMs - lastSeenMs >= minIntervalMs;
+}
+
+/**
+ * Classifies a member's reported build against the latest published build.
+ */
+export function classifyMemberAppBuild(
+  memberBuild: unknown,
+  memberVersion?: unknown,
+  latestBuild: number = APP_BUILD
+): MemberVersionBadgeInfo {
+  const safeVersion =
+    typeof memberVersion === 'string' && isValidSemVer(memberVersion.trim())
+      ? memberVersion.trim()
+      : null;
+  const numericBuild =
+    typeof memberBuild === 'number' && Number.isFinite(memberBuild) && memberBuild > 0
+      ? Math.trunc(memberBuild)
+      : null;
+
+  if (numericBuild === null) {
+    return {
+      status: 'unknown',
+      label: 'Unknown',
+      version: safeVersion,
+      build: null,
+      displayText: safeVersion ? `v${safeVersion}` : 'Not reported',
+    };
+  }
+
+  const displayText = safeVersion
+    ? `v${safeVersion} (Build ${numericBuild})`
+    : `Build ${numericBuild}`;
+
+  if (numericBuild >= latestBuild) {
+    return {
+      status: 'latest',
+      label: 'Latest',
+      version: safeVersion,
+      build: numericBuild,
+      displayText,
+    };
+  }
+
+  return {
+    status: 'old',
+    label: `Old - Build ${numericBuild}`,
+    version: safeVersion,
+    build: numericBuild,
+    displayText,
+  };
+}
+
+/**
+ * Summarizes member adoption of the latest published build for Admin Overview.
+ */
+export function summarizeMemberAppVersions(
+  members: Array<{ appBuild?: unknown; appVersion?: unknown }>,
+  latestBuild: number = APP_BUILD
+): MemberVersionSummary {
+  let latestCount = 0;
+  let oldCount = 0;
+  let unknownCount = 0;
+
+  for (const m of members) {
+    const info = classifyMemberAppBuild(m?.appBuild, m?.appVersion, latestBuild);
+    if (info.status === 'latest') latestCount += 1;
+    else if (info.status === 'old') oldCount += 1;
+    else unknownCount += 1;
+  }
+
+  return {
+    latestCount,
+    oldCount,
+    unknownCount,
+    total: members.length,
+  };
+}
+
+/**
+ * Formats a member's last-seen timestamp for compact admin display.
+ */
+export function formatMemberLastSeen(val: unknown, nowMs: number = Date.now()): string {
+  const ms = parseSafeTimestampMs(val);
+  if (ms === null) return 'Never';
+
+  const diffMs = Math.max(0, nowMs - ms);
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHrs = Math.floor(diffMin / 60);
+  if (diffHrs < 24) return `${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+
+  const date = new Date(ms);
+  return date.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+

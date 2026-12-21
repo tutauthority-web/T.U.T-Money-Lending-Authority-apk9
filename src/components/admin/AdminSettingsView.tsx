@@ -1007,7 +1007,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                     type="text"
                     value={policyLatest}
                     onChange={(e) => setPolicyLatest(e.target.value)}
-                    placeholder="1.0.0"
+                    placeholder={APP_VERSION}
                     className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
                     required
                   />
@@ -1018,7 +1018,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                     type="text"
                     value={policyRecommended}
                     onChange={(e) => setPolicyRecommended(e.target.value)}
-                    placeholder="1.0.0"
+                    placeholder={APP_VERSION}
                     className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
                     required
                   />
@@ -1029,7 +1029,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                     type="text"
                     value={policyMinimum}
                     onChange={(e) => setPolicyMinimum(e.target.value)}
-                    placeholder="1.0.0"
+                    placeholder={APP_VERSION}
                     className="w-full px-3 py-2 rounded-xl bg-[#090F24] border border-[#182C58] text-white font-mono focus:outline-none focus:border-amber-500/60"
                     required
                   />

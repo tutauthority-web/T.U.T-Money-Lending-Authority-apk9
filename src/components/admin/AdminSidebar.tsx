@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { SavingsWalletIcon } from '../icons/SavingsWalletIcon';
 import { AdminSection } from './types';
+import { APP_VERSION_DISPLAY } from '../../config/appVersion';
 
 interface AdminSidebarProps {
   activeSection: AdminSection;
@@ -148,6 +149,9 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
             <div className="text-[10px] text-slate-400 truncate">{adminRole}</div>
           </div>
           <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" title="Online" />
+        </div>
+        <div className="mt-2 text-center text-[10px] font-mono text-slate-500">
+          {APP_VERSION_DISPLAY}
         </div>
       </div>
     </div>

@@ -2,6 +2,11 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.3.0] (Build 7) — 2026-12-20 · MINOR
+- Permanent single-source-of-truth versioning across splash screen, profile/settings footer, notifications modal, admin sidebar, admin settings, and backup exports.
+- Added silent, write-efficient member app version tracking (`appVersion`, `appBuild`, `appLastSeenAt`) with Admin Latest/Old/Unknown badges and an Admin Overview summary.
+- Added a non-blocking PWA update refresh banner (`নতুন আপডেট এসেছে, রিফ্রেশ করুন`) triggered on app open and foreground return without interrupting active payments or forms.
+
 ## [1.2.1] (Build 6) — 2026-12-19 · PATCH
 - Changed Credit Score calculations and displays from 300–850 to a clear 0–100% scale across member, admin, and support views.
 - Simplified credit level names to easy-to-understand words (Low, Average, Good, Very Good, Excellent) with plain-language safety ratings and tips.

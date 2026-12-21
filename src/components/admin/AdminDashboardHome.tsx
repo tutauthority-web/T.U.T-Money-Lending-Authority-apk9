@@ -35,6 +35,11 @@ import { UserProfile, Transaction, SponsorshipCampaign } from '../../App';
 import { OfficialReceiptModal, OfficialReceiptData } from '../common/OfficialReceiptModal';
 import { calculateMemberLoanAllocations } from '../../utils/loanAllocationEngine';
 import { BkashLogo, NagadLogo } from '../PaymentBrandLogos';
+import {
+  APP_BUILD,
+  APP_VERSION_DISPLAY,
+  summarizeMemberAppVersions,
+} from '../../config/appVersion';
 
 interface AdminDashboardHomeProps {
   onNavigate: (section: AdminSection, extra?: any) => void;
@@ -155,6 +160,12 @@ export const AdminDashboardHome: React.FC<AdminDashboardHomeProps> = ({
       value
     };
   }, [campaigns]);
+
+  // Member App Version Adoption Summary
+  const versionSummary = useMemo(
+    () => summarizeMemberAppVersions(allUsers, APP_BUILD),
+    [allUsers]
+  );
 
   return (
     <div className="space-y-4 lg:space-y-5 animate-fadeIn">
@@ -314,6 +325,32 @@ export const AdminDashboardHome: React.FC<AdminDashboardHomeProps> = ({
             </button>
             <span className="text-[10px] font-mono text-slate-500">{todayActivityCount} ops/24h</span>
           </div>
+        </div>
+      </div>
+
+      {/* 1B. COMPACT MEMBER APP VERSION SUMMARY */}
+      <div
+        onClick={() => onNavigate('members')}
+        className="bg-[#0B1326] border border-white/[0.08] hover:border-emerald-500/35 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 cursor-pointer transition-colors"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+          <div className="min-w-0">
+            <span className="text-xs font-bold text-white">App Version Adoption</span>
+            <span className="ml-2 text-[11px] font-mono text-slate-400">{APP_VERSION_DISPLAY}</span>
+          </div>
+        </div>
+        <div className="flex items-center flex-wrap gap-2 text-[11px] font-mono shrink-0">
+          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+            Latest: {versionSummary.latestCount}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold">
+            Old: {versionSummary.oldCount}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-slate-700/40 text-slate-300 border border-slate-600/40 font-semibold">
+            Unknown: {versionSummary.unknownCount}
+          </span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
         </div>
       </div>
 

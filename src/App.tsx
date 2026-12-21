@@ -73,6 +73,9 @@ import {
 import { TutPaymentCheckout, TutCheckoutRequest } from './components/TutPaymentCheckout';
 import { usePwaUpdate } from './utils/pwaUpdateManager';
 import { PwaUpdateModal } from './components/PwaUpdateModal';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
+import { APP_VERSION_DISPLAY } from './config/appVersion';
+import { reportMemberAppVersionIfNeeded } from './utils/memberVersionTracker';
 
 const CARD_PAYMENT_SYSTEM_ENABLED = false;
 import {
@@ -827,6 +830,11 @@ export interface UserProfile {
   assignedModerator?: string;
   approvedAt?: string;
   updatedAt?: any;
+
+  // Silent App Version Tracking
+  appVersion?: string | null;
+  appBuild?: number | null;
+  appLastSeenAt?: any;
 }
 
 export interface Transaction {
@@ -4013,6 +4021,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isAuthReady || !user || !profile) return;
+    reportMemberAppVersionIfNeeded(user.uid, profile).catch(() => {});
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        reportMemberAppVersionIfNeeded(user.uid, profile).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isAuthReady, user?.uid, profile?.appVersion, profile?.appBuild, profile?.appLastSeenAt]);
+
+  useEffect(() => {
     if (!isAuthReady || !user) return;
 
     const path = `users/${user.uid}`;
@@ -6168,6 +6188,9 @@ export default function App() {
           {/* Core Pillars */}
           <span className="text-[9px] sm:text-[10px] font-bold text-white/35 uppercase tracking-[0.55em] text-center pt-1">
             Trust &bull; Unity &bull; Technology
+          </span>
+          <span className="text-[10px] font-mono text-slate-500 tracking-wide">
+            {APP_VERSION_DISPLAY}
           </span>
         </div>
       </div>
@@ -11382,6 +11405,15 @@ export default function App() {
         progressPercent={pwaUpdate.progressPercent}
         onUpdateNow={pwaUpdate.applyUpdateNow}
         onDismissLater={pwaUpdate.dismissRecommended}
+      />
+
+      {/* Small Non-Blocking Update Banner (Never interrupts active payments or forms) */}
+      <PwaUpdateBanner
+        isVisible={pwaUpdate.isBannerVisible}
+        targetVersion={pwaUpdate.targetVersion}
+        targetBuild={pwaUpdate.targetBuild}
+        onRefresh={pwaUpdate.applyUpdateNow}
+        onDismiss={pwaUpdate.dismissBanner}
       />
     </div>
   );

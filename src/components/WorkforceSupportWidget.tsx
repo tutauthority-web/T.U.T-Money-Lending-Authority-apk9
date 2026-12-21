@@ -234,25 +234,23 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
     };
   }, [currentUser, transactions, myReportedIssues]);
 
-  // Localized baseline prompts (clean text without decorative emoji clutter)
+  // Localized starter quick questions (clean text, honest guidance focus)
   const quickRepliesEn = [
-    { label: "Account Summary", prompt: "What is my registered member information and account summary?" },
-    { label: "Credit Score & Term", prompt: "What is my current credit score and maximum repayment term?" },
-    { label: "Pending Requests", prompt: "Do I have any pending transactions right now?" },
-    { label: "Loan & Limit", prompt: "What is my current loan debt and available borrowing capacity?" },
-    { label: "Deposit Vault", prompt: "What is my deposit savings balance and how is it protected?" },
-    { label: "bKash / Nagad Steps", prompt: "How do I pay or deposit via bKash or Nagad?" },
-    { label: "Report an Issue", prompt: "I need help investigating a transaction issue." }
+    { label: "How to take a loan?", prompt: "How do I apply for a loan?" },
+    { label: "Silver vs Gold", prompt: "What is the difference between Silver and Gold?" },
+    { label: "How to deposit?", prompt: "How do I deposit money?" },
+    { label: "Amanah Savings", prompt: "What is Amanah Goal Savings?" },
+    { label: "Where is my balance?", prompt: "Where can I see my balance?" },
+    { label: "Interest-free policy", prompt: "Is there any interest? Explain your Shariah policy." }
   ];
 
   const quickRepliesBn = [
-    { label: "আমার অ্যাকাউন্ট", prompt: "আমার নিবন্ধিত অ্যাকাউন্টের বিস্তারিত তথ্য দিন।" },
-    { label: "ক্রেডিট স্কোর ও মেয়াদ", prompt: "আমার ক্রেডিট স্কোর এবং সর্বোচ্চ পরিশোধের সময়সীমা কত দিন?" },
-    { label: "পেন্ডিং লেনদেন", prompt: "আমার কোনো লেনদেন কি বর্তমানে পেন্ডিং অবস্থায় আছে?" },
-    { label: "ঋণের সীমা ও বকেয়া", prompt: "আমার বর্তমান ঋণের সীমা ও বকেয়া কত?" },
-    { label: "সঞ্চয় ভল্ট", prompt: "আমার সঞ্চয় ব্যালেন্স কত এবং তা কীভাবে সংরক্ষিত?" },
-    { label: "বিকাশ / নগদ", prompt: "বিকাশ বা নগদে কীভাবে টাকা পাঠাব?" },
-    { label: "সমস্যা জানান", prompt: "আমার একটি লেনদেন নিয়ে সমস্যা হচ্ছে, যাচাই করে দিন।" }
+    { label: "কীভাবে ঋণ নেব?", prompt: "কীভাবে ঋণ নেব?" },
+    { label: "Silver আর Gold", prompt: "Silver আর Gold-এর পার্থক্য কী?" },
+    { label: "জমা কীভাবে দেব?", prompt: "জমা কীভাবে দেব?" },
+    { label: "সঞ্চয় পরিকল্পনা কী?", prompt: "সঞ্চয় পরিকল্পনা কী?" },
+    { label: "ব্যালেন্স কোথায় দেখব?", prompt: "আমার ব্যালেন্স কোথায় দেখব?" },
+    { label: "সুদমুক্ত নীতি কী?", prompt: "এখানে কি কোনো সুদ আছে? শরিয়াহ নীতি বুঝিয়ে বলুন।" }
   ];
 
   const latestOfficerSuggestions = useMemo(() => {
@@ -367,8 +365,8 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
       } else {
         const firstName = (currentUser.name || 'Member').split(' ')[0];
         const greetingText = language === 'bn'
-          ? `আসসালামু আলাইকুম ${firstName}! আমি ${selectedEmployee.name}, ${selectedEmployee.department === 'Credit & Underwriting' ? 'সিনিয়র ঋণ ও ক্রেডিট কর্মকর্তা' : 'সদস্য সেবা ও আমানত কর্মকর্তা'}। আপনার ঋণ, সঞ্চয়, পরিশোধ বা অন্য কোনো বিষয়ে কীভাবে সহায়তা করতে পারি?`
-          : `Hello ${firstName}! I am ${selectedEmployee.name} from the ${selectedEmployee.department} desk. How may I assist you with your loans, deposits, repayments, or account inquiries today?`;
+          ? `আসসালামু আলাইকুম ${firstName}! আমি ${selectedEmployee.name}, ${selectedEmployee.department === 'Credit & Underwriting' ? 'সিনিয়র ঋণ ও ক্রেডিট কর্মকর্তা' : 'সদস্য সেবা ও আমানত কর্মকর্তা'}। ঋণ, সঞ্চয়, সাবস্ক্রিপশন বা জমা সংক্রান্ত কোন বিষয়ে সাহায্য করতে পারি?`
+          : `Assalamu Alaikum ${firstName}! I am ${selectedEmployee.name} from the ${selectedEmployee.department} desk. How may I assist you with loans, savings, plans, or deposits today?`;
 
         const initialGreeting: ChatMessage = {
           sender: 'employee',
@@ -601,7 +599,7 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
         setIsTyping(false);
         let finalMessages = [...newMessages];
 
-        const fallbackReply = generateHumanEmployeeResponse(textToSend, enrichedUserContext, selectedEmployee, false, language);
+        const fallbackReply = generateHumanEmployeeResponse(textToSend, {}, selectedEmployee, false, language, chatMessages);
         const employeeResponse: ChatMessage = {
           sender: 'employee',
           text: data.response || fallbackReply.response,
@@ -661,7 +659,7 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
 
       setTimeout(async () => {
         setIsTyping(false);
-        const fallback = generateHumanEmployeeResponse(textToSend, enrichedUserContext, selectedEmployee, false, language);
+        const fallback = generateHumanEmployeeResponse(textToSend, {}, selectedEmployee, false, language, chatMessages);
 
         let finalMessages = [...newMessages];
         const employeeResponse: ChatMessage = {

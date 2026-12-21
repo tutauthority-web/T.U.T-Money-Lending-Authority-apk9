@@ -140,7 +140,10 @@ service cloud.firestore {
              (!('savingsLimitBonusStatus' in data) || data.savingsLimitBonusStatus == null || (data.savingsLimitBonusStatus is string && data.savingsLimitBonusStatus.size() <= 40)) &&
              (!('savingsDiscountPercent' in data) || data.savingsDiscountPercent == null || (isNumeric(data.savingsDiscountPercent) && data.savingsDiscountPercent >= 0 && data.savingsDiscountPercent <= 100)) &&
              (!('savingsDiscountExpiresAt' in data) || data.savingsDiscountExpiresAt == null || (data.savingsDiscountExpiresAt is string && data.savingsDiscountExpiresAt.size() <= 64)) &&
-             (!('savingsDiscountStatus' in data) || data.savingsDiscountStatus == null || (data.savingsDiscountStatus is string && data.savingsDiscountStatus.size() <= 40));
+             (!('savingsDiscountStatus' in data) || data.savingsDiscountStatus == null || (data.savingsDiscountStatus is string && data.savingsDiscountStatus.size() <= 40)) &&
+             (!('appVersion' in data) || data.appVersion == null || (data.appVersion is string && data.appVersion.size() <= 32)) &&
+             (!('appBuild' in data) || data.appBuild == null || (isNumeric(data.appBuild) && data.appBuild >= 0 && data.appBuild <= 1000000)) &&
+             (!('appLastSeenAt' in data) || data.appLastSeenAt == null || (data.appLastSeenAt is string && data.appLastSeenAt.size() <= 64) || data.appLastSeenAt is timestamp || isNumeric(data.appLastSeenAt));
     }
 
     function isValidTransaction(data) {

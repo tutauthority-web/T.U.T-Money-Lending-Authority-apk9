@@ -42,6 +42,8 @@ export interface PwaUpdateState {
   progressStage: UpdateProgressStage;
   progressPercent: number;
   hasWaitingWorker: boolean;
+  isBannerVisible: boolean;
+  dismissBanner: () => void;
   applyUpdateNow: () => Promise<void>;
   dismissRecommended: () => void;
   checkForUpdatesNow: () => Promise<void>;
@@ -147,6 +149,7 @@ export function usePwaUpdate({
   const [dismissedRelease, setDismissedReleaseState] = useState<string | null>(() =>
     getDismissedRelease()
   );
+  const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
   const [progressStage, setProgressStage] = useState<UpdateProgressStage>('idle');
   const [progressPercent, setProgressPercent] = useState(0);
   const [, setFormFocusTick] = useState(0);
@@ -337,6 +340,7 @@ export function usePwaUpdate({
 
     document.addEventListener('visibilitychange', handleForegroundCheck);
     window.addEventListener('focus', handleForegroundCheck);
+    window.addEventListener('online', handleForegroundCheck);
 
     const handleFocusChange = () => {
       if (!disposed) {
@@ -359,6 +363,7 @@ export function usePwaUpdate({
       }
       document.removeEventListener('visibilitychange', handleForegroundCheck);
       window.removeEventListener('focus', handleForegroundCheck);
+      window.removeEventListener('online', handleForegroundCheck);
       document.removeEventListener('focusin', handleFocusChange);
       document.removeEventListener('focusout', handleFocusChange);
       window.removeEventListener('tut-pwa-explicit-update', handleExplicitUpdateStart);
@@ -380,6 +385,10 @@ export function usePwaUpdate({
     setDismissedRelease(releaseKey);
     setDismissedReleaseState(releaseKey);
   }, [evaluation.level, releaseKey]);
+
+  const dismissBanner = useCallback(() => {
+    setDismissedBannerKey(releaseKey);
+  }, [releaseKey]);
 
   const applyUpdateNow = useCallback(async () => {
     if (progressStage !== 'idle') return;
@@ -443,15 +452,20 @@ export function usePwaUpdate({
     isModalOpen = true;
   } else if (!isOffline && evaluation.level === 'mandatory' && !formBlocked) {
     isModalOpen = true;
-  } else if (
-    !isOffline &&
-    evaluation.level === 'recommended' &&
-    dismissedRelease !== releaseKey &&
-    dismissedRelease !== evaluation.targetVersion &&
-    !formBlocked
-  ) {
-    isModalOpen = true;
   }
+
+  const hasAvailableUpdate =
+    evaluation.level === 'silent' ||
+    evaluation.level === 'recommended' ||
+    evaluation.targetBuild > APP_BUILD ||
+    hasWaitingWorker;
+
+  const isBannerVisible =
+    !isOffline &&
+    !isModalOpen &&
+    !formBlocked &&
+    hasAvailableUpdate &&
+    dismissedBannerKey !== releaseKey;
 
   return {
     runningVersion: APP_VERSION,
@@ -465,6 +479,8 @@ export function usePwaUpdate({
     changelog: evaluation.changelog,
     maintenanceMessage: evaluation.maintenanceMessage,
     isModalOpen,
+    isBannerVisible,
+    dismissBanner,
     progressStage,
     progressPercent,
     hasWaitingWorker,

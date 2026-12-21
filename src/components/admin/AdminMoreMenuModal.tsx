@@ -18,6 +18,7 @@ import {
   Trophy
 } from 'lucide-react';
 import { AdminSection } from './types';
+import { APP_VERSION, APP_BUILD } from '../../config/appVersion';
 
 interface AdminMoreMenuModalProps {
   isOpen: boolean;
@@ -155,7 +156,8 @@ export const AdminMoreMenuModal: React.FC<AdminMoreMenuModalProps> = ({
           const snapshotData = {
             exportDate: new Date().toISOString(),
             system: 'T.U.T. Private Lending Authority',
-            version: '4.2.0',
+            version: APP_VERSION,
+            build: APP_BUILD,
             exportedBy: 'Administrator',
             status: 'Verified Encrypted Snapshot'
           };

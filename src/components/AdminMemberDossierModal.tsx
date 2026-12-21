@@ -36,6 +36,7 @@ import { format, isValid } from 'date-fns';
 import { UserProfile, Transaction } from '../App';
 import { calculateMemberLoanAllocations } from '../utils/loanAllocationEngine';
 import { MemberLoanHistoryCard } from './MemberLoanHistoryCard';
+import { classifyMemberAppBuild, formatMemberLastSeen } from '../config/appVersion';
 
 export interface AdminMemberDossierModalProps {
   member: UserProfile;
@@ -350,6 +351,20 @@ export const AdminMemberDossierModal: React.FC<AdminMemberDossierModalProps> = (
                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">
                   {role === 'admin' ? 'Administrator' : 'Citizen Member'}
                 </span>
+                {(() => {
+                  const verInfo = classifyMemberAppBuild(member.appBuild, member.appVersion);
+                  const badgeCls =
+                    verInfo.status === 'latest'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : verInfo.status === 'old'
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      : 'bg-slate-700/40 text-slate-300 border-slate-500/40';
+                  return (
+                    <span className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded-full border ${badgeCls}`}>
+                      {verInfo.label}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-400 font-mono mt-0.5 flex-wrap">
                 <span className="text-blue-400 font-bold">{memberId || 'ID: PENDING'}</span>
@@ -357,6 +372,10 @@ export const AdminMemberDossierModal: React.FC<AdminMemberDossierModalProps> = (
                 <span>{email || member.uid}</span>
                 <span>•</span>
                 <span>{phone || 'No phone'}</span>
+                <span>•</span>
+                <span className="text-slate-400">
+                  App: {classifyMemberAppBuild(member.appBuild, member.appVersion).displayText} · Seen: {formatMemberLastSeen(member.appLastSeenAt)}
+                </span>
               </div>
             </div>
           </div>

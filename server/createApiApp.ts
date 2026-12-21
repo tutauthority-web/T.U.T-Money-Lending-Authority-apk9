@@ -5,7 +5,13 @@ import crypto from "crypto";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type } from "@google/genai";
-import { generateHumanEmployeeResponse } from "../src/utils/workforceKnowledge";
+import {
+  buildMemberSystemInstruction,
+  detectMessageLanguageStyle,
+  generateHumanEmployeeResponse,
+  getOfficerRolePlaybook,
+  isCreditOfficerEmployee
+} from "../src/utils/workforceKnowledge";
 import embeddedFirebaseConfig from "../firebase-applet-config.json";
 import { mountContributionRoutes } from "./contributionRoutes";
 import { mountSavingsRoutes } from "./savingsRoutes";
@@ -1626,31 +1632,18 @@ export function mountApiRoutes(
         });
       }
 
-      const isCreditOfficer =
-        employee.id === "EMP-00101" ||
-        String(employee.name || "")
-          .toLowerCase()
-          .includes("zubair") ||
-        String(employee.department || "")
-          .toLowerCase()
-          .includes("credit");
-
-      const rolePlaybook = isCreditOfficer
-        ? `OFFICER SPECIALIZATION — SENIOR CREDIT & UNDERWRITING OFFICER (Zubair Ahmed):
-- Primary Expertise: Borrowing limits, credit risk assessment, loan allocations, overdue rehabilitation, and repayment window eligibility.
-- Credit Score Model (300–850 scale, 0% usury): Payment History (35%), Limit Utilization (30% — <30% optimal fast-track, >85% liquidity rationing), Vault Collateral Coverage (20%), Subscription Charter Loyalty (10%), KYC Integrity (5%).
-- Dynamic Repayment Term Policy: Standard window is 30 days (restricted/overdue or score <580) to 40 days (1 month 10 days baseline). Verified members can unlock up to 90 days dynamically via Credit Score bonus (640+: +5d, 700+: +12d, 780+: +20d), settled repayment history (up to +15d), and low utilization + strong collateral capacity (up to +15d).
-- Delinquency Rehabilitation (REG-404): Paying off an overdue loan restores up to 80% of penalty points within 24 hours of settlement.`
-        : `OFFICER SPECIALIZATION — TREASURY & MEMBER CARE SPECIALIST (Nusrat Jahan):
-- Primary Expertise: Segregated 1:1 Member Deposit Vault safety, withdrawals, bKash & Nagad TrxID payment verification, subscription charters, and member dispute care.
-- Dual-Reserve Protection: Member Deposit Reserves are ring-fenced 1:1 in a segregated vault and never commingled with lending pools; deposits remain withdrawable anytime.
-- Official Payment Channels: bKash (01713710607) and Nagad (01921801100). Always verify Transaction ID (TrxID), exact BDT amount, payment channel, and memo reference (TXN-...) during reconciliation.
-- Subscription Charters: Bronze (৳50/mo -> ৳500 base limit), Silver (৳100/mo -> ৳1,500 base limit), Gold (৳150/mo -> ৳2,500 base limit); streaks unlock loyalty score and higher ceilings.`;
+      const isCreditOfficer = isCreditOfficerEmployee(employee);
+      const adminRolePlaybook = getOfficerRolePlaybook(isCreditOfficer);
 
       try {
         const lastMessage = messages[messages.length - 1]?.text || "";
+        const priorMessages = messages.slice(0, -1);
+        const hasPriorAssistantGreeting = priorMessages.some(
+          (m: any) => m.sender === "employee" || m.sender === "assistant"
+        );
+        const detectedStyle = detectMessageLanguageStyle(lastMessage, lang);
         const chatHistory = messages
-          .slice(-14)
+          .slice(-16)
           .map(
             (msg: any) =>
               `${msg.sender === "user" ? (isAdmin ? "Admin" : "Member") : employee.name}: ${msg.text}`
@@ -1661,8 +1654,8 @@ export function mountApiRoutes(
         const customTemp = typeof employee.temperature === "number" ? employee.temperature : null;
 
         if (isAdmin) {
-          let systemInstruction = `You are ${employee.name}, ${employee.position} (${employee.department}, ID: ${employee.id}) at T.U.T. Money Lending Authority.
-${rolePlaybook}
+          let systemInstruction = `You are ${employee.name}, ${employee.position} (${employee.department}, ID: ${employee.id}) at T.U.T. Private Lending Authority.
+${adminRolePlaybook}
 
 You are advising the System Administrator inside the Operations Console.
 Live Platform, Reserve, Queue & Issues Context:
@@ -1699,57 +1692,13 @@ EXECUTIVE BRIEFING DIRECTIVES:
             issueDetected: false
           });
         } else {
-          let systemInstruction = `You are ${employee.name}, ${employee.position} (${employee.department}) at T.U.T. Money Lending Authority.
-${rolePlaybook}
-
-REALISM & COMMUNICATION STANDARDS:
-- Speak as a calm, expert, empathetic human banking officer.
-- NEVER say you are an AI, bot, model, or automated assistant. Never use robotic disclaimers or long walls of text.
-- Keep replies concise, crisp, and practical (typically 1 to 3 focused sentences).
-
-STRICT LANGUAGE RULE:
-Selected conversation language: ${lang === "bn" ? "BENGALI (বাংলা)" : "ENGLISH"}.
-- Reply EXCLUSIVELY in ${
-            lang === "bn"
-              ? "natural, polite everyday BENGALI (বাংলা script)"
-              : "clear, warm conversational ENGLISH"
-          }, even if the member writes in another language or Banglish.
-${
-  lang === "bn"
-    ? '- Use natural Bangla banking phrasing (যেমন: "আপনার বকেয়া", "সঞ্চয় ভল্ট", "বিকাশ/নগদ TrxID", "কোনো চিন্তা নেই, আমি দেখছি").'
-    : ""
-}
-
-LIVE MEMBER DOSSIER, LEDGER & OPEN INQUIRIES:
-${JSON.stringify(userContext || {}, null, 2)}
-
-EXPERT ENQUIRY SKILL:
-1. AUDIT BEFORE ASKING: Always check userContext.ledgerSnapshot (pendingTransactions, recentTransactions, activeLoans, overdueLoanDetails, creditScore, maxRepaymentDays) first! If a matching pending or recent transaction is already on file, quote its Memo ID, amount, payment method, and status immediately.
-2. TARGETED CLARIFICATION: If the member mentions a payment delay, missing deposit, failed repayment, or vague problem WITHOUT sufficient specifics (e.g., missing TrxID, payment method bKash/Nagad, exact ৳ amount, or which transaction), ask 1–2 direct, friendly clarifying questions rather than guessing!
-   - Populate needsClarification = true and list what is missing in missingDetails.
-   - Do NOT open a premature duplicate ticket if they only said "I have a problem" without telling you what happened yet — set issueAction = 'none' and ask what happened first. Once they describe the actual incident/dispute, register or update the ticket immediately!
-
-SMART REPORT NOTING & DEDUPLICATION:
-- Check userContext.openIssues before opening any new issue!
-- issueAction MUST be one of:
-  * "none": normal Q&A, policy query, status check, or initial vague "I need to report an issue" before any facts are known.
-  * "create": member reported a concrete issue, dispute, delay, missing credit, bug, or escalation NOT covered by an open issue in userContext.openIssues.
-  * "update_existing": member provided follow-up evidence (like a TrxID, amount, channel, or clarification) or extra details relating to an EXISTING open issue in userContext.openIssues! Set existingIssueId to that exact ISS-XXXXX ID.
-- Whenever issueAction is "create" or "update_existing":
-  * issueTitle: short 4–8 word factual docket heading in English for Ops clarity (e.g., "Delayed bKash Deposit ৳1,500 TrxID Check").
-  * issueDetails: factual 1–2 sentence record including amount, payment channel, TrxID/memo if known, and member's stated problem.
-  * agentDiagnosis: concise investigative finding from comparing the member's claim against ledgerSnapshot (note what matched or what is still missing).
-  * recommendedAction: exact operational instruction for the Admin Desk (e.g., "Verify TrxID XXXXX on bKash 01713710607 merchant log and approve TXN-...").
-  * relatedTransactionId: exact TXN-... memo or TrxID if identified.
-  * missingDetails: array of any remaining verification gaps (empty array if complete).
-  * issuePriority: Urgent (fraud/lockout/severe dispute), High (missing money/delayed settlement/failed repayment), Medium (general delay/account update), Low (minor question).
-- suggestedReplies: provide 2–3 ultra-short (2–6 word) contextual follow-up options in ${
-            lang === "bn" ? "BENGALI" : "ENGLISH"
-          } relevant to the next logical step in the enquiry.`;
-
-          if (customPrompt) {
-            systemInstruction += `\n\nCustom Persona/Instructions for ${employee.name}:\n${customPrompt}`;
-          }
+          const systemInstruction = buildMemberSystemInstruction({
+            employee,
+            hasPriorAssistantGreeting,
+            detectedStyle,
+            activeOffers: Array.isArray(userContext?.activeOffers) ? userContext.activeOffers : undefined,
+            customPrompt
+          });
 
           let parsedResult: any = null;
           try {
@@ -1891,22 +1840,27 @@ SMART REPORT NOTING & DEDUPLICATION:
 
           const fallbackObj = generateHumanEmployeeResponse(
             lastMessage,
-            userContext,
+            { activeOffers: Array.isArray(userContext?.activeOffers) ? userContext.activeOffers : undefined },
             employee,
             false,
-            lang
+            lang,
+            priorMessages
           );
           return res.json(fallbackObj);
         }
       } catch (error: any) {
         console.error("[Gemini Chat API Error - Running 24/7 Fallback Engine]:", error);
         const lastMsg = (messages && messages[messages.length - 1]?.text) || "";
+        const priorMsgs = Array.isArray(messages) ? messages.slice(0, -1) : [];
         const fallbackObj = generateHumanEmployeeResponse(
           lastMsg,
-          userContext,
+          isAdmin
+            ? userContext
+            : { activeOffers: Array.isArray(userContext?.activeOffers) ? userContext.activeOffers : undefined },
           employee,
           isAdmin,
-          lang
+          lang,
+          priorMsgs
         );
         return res.json(fallbackObj);
       }

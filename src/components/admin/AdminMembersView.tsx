@@ -21,6 +21,21 @@ import {
 import { UserProfile, Transaction } from '../../App';
 import { calculateMemberLoanAllocations, AllocatedLoan } from '../../utils/loanAllocationEngine';
 import { OfficialReceiptModal, OfficialReceiptData } from '../common/OfficialReceiptModal';
+import {
+  classifyMemberAppBuild,
+  formatMemberLastSeen,
+  type MemberBuildStatus,
+} from '../../config/appVersion';
+
+const getVersionBadgeClasses = (status: MemberBuildStatus): string => {
+  if (status === 'latest') {
+    return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35';
+  }
+  if (status === 'old') {
+    return 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+  }
+  return 'bg-slate-700/40 text-slate-400 border border-slate-600/40';
+};
 
 interface AdminMembersViewProps {
   allUsers: UserProfile[];
@@ -127,6 +142,24 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                   <span className="flex items-center gap-1">
                     <Phone className="w-3 h-3 text-slate-500" /> {selectedMember.phone || 'N/A'}
                   </span>
+                  {(() => {
+                    const verInfo = classifyMemberAppBuild(selectedMember.appBuild, selectedMember.appVersion);
+                    const lastSeen = formatMemberLastSeen(selectedMember.appLastSeenAt);
+                    return (
+                      <>
+                        <span>•</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${getVersionBadgeClasses(verInfo.status)}`}
+                          title={`Reported app: ${verInfo.displayText} · Last seen: ${lastSeen}`}
+                        >
+                          {verInfo.label}
+                        </span>
+                        <span className="text-[10.5px] text-slate-500 font-mono">
+                          Last seen: {lastSeen}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -512,6 +545,27 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                 <div className="text-[10px] text-slate-400 uppercase tracking-wider">Emergency Contact</div>
                 <div className="text-slate-200 font-medium mt-0.5">{selectedMember.emergencyContact || 'N/A'}</div>
               </div>
+              {(() => {
+                const verInfo = classifyMemberAppBuild(selectedMember.appBuild, selectedMember.appVersion);
+                const lastSeen = formatMemberLastSeen(selectedMember.appLastSeenAt);
+                return (
+                  <>
+                    <div className="p-2.5 rounded-lg bg-[#090F24] border border-[#16274E]/70">
+                      <div className="text-[10px] text-slate-400 uppercase tracking-wider">App Version / Build</div>
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
+                        <span className="text-slate-200 font-mono font-medium">{verInfo.displayText}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${getVersionBadgeClasses(verInfo.status)}`}>
+                          {verInfo.label}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#090F24] border border-[#16274E]/70">
+                      <div className="text-[10px] text-slate-400 uppercase tracking-wider">App Last Seen</div>
+                      <div className="text-slate-200 font-mono font-medium mt-0.5">{lastSeen}</div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -619,6 +673,8 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
             const isActive = member.status === 'approved';
             const tierLabel = (member.subscriptionTier || 'Standard').toUpperCase();
             const hasDebt = (member.remainingDebt || 0) > 0;
+            const verInfo = classifyMemberAppBuild(member.appBuild, member.appVersion);
+            const lastSeen = formatMemberLastSeen(member.appLastSeenAt);
 
             return (
               <div
@@ -635,7 +691,7 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs sm:text-sm font-semibold text-white truncate group-hover:text-amber-300 transition-colors">
                         {member.name}
                       </span>
@@ -646,6 +702,12 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                         'bg-blue-500/10 text-blue-400 border border-blue-500/20'
                       }`}>
                         {tierLabel}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${getVersionBadgeClasses(verInfo.status)}`}
+                        title={`App: ${verInfo.displayText} · Last seen: ${lastSeen}`}
+                      >
+                        {verInfo.label}
                       </span>
                     </div>
 
@@ -662,6 +724,10 @@ export const AdminMembersView: React.FC<AdminMembersViewProps> = ({
                           <span className="font-mono text-slate-300">{member.phone}</span>
                         </>
                       )}
+                      <span>•</span>
+                      <span className="font-mono text-[10.5px] text-slate-400" title={verInfo.displayText}>
+                        {verInfo.displayText !== 'Not reported' ? `${verInfo.displayText} · ` : ''}Seen: {lastSeen}
+                      </span>
                     </div>
                   </div>
                 </div>
