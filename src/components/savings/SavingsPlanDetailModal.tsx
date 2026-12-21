@@ -95,6 +95,13 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
     .filter((r) => r.planId === plan.id && !['cancelled', 'rejected', 'expired'].includes(r.status))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
 
+  const rejectedFirstDeposit =
+    plan.status === 'pending_first_deposit' && evalState.pendingAmount === 0 && evalState.savedAmount === 0
+      ? installments
+          .filter((i) => i.planId === plan.id && i.status === 'rejected')
+          .sort((a, b) => String(b.decidedAt || b.updatedAt || b.createdAt).localeCompare(String(a.decidedAt || a.updatedAt || a.createdAt)))[0] || null
+      : null;
+
   const ringRadius = 46;
   const ringCirc = 2 * Math.PI * ringRadius;
   const ringDashOffset = ringCirc - (evalState.progressPercent / 100) * ringCirc;
@@ -311,6 +318,26 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
             </div>
           )}
 
+          {/* Rejected Week 1 Deposit Notice + Resubmit CTA */}
+          {rejectedFirstDeposit && (
+            <div className="p-3.5 rounded-2xl bg-rose-500/12 border border-rose-400/40 space-y-2.5 text-xs text-rose-100">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Week 1 Payment Rejected:</strong>{' '}
+                  {rejectedFirstDeposit.adminNotes || 'Verification mismatch.'} Please resubmit your Week 1 payment to activate this goal.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenPaySheet('installment', 1)}
+                className="w-full py-2 px-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold text-xs cursor-pointer"
+              >
+                Resubmit Week 1 Payment (৳{plan.weeklyAmount.toLocaleString()})
+              </button>
+            </div>
+          )}
+
           {/* Installment Timeline */}
           <div className="rounded-2xl p-4 bg-[#081024] border border-white/10 space-y-3">
             <div className="flex items-center justify-between">
@@ -510,13 +537,14 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
                     </div>
                   </div>
 
-                  {(plan.rewardStatus === 'awaiting_choice' || plan.rewardStatus === 'deferred_overdue') && (
+                  {((plan.rewardStatus === 'awaiting_choice' || plan.rewardStatus === 'pending_verification') &&
+                    plan.rewardChoiceType === 'or_choice') && (
                     <button
                       type="button"
                       onClick={onOpenRewardChoice}
                       className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
                     >
-                      {plan.rewardStatus === 'awaiting_choice' ? 'Choose' : 'Activate'}
+                      {plan.rewardChoiceSelected && plan.rewardChoiceSelected !== 'none' ? 'Change Pick' : 'Choose Perk'}
                     </button>
                   )}
                 </div>
@@ -539,7 +567,7 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
           })()}
 
           {/* Pause Controls */}
-          {plan.status !== 'cancelled' && !evalState.isTargetReached && !plan.fundsMovedToFlexible && (
+          {plan.status !== 'cancelled' && plan.status !== 'pending_first_deposit' && !evalState.isTargetReached && !plan.fundsMovedToFlexible && (
             <div className="rounded-2xl p-4 bg-[#081024] border border-white/10 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -691,6 +719,9 @@ export const SavingsPlanDetailModal: React.FC<SavingsPlanDetailModalProps> = ({
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                       <span>
                         Cancel "{plan.title}"? All saved funds (৳{evalState.savedAmount.toLocaleString()}) return to Flexible Balance with <strong>0 fees</strong>, but plan loyalty rewards will be revoked.
+                        {evalState.pendingAmount > 0 && (
+                          <> Note: you also have ৳{evalState.pendingAmount.toLocaleString()} in pending external verification — Admin will reject it once cancelled.</>
+                        )}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">

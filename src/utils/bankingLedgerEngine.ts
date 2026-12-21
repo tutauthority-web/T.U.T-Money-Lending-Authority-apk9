@@ -358,8 +358,13 @@ export async function executeAtomicAdminApproval(
         }
         if (planRef && planSnap?.exists()) {
           const planData = planSnap.data() as SavingsPlan;
-          const prevSaved = Number(planData.savedAmount || 0);
-          const nextSaved = prevSaved + Number(request.requestedAmount || 0);
+          if (planData.status === 'cancelled' || planData.fundsMovedToFlexible) {
+            throw new Error(`Cannot verify deposit for cancelled or closed savings plan "${planData.title}". Reject this transaction instead.`);
+          }
+          const roundAmt = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+          const reqAmt = roundAmt(Number(request.requestedAmount || 0));
+          const prevSaved = roundAmt(Number(planData.savedAmount || 0));
+          const nextSaved = roundAmt(prevSaved + reqAmt);
           const isExtra = currentTxData.savingsKind === 'extra_deposit';
           const targetAmt = Number(planData.targetAmount || 0);
           const isCompletedNow = nextSaved >= targetAmt && !planData.fundsMovedToFlexible;
@@ -368,12 +373,17 @@ export async function executeAtomicAdminApproval(
             : planData.status === 'pending_first_deposit'
             ? 'active'
             : planData.status;
+          const nextStreak = isExtra
+            ? Number(planData.currentStreak || 0)
+            : Number(planData.currentStreak || 0) + 1;
 
           const planUpdates: Record<string, any> = {
             savedAmount: nextSaved,
             status: nextStatus,
             confirmedInstallmentsCount: (Number(planData.confirmedInstallmentsCount) || 0) + (isExtra ? 0 : 1),
-            extraDepositsTotal: (Number(planData.extraDepositsTotal) || 0) + (isExtra ? Number(request.requestedAmount || 0) : 0),
+            extraDepositsTotal: roundAmt((Number(planData.extraDepositsTotal) || 0) + (isExtra ? reqAmt : 0)),
+            currentStreak: nextStreak,
+            longestStreak: Math.max(Number(planData.longestStreak || 0), nextStreak),
             lastInstallmentPaidAtIso: nowStr,
             updatedAt: nowStr
           };

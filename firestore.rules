@@ -83,54 +83,62 @@ service cloud.firestore {
       return val is int || val is float;
     }
 
+    function safeDeposit(data) {
+      return ('totalDeposit' in data && isNumeric(data.totalDeposit)) ? data.totalDeposit : 0;
+    }
+
+    function approxEq(a, b) {
+      return isNumeric(a) && isNumeric(b) && (a - b) < 0.01 && (b - a) < 0.01;
+    }
+
     function isValidUser(data) {
-      return (!('name' in data) || (data.name is string && data.name.size() < 100)) &&
+      return (!('name' in data) || data.name == null || (data.name is string && data.name.size() <= 160)) &&
              (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
-             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 40)) &&
              (!('status' in data) || (data.status is string && data.status in ['pending', 'approved', 'rejected', 'active', 'suspended', 'info_requested', 'verification_pending'])) &&
              (!('role' in data) || (data.role is string && data.role in ['admin', 'member', 'moderator', 'staff'])) &&
-             (!('nid' in data) || (data.nid is string && data.nid.size() <= 50)) &&
-             (!('address' in data) || (data.address is string && data.address.size() <= 500)) &&
-             (!('permanentAddress' in data) || (data.permanentAddress is string && data.permanentAddress.size() <= 500)) &&
-             (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 200)) &&
-             (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 50)) &&
-             (!('totalLoan' in data) || isNumeric(data.totalLoan)) &&
-             (!('totalDeposit' in data) || isNumeric(data.totalDeposit)) &&
-             (!('remainingDebt' in data) || isNumeric(data.remainingDebt)) &&
-             (!('totalRepaid' in data) || isNumeric(data.totalRepaid)) &&
-             (!('createdAt' in data) || (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt))) &&
-             (!('updatedAt' in data) || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt))) &&
-             (!('approvedAt' in data) || (data.approvedAt is string || data.approvedAt is timestamp || isNumeric(data.approvedAt))) &&
-             (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 5000)) &&
-             (!('assignedModerator' in data) || (data.assignedModerator is string && data.assignedModerator.size() <= 200)) &&
-             (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled is bool) &&
-             (!('promoNotificationsEnabled' in data) || data.promoNotificationsEnabled is bool) &&
-             (!('email' in data) || (data.email is string && data.email.size() < 100)) &&
-             (!('facebook' in data) || data.facebook is string) &&
-             (!('whatsapp' in data) || data.whatsapp is string) &&
-             (!('telegram' in data) || data.telegram is string) &&
-             (!('fatherName' in data) || data.fatherName is string) &&
-             (!('motherName' in data) || data.motherName is string) &&
-             (!('dob' in data) || data.dob is string) &&
-             (!('bloodGroup' in data) || data.bloodGroup is string) &&
-             (!('emergencyContact' in data) || data.emergencyContact is string) &&
-             (!('nomineeName' in data) || data.nomineeName is string) &&
-             (!('nomineeRelation' in data) || data.nomineeRelation is string) &&
+             (!('nid' in data) || data.nid == null || (data.nid is string && data.nid.size() <= 50)) &&
+             (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 500)) &&
+             (!('permanentAddress' in data) || data.permanentAddress == null || (data.permanentAddress is string && data.permanentAddress.size() <= 500)) &&
+             (!('occupation' in data) || data.occupation == null || (data.occupation is string && data.occupation.size() <= 200)) &&
+             (!('memberId' in data) || data.memberId == null || (data.memberId is string && data.memberId.size() <= 80)) &&
+             (!('totalLoan' in data) || data.totalLoan == null || isNumeric(data.totalLoan)) &&
+             (!('totalDeposit' in data) || data.totalDeposit == null || isNumeric(data.totalDeposit)) &&
+             (!('remainingDebt' in data) || data.remainingDebt == null || isNumeric(data.remainingDebt)) &&
+             (!('totalRepaid' in data) || data.totalRepaid == null || isNumeric(data.totalRepaid)) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp || data.createdAt is string || isNumeric(data.createdAt))) &&
+             (!('updatedAt' in data) || data.updatedAt == null || (data.updatedAt is timestamp || data.updatedAt is string || isNumeric(data.updatedAt))) &&
+             (!('approvedAt' in data) || data.approvedAt == null || (data.approvedAt is string || data.approvedAt is timestamp || isNumeric(data.approvedAt))) &&
+             (!('adminNotes' in data) || data.adminNotes == null || (data.adminNotes is string && data.adminNotes.size() <= 5000)) &&
+             (!('assignedModerator' in data) || data.assignedModerator == null || (data.assignedModerator is string && data.assignedModerator.size() <= 200)) &&
+             (!('emailNotificationsEnabled' in data) || data.emailNotificationsEnabled == null || data.emailNotificationsEnabled is bool) &&
+             (!('promoNotificationsEnabled' in data) || data.promoNotificationsEnabled == null || data.promoNotificationsEnabled is bool) &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160)) &&
+             (!('facebook' in data) || data.facebook == null || data.facebook is string) &&
+             (!('whatsapp' in data) || data.whatsapp == null || data.whatsapp is string) &&
+             (!('telegram' in data) || data.telegram == null || data.telegram is string) &&
+             (!('fatherName' in data) || data.fatherName == null || data.fatherName is string) &&
+             (!('motherName' in data) || data.motherName == null || data.motherName is string) &&
+             (!('dob' in data) || data.dob == null || data.dob is string) &&
+             (!('bloodGroup' in data) || data.bloodGroup == null || data.bloodGroup is string) &&
+             (!('emergencyContact' in data) || data.emergencyContact == null || data.emergencyContact is string) &&
+             (!('nomineeName' in data) || data.nomineeName == null || data.nomineeName is string) &&
+             (!('nomineeRelation' in data) || data.nomineeRelation == null || data.nomineeRelation is string) &&
              (!('subscriptionStatus' in data) || (data.subscriptionStatus is string) || data.subscriptionStatus == null) &&
              (!('subscriptionTier' in data) || (data.subscriptionTier is string) || data.subscriptionTier == null) &&
-             (!('subscriptionExpiresAt' in data) || (data.subscriptionExpiresAt is string) || data.subscriptionExpiresAt == null) &&
-             (!('continuousSubscriptionMonths' in data) || isNumeric(data.continuousSubscriptionMonths)) &&
-             (!('consecutiveNoLoanMonths' in data) || isNumeric(data.consecutiveNoLoanMonths)) &&
-             (!('loansTakenThisMonth' in data) || isNumeric(data.loansTakenThisMonth)) &&
-             (!('autoRenewSubscription' in data) || data.autoRenewSubscription is bool) &&
-             (!('lastSubscriptionPaidAt' in data) || (data.lastSubscriptionPaidAt is timestamp || data.lastSubscriptionPaidAt is string || isNumeric(data.lastSubscriptionPaidAt))) &&
-             (!('borrowingLimit' in data) || isNumeric(data.borrowingLimit)) &&
-             (!('hasUsedFirstSavingsPlanBenefit' in data) || data.hasUsedFirstSavingsPlanBenefit is bool) &&
+             (!('subscriptionExpiresAt' in data) || (data.subscriptionExpiresAt is string) || (data.subscriptionExpiresAt is timestamp) || data.subscriptionExpiresAt == null) &&
+             (!('continuousSubscriptionMonths' in data) || data.continuousSubscriptionMonths == null || isNumeric(data.continuousSubscriptionMonths)) &&
+             (!('consecutiveNoLoanMonths' in data) || data.consecutiveNoLoanMonths == null || isNumeric(data.consecutiveNoLoanMonths)) &&
+             (!('loansTakenThisMonth' in data) || data.loansTakenThisMonth == null || isNumeric(data.loansTakenThisMonth)) &&
+             (!('autoRenewSubscription' in data) || data.autoRenewSubscription == null || data.autoRenewSubscription is bool) &&
+             (!('lastSubscriptionPaidAt' in data) || data.lastSubscriptionPaidAt == null || (data.lastSubscriptionPaidAt is timestamp || data.lastSubscriptionPaidAt is string || isNumeric(data.lastSubscriptionPaidAt))) &&
+             (!('borrowingLimit' in data) || data.borrowingLimit == null || isNumeric(data.borrowingLimit)) &&
+             (!('hasUsedFirstSavingsPlanBenefit' in data) || data.hasUsedFirstSavingsPlanBenefit == null || data.hasUsedFirstSavingsPlanBenefit is bool) &&
              (!('savingsProfileBadge' in data) || data.savingsProfileBadge == null || (data.savingsProfileBadge is string && data.savingsProfileBadge.size() <= 80)) &&
-             (!('savingsLimitBonusAmount' in data) || (isNumeric(data.savingsLimitBonusAmount) && data.savingsLimitBonusAmount >= 0 && data.savingsLimitBonusAmount <= 10000)) &&
+             (!('savingsLimitBonusAmount' in data) || data.savingsLimitBonusAmount == null || (isNumeric(data.savingsLimitBonusAmount) && data.savingsLimitBonusAmount >= 0 && data.savingsLimitBonusAmount <= 10000)) &&
              (!('savingsLimitBonusExpiresAt' in data) || data.savingsLimitBonusExpiresAt == null || (data.savingsLimitBonusExpiresAt is string && data.savingsLimitBonusExpiresAt.size() <= 64)) &&
              (!('savingsLimitBonusStatus' in data) || data.savingsLimitBonusStatus == null || (data.savingsLimitBonusStatus is string && data.savingsLimitBonusStatus.size() <= 40)) &&
-             (!('savingsDiscountPercent' in data) || (isNumeric(data.savingsDiscountPercent) && data.savingsDiscountPercent >= 0 && data.savingsDiscountPercent <= 100)) &&
+             (!('savingsDiscountPercent' in data) || data.savingsDiscountPercent == null || (isNumeric(data.savingsDiscountPercent) && data.savingsDiscountPercent >= 0 && data.savingsDiscountPercent <= 100)) &&
              (!('savingsDiscountExpiresAt' in data) || data.savingsDiscountExpiresAt == null || (data.savingsDiscountExpiresAt is string && data.savingsDiscountExpiresAt.size() <= 64)) &&
              (!('savingsDiscountStatus' in data) || data.savingsDiscountStatus == null || (data.savingsDiscountStatus is string && data.savingsDiscountStatus.size() <= 40));
     }
@@ -827,8 +835,10 @@ service cloud.firestore {
               request.resource.data.amount > 0 &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) - request.resource.data.amount
+              )
             )
           )) &&
           (request.resource.data.type != 'savings_deposit' || (
@@ -845,8 +855,10 @@ service cloud.firestore {
             request.resource.data.amount > 0 &&
             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+            approxEq(
+              safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+              safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) - request.resource.data.amount
+            )
           )) &&
           (!(request.resource.data.type in ['savings_goal_release', 'savings_cancel_refund', 'savings_emergency_release']) || (
             request.resource.data.status == 'confirmed' &&
@@ -854,8 +866,10 @@ service cloud.firestore {
             request.resource.data.amount > 0 &&
             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + request.resource.data.amount
+            approxEq(
+              safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+              safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) + request.resource.data.amount
+            )
           ))
         ) ||
         (request.resource.data.isTransfer == true && request.resource.data.transferType == 'in' && request.resource.data.status == 'confirmed')
@@ -1241,7 +1255,7 @@ service cloud.firestore {
           request.resource.data.emergencyUnlockUsed == false &&
           (!('fundsMovedToFlexible' in request.resource.data) || request.resource.data.fundsMovedToFlexible == false) &&
           (!('extraDepositsTotal' in request.resource.data) || request.resource.data.extraDepositsTotal == 0) &&
-          request.resource.data.targetAmount == request.resource.data.weeklyAmount * request.resource.data.durationWeeks &&
+          approxEq(request.resource.data.targetAmount, request.resource.data.weeklyAmount * request.resource.data.durationWeeks) &&
           request.resource.data.rewardStatus == 'pending_verification' &&
           (!('rewardActivatedAtIso' in request.resource.data) || request.resource.data.rewardActivatedAtIso == null) &&
           (!('rewardDecidedBy' in request.resource.data) || request.resource.data.rewardDecidedBy == null) &&
@@ -1254,13 +1268,15 @@ service cloud.firestore {
               (!('currentStreak' in request.resource.data) || request.resource.data.currentStreak == 0)
             ) ||
             (
-              request.resource.data.savedAmount == request.resource.data.weeklyAmount &&
+              approxEq(request.resource.data.savedAmount, request.resource.data.weeklyAmount) &&
               request.resource.data.status == 'active' &&
               (!('confirmedInstallmentsCount' in request.resource.data) || request.resource.data.confirmedInstallmentsCount == 1) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.savedAmount
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) - request.resource.data.savedAmount
+              )
             )
           )
         )
@@ -1301,8 +1317,10 @@ service cloud.firestore {
               ]) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - (request.resource.data.savedAmount - resource.data.savedAmount)
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) - (request.resource.data.savedAmount - resource.data.savedAmount)
+              )
             ) ||
             // Action 2: Pause / Resume (strictly max 4 weeks total)
             (
@@ -1327,7 +1345,7 @@ service cloud.firestore {
               (!('fundsMovedToFlexible' in resource.data) || resource.data.fundsMovedToFlexible == false) &&
               request.resource.data.fundsMovedToFlexible == true &&
               request.resource.data.status in ['completed', 'cancelled'] &&
-              request.resource.data.releasedAmount == resource.data.savedAmount &&
+              approxEq(request.resource.data.releasedAmount, resource.data.savedAmount) &&
               (request.resource.data.rewardStatus == resource.data.rewardStatus || request.resource.data.rewardStatus == 'revoked') &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                 'status', 'fundsMovedToFlexible', 'fundsMovedAtIso', 'releasedAmount',
@@ -1335,8 +1353,10 @@ service cloud.firestore {
               ]) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (resource.data.savedAmount - resource.data.releasedAmount)
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) + (resource.data.savedAmount - resource.data.releasedAmount)
+              )
             ) ||
             // Action 5: Emergency OTP release updating releasedAmount atomically with Flexible Balance
             (
@@ -1351,8 +1371,17 @@ service cloud.firestore {
               ]) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + (request.resource.data.releasedAmount - resource.data.releasedAmount)
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) + (request.resource.data.releasedAmount - resource.data.releasedAmount)
+              )
+            ) ||
+            // Action 6: Member records preferred reward choice for Admin review (never approves or grants)
+            (
+              resource.data.rewardStatus in ['pending_verification', 'awaiting_choice'] &&
+              request.resource.data.rewardChoiceType == 'or_choice' &&
+              request.resource.data.rewardChoiceSelected in ['limit_increase', 'subscription_discount'] &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rewardChoiceSelected', 'updatedAt'])
             )
           )
         ))
@@ -1388,16 +1417,20 @@ service cloud.firestore {
               request.resource.data.method == 'Account Balance' &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit - request.resource.data.amount
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) - request.resource.data.amount
+              )
             ) ||
             (
               request.resource.data.status == 'confirmed' &&
               request.resource.data.kind in ['withdrawal_release', 'refund_release'] &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + request.resource.data.amount
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) + request.resource.data.amount
+              )
             )
           )
         )
@@ -1465,8 +1498,10 @@ service cloud.firestore {
               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'used', 'redeemedAtIso', 'updatedAt']) &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
               existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit ==
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.totalDeposit + resource.data.requestedAmount
+              approxEq(
+                safeDeposit(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data),
+                safeDeposit(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) + resource.data.requestedAmount
+              )
             )
           )
         )

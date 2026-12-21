@@ -71,7 +71,7 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
   onViewMember
 }) => {
   const [activeTab, setActiveTab] = useState<'emergency' | 'deposits' | 'plans' | 'rewards'>('rewards');
-  const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'paused' | 'completed' | 'cancelled'>('all');
+  const [planFilter, setPlanFilter] = useState<'all' | 'pending_first_deposit' | 'active' | 'paused' | 'completed' | 'cancelled'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectReasonMap, setRejectReasonMap] = useState<Record<string, string>>({});
@@ -640,6 +640,17 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
                       <span className="font-mono font-bold text-amber-300">{tx.transactionId || '—'}</span>
                     </div>
                   </div>
+                  {onViewMember && tx.userId && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onViewMember(tx.userId)}
+                        className="text-[11px] font-bold text-sky-300 hover:underline cursor-pointer"
+                      >
+                        View Member Dossier →
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-2">
                     <button
@@ -685,7 +696,7 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5">
-              {(['all', 'active', 'paused', 'completed', 'cancelled'] as const).map((f) => (
+              {(['all', 'pending_first_deposit', 'active', 'paused', 'completed', 'cancelled'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
@@ -696,7 +707,7 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
                       : 'bg-white/[0.05] text-slate-300 hover:text-white'
                   }`}
                 >
-                  {f}
+                  {f === 'pending_first_deposit' ? 'Pending Deposit' : f}
                 </button>
               ))}
             </div>
@@ -826,7 +837,11 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
                 });
                 const choiceValue =
                   rewardChoiceMap[claim.id] ||
-                  (claim.selectedOption === 'limit_increase' ? 'limit_increase' : 'subscription_discount');
+                  (linkedPlan?.rewardChoiceSelected === 'limit_increase' || linkedPlan?.rewardChoiceSelected === 'subscription_discount'
+                    ? linkedPlan.rewardChoiceSelected
+                    : claim.selectedOption === 'limit_increase'
+                    ? 'limit_increase'
+                    : 'subscription_discount');
 
                 return (
                   <div
@@ -1011,6 +1026,14 @@ export const AdminSavingsView: React.FC<AdminSavingsViewProps> = ({
                         placeholder="Denial reason (required if clicking Deny)..."
                         className="w-full px-3 py-2 rounded-xl bg-[#070E20] border border-white/10 text-xs text-white placeholder:text-slate-500"
                       />
+
+                      {(!isPaymentVerified || Boolean(isPlanStopped)) && (
+                        <p className="text-[11px] text-amber-200/90">
+                          {isPlanStopped
+                            ? 'Plan is cancelled or emergency-unlocked — deny this reward claim.'
+                            : 'Verify the Week 1 external deposit in Pending Installments before approving.'}
+                        </p>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2">
                         <button

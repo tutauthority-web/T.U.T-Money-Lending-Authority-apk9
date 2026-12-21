@@ -187,6 +187,14 @@ export function getMinWeeklyAmountForPlan(durationWeeks: number, isFirstPlan: bo
   return resolveRewardBracket(durationWeeks).minWeeklySecondPlan;
 }
 
+export function isEligibleForFirstSavingsPlan(
+  hasUsedFirstSavingsPlanBenefit: boolean | undefined | null,
+  existingPlans: ReadonlyArray<{ status?: string | null }>
+): boolean {
+  if (hasUsedFirstSavingsPlanBenefit) return false;
+  return !existingPlans.some((p) => p.status !== 'cancelled');
+}
+
 export function getDefaultRewardChoiceForBracket(bracket: SavingsRewardBracket): RewardChoiceSelection {
   if (bracket.optionType === 'both') return 'both';
   return 'none';

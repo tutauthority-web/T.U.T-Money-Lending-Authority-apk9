@@ -4,7 +4,7 @@ import type { Firestore } from 'firebase/firestore';
 import type { RewardChoiceSelection, SavingsPlan } from '../../types/savings';
 import type { UserProfile } from '../../App';
 import { resolveRewardBracket, SHARIAH_REWARD_DISCLAIMER } from '../../utils/savingsEngine';
-import { selectOrActivateSavingsReward } from '../../services/savingsService';
+import { formatSavingsError, selectOrActivateSavingsReward } from '../../services/savingsService';
 
 interface RewardChoiceModalProps {
   isOpen: boolean;
@@ -24,13 +24,16 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
   plan,
   user,
   hasOverdueLoan,
-  addToast,
-  dispatchSavingsEvent
+  addToast
 }) => {
   const bracket = resolveRewardBracket(plan.durationWeeks);
-  const [selected, setSelected] = useState<'limit_increase' | 'subscription_discount'>(
-    hasOverdueLoan ? 'subscription_discount' : 'limit_increase'
-  );
+  const initialChoice: 'limit_increase' | 'subscription_discount' =
+    plan.rewardChoiceSelected === 'subscription_discount' || plan.rewardChoiceSelected === 'limit_increase'
+      ? plan.rewardChoiceSelected
+      : hasOverdueLoan
+        ? 'subscription_discount'
+        : 'limit_increase';
+  const [selected, setSelected] = useState<'limit_increase' | 'subscription_discount'>(initialChoice);
   const [saving, setSaving] = useState(false);
 
   if (!isOpen) return null;
@@ -52,17 +55,10 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
         hasOverdueLoan
       });
 
-      await dispatchSavingsEvent?.('savings_reward_unlocked', {
-        user: { uid: user.uid, name: user.name, email: user.email, memberId: user.memberId },
-        loanId: plan.id,
-        tx: { loanReason: plan.title },
-        customNotes: res.note
-      });
-
-      addToast('Loyalty Reward Updated', res.note, res.appliedStatus === 'deferred_overdue' ? 'warning' : 'success');
+      addToast('Reward Preference Saved', res.note, res.appliedStatus === 'deferred_overdue' ? 'warning' : 'success');
       onClose();
     } catch (err: any) {
-      addToast('Could Not Claim Reward', err?.message || 'Unable to apply loyalty reward.', 'warning');
+      addToast('Could Not Save Preference', formatSavingsError(err, 'Unable to save reward preference.'), 'warning');
     } finally {
       setSaving(false);
     }
@@ -73,7 +69,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
       className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-[#020612]/85 backdrop-blur-md animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
-      aria-label="Choose Your Loyalty Reward"
+      aria-label="Choose Your Reward Preference"
     >
       <div className="w-full max-w-md rounded-[28px] bg-gradient-to-b from-[#111A36] to-[#060C1C] border border-amber-400/35 shadow-2xl overflow-hidden">
         <div className="p-6 space-y-5">
@@ -84,7 +80,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
               </div>
               <div>
                 <h3 className="text-lg font-bold text-white">
-                  {isDeferredUnlockOnly ? 'Activate Reserved Limit Boost' : 'Choose Your Reward'}
+                  {isDeferredUnlockOnly ? 'Reserved Limit Boost' : 'Choose Reward Preference'}
                 </h3>
                 <p className="text-xs text-slate-400">
                   {plan.title} · {bracket.tier.toUpperCase()} {bracket.tierDays}d included
@@ -104,7 +100,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
             <div className="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-400/35 flex items-start gap-2.5 text-xs text-amber-200">
               <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <span>
-                You currently have an overdue loan repayment. Borrow limit increases remain locked until the overdue loan is settled (Subscription Discount can be activated now).
+                You currently have an overdue loan repayment. Borrow limit increases remain locked until the overdue loan is settled (Subscription Discount can be requested now).
               </span>
             </div>
           )}
@@ -130,7 +126,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
                         +৳{bracket.limitIncreaseAmount.toLocaleString()} Borrowing Limit Boost
                       </div>
                       <p className="text-xs text-slate-300 mt-0.5">
-                        Valid for {bracket.limitIncreaseDays || 30} days. {hasOverdueLoan ? 'Reserved until overdue loan is cleared.' : 'Activates right away.'}
+                        Valid for {bracket.limitIncreaseDays || 30} days. {hasOverdueLoan ? 'Reserved until overdue loan is cleared.' : 'Applied by Admin upon verification.'}
                       </p>
                     </div>
                   </div>
@@ -163,7 +159,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
                         {bracket.discountPercent}% Subscription Discount Voucher
                       </div>
                       <p className="text-xs text-slate-300 mt-0.5">
-                        Apply toward your next Silver/Gold renewal. Valid for {bracket.discountExpiryDays || 60} days.
+                        Apply toward your next Silver/Gold renewal. Valid for {bracket.discountExpiryDays || 60} days after Admin approval.
                       </p>
                     </div>
                   </div>
@@ -179,7 +175,7 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
             </div>
           ) : (
             <div className="p-4 rounded-2xl bg-emerald-500/12 border border-emerald-400/35 text-xs text-emerald-100 leading-relaxed">
-              Your overdue loan has been checked. Tap below to activate your reserved{' '}
+              Once your overdue loan is cleared, Admin will review and activate your reserved{' '}
               <strong>+৳{bracket.limitIncreaseAmount.toLocaleString()}</strong> borrowing limit boost for 30 days.
             </div>
           )}
@@ -190,12 +186,12 @@ export const RewardChoiceModal: React.FC<RewardChoiceModalProps> = ({
 
           <button
             type="button"
-            disabled={saving || (isDeferredUnlockOnly && hasOverdueLoan)}
+            disabled={saving || isDeferredUnlockOnly}
             onClick={handleConfirm}
             className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-            {isDeferredUnlockOnly ? 'Activate Limit Boost' : 'Confirm Reward Selection'}
+            {isDeferredUnlockOnly ? 'Awaiting Admin Activation' : 'Save Reward Preference'}
           </button>
         </div>
       </div>

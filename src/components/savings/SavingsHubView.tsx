@@ -133,7 +133,14 @@ export const SavingsHubView: React.FC<SavingsHubViewProps> = ({
 
   const suggestedGoals = useMemo(() => getSuggestedGoals(), []);
   const visibleGoals = showAllPopular ? suggestedGoals : suggestedGoals.slice(0, 4);
-  const maxPlansReached = activePlans.length >= MAX_ACTIVE_SAVINGS_PLANS;
+  const runningPlansCount = useMemo(
+    () =>
+      plans.filter(
+        (p) => p.status === 'active' || p.status === 'paused' || p.status === 'pending_first_deposit'
+      ).length,
+    [plans]
+  );
+  const maxPlansReached = runningPlansCount >= MAX_ACTIVE_SAVINGS_PLANS;
 
   const fmt = (n: number) => (hideBalances ? '•••••' : `৳${Math.round(n).toLocaleString()}`);
 

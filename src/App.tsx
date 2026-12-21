@@ -4277,10 +4277,15 @@ export default function App() {
 
     const now = new Date();
     savingsPlans.forEach((plan) => {
+      const dateUnlockReady =
+        plan.withdrawalMode !== 'date_unlock' ||
+        !plan.currentEndDateIso ||
+        now.getTime() >= new Date(plan.currentEndDateIso).getTime();
       if (
         plan.status === 'completed' &&
         !plan.fundsMovedToFlexible &&
         plan.autoMoveAtIso &&
+        dateUnlockReady &&
         new Date(plan.autoMoveAtIso).getTime() <= now.getTime() &&
         !autoMovedSavingsIdsRef.current.has(plan.id)
       ) {
@@ -5744,7 +5749,9 @@ export default function App() {
           decidedBy: auth.currentUser?.email || 'admin',
           decidedAt: nowStr,
           updatedAt: nowStr
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn('[rejectTransaction] Failed to update savings_installment:', err?.message || err);
+        });
       }
       await logAuditEvent('Transaction Rejected', `Rejected ${tx.type} of ৳${tx.amount.toLocaleString()} for ${tx.userName} (${tx.userId})`, 'warning');
       

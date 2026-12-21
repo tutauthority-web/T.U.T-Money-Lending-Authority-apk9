@@ -940,7 +940,9 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
                 decidedAt: nowStr,
                 updatedAt: nowStr
               });
-            } catch {}
+            } catch (instErr) {
+              console.warn('[AdminPortalV4] Failed to mark savings_installment rejected:', instErr);
+            }
           }
 
           await logAuditEvent(

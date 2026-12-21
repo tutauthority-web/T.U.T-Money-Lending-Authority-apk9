@@ -27,6 +27,7 @@ import {
   formatRewardClaimLabel,
   getDefaultRewardChoiceForBracket,
   getMinWeeklyAmountForPlan,
+  isEligibleForFirstSavingsPlan,
   MAX_ACTIVE_SAVINGS_PLANS,
   MAX_PAUSE_WEEKS_PER_PLAN,
   MIN_SAVINGS_DURATION_WEEKS,
@@ -35,6 +36,29 @@ import {
 
 function roundMoney(v: number): number {
   return Math.round((Number(v) || 0) * 100) / 100;
+}
+
+export function formatSavingsError(error: unknown, fallback = 'দুঃখিত, এখন শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।'): string {
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+  const code = String((error as any)?.code || '').toLowerCase();
+  const msgLower = rawMessage.toLowerCase();
+
+  if (code.includes('permission-denied') || msgLower.includes('missing or insufficient permissions')) {
+    return 'অনুমতি সমস্যা (permission-denied): আপনার অ্যাকাউন্ট তথ্য যাচাই করতে পারেনি। অনুগ্রহ করে রিফ্রেশ করে আবার চেষ্টা করুন।';
+  }
+  if (code.includes('unauthenticated') || msgLower.includes('login session')) {
+    return 'আপনার লগইন সেশন শেষ হয়েছে। আবার লগইন করে চেষ্টা করুন।';
+  }
+  if (code.includes('unavailable') || msgLower.includes('network') || msgLower.includes('offline')) {
+    return 'ইন্টারনেট সংযোগে সমস্যা হচ্ছে। সংযোগ ঠিক করে আবার চেষ্টা করুন।';
+  }
+  if (code.includes('failed-precondition') || code.includes('aborted')) {
+    return 'সার্ভারের সাথে সিঙ্ক করতে সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করুন।';
+  }
+  if (rawMessage && rawMessage.length <= 220) {
+    return rawMessage;
+  }
+  return fallback;
 }
 
 function logSavingsFirestoreError(
@@ -53,7 +77,11 @@ function logSavingsFirestoreError(
     userId: auth.currentUser?.uid || null
   };
   console.error('[Savings Firestore Error]:', JSON.stringify(detail));
-  throw error instanceof Error ? error : new Error(String(error));
+  const errObj = error instanceof Error ? error : new Error(String(error));
+  if (!(errObj as any).savingsPath) {
+    (errObj as any).savingsPath = path;
+  }
+  throw errObj;
 }
 
 function makeShortCode(len = 4): string {
@@ -112,6 +140,11 @@ export async function createSavingsPlan(
     transactionId = ''
   } = input;
 
+  const currentAuthUid = getAuth().currentUser?.uid;
+  if (!currentAuthUid || currentAuthUid !== user.uid) {
+    throw new Error('Your login session expired. Please sign in again and retry.');
+  }
+
   const cleanWeekly = Math.round(Number(weeklyAmount));
   const cleanWeeks = Math.floor(Number(durationWeeks));
   if (!Number.isFinite(cleanWeeks) || cleanWeeks < MIN_SAVINGS_DURATION_WEEKS || cleanWeeks > 104) {
@@ -125,7 +158,7 @@ export async function createSavingsPlan(
     throw new Error(`You can have at most ${MAX_ACTIVE_SAVINGS_PLANS} active savings plans at a time.`);
   }
 
-  const isFirstPlan = !user.hasUsedFirstSavingsPlanBenefit && existingPlans.length === 0;
+  const isFirstPlan = isEligibleForFirstSavingsPlan(user.hasUsedFirstSavingsPlanBenefit, existingPlans);
   const minWeekly = getMinWeeklyAmountForPlan(cleanWeeks, isFirstPlan);
   if (!Number.isFinite(cleanWeekly) || cleanWeekly < minWeekly) {
     throw new Error(
@@ -135,9 +168,10 @@ export async function createSavingsPlan(
     );
   }
 
-  const cleanAccountNumber = accountNumber.trim().slice(0, 60);
-  const cleanTransactionId = transactionId.trim().slice(0, 100);
-  if (firstDepositMethod === 'Bkash' || firstDepositMethod === 'Nagad') {
+  const isMobileMethod = firstDepositMethod === 'Bkash' || firstDepositMethod === 'Nagad';
+  const cleanAccountNumber = isMobileMethod ? accountNumber.trim().slice(0, 60) : '';
+  const cleanTransactionId = isMobileMethod ? transactionId.trim().slice(0, 100) : '';
+  if (isMobileMethod) {
     if (!cleanAccountNumber || !cleanTransactionId) {
       throw new Error('Sender account number and Transaction ID are required for bKash/Nagad payment.');
     }
@@ -182,7 +216,8 @@ export async function createSavingsPlan(
         throw new Error('Member profile not found.');
       }
       const liveUser = userSnap.data() as UserProfile;
-      const liveDeposit = Number(liveUser.totalDeposit) || 0;
+      const rawDeposit = Number(liveUser.totalDeposit);
+      const liveDeposit = Number.isFinite(rawDeposit) && rawDeposit >= 0 ? rawDeposit : 0;
 
       if (payFromBalance && liveDeposit < cleanWeekly) {
         const shortfall = roundMoney(cleanWeekly - liveDeposit);
@@ -429,7 +464,11 @@ export async function paySavingsInstallmentWithBalance(
 
       const liveUser = userSnap.data() as UserProfile;
       const livePlan = planSnap.data() as SavingsPlan;
-      const liveDeposit = Number(liveUser.totalDeposit) || 0;
+      if (livePlan.status === 'cancelled' || livePlan.fundsMovedToFlexible) {
+        throw new Error('This savings plan is closed or cancelled and cannot accept payments.');
+      }
+      const rawDeposit = Number(liveUser.totalDeposit);
+      const liveDeposit = Number.isFinite(rawDeposit) && rawDeposit >= 0 ? rawDeposit : 0;
 
       if (liveDeposit < cleanAmt) {
         const shortfall = roundMoney(cleanAmt - liveDeposit);
@@ -541,14 +580,17 @@ export async function submitExternalSavingsPayment(
     weekIndex: number;
     kind: 'installment' | 'extra_deposit';
     method: 'Bkash' | 'Nagad' | 'Cash';
-    accountNumber: string;
-    transactionId: string;
+    accountNumber?: string;
+    transactionId?: string;
   }
 ): Promise<{ installmentId: string; txId: string; memoId: string }> {
   const cleanAmt = roundMoney(params.amount);
   if (cleanAmt <= 0) throw new Error('Payment amount must be positive.');
-  if (!params.accountNumber.trim() || !params.transactionId.trim()) {
-    throw new Error('Sender account number and Transaction ID / reference are required.');
+  const isMobileMethod = params.method === 'Bkash' || params.method === 'Nagad';
+  const cleanAccountNumber = isMobileMethod ? (params.accountNumber || '').trim().slice(0, 60) : (params.accountNumber || '').trim().slice(0, 60);
+  const cleanTransactionId = isMobileMethod ? (params.transactionId || '').trim().slice(0, 100) : (params.transactionId || '').trim().slice(0, 100);
+  if (isMobileMethod && (!cleanAccountNumber || !cleanTransactionId)) {
+    throw new Error('Sender account number and Transaction ID are required for bKash/Nagad payment.');
   }
 
   const nowIso = new Date().toISOString();
@@ -561,19 +603,26 @@ export async function submitExternalSavingsPayment(
       const planRef = doc(db, 'savings_plans', params.plan.id);
       const planSnap = await t.get(planRef);
       if (!planSnap.exists()) throw new Error('Savings plan not found.');
+      const livePlan = planSnap.data() as SavingsPlan;
+      if (livePlan.status === 'cancelled' || livePlan.fundsMovedToFlexible) {
+        throw new Error('This savings plan is closed or cancelled and cannot accept payments.');
+      }
+
+      const cleanUserName = String(params.user.name || 'Member').trim().slice(0, 120) || 'Member';
+      const cleanPlanTitle = String(livePlan.title || params.plan.title || 'Amanah Goal').trim().slice(0, 100) || 'Amanah Goal';
 
       t.set(doc(db, 'savings_installments', instId), {
         id: instId,
         planId: params.plan.id,
         userId: params.user.uid,
-        userName: params.user.name || 'Member',
-        planTitle: params.plan.title,
+        userName: cleanUserName,
+        planTitle: cleanPlanTitle,
         weekIndex: params.weekIndex,
         kind: params.kind,
         amount: cleanAmt,
         method: params.method,
-        accountNumber: params.accountNumber.trim(),
-        transactionId: params.transactionId.trim(),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber } : {}),
+        ...(cleanTransactionId ? { transactionId: cleanTransactionId } : {}),
         memoId,
         linkedTxId: txId,
         idempotencyKey: `ext_inst_${params.plan.id}_${instId}`,
@@ -584,7 +633,7 @@ export async function submitExternalSavingsPayment(
 
       t.set(doc(db, 'transactions', txId), {
         userId: params.user.uid,
-        userName: params.user.name || 'Member',
+        userName: cleanUserName.slice(0, 99),
         type: 'savings_deposit',
         savingsPlanId: params.plan.id,
         savingsInstallmentId: instId,
@@ -592,14 +641,15 @@ export async function submitExternalSavingsPayment(
         amount: cleanAmt,
         exactAmount: cleanAmt,
         method: params.method,
-        accountNumber: params.accountNumber.trim(),
-        transactionId: params.transactionId.trim(),
+        ...(cleanAccountNumber ? { accountNumber: cleanAccountNumber.slice(0, 49) } : {}),
+        ...(cleanTransactionId ? { transactionId: cleanTransactionId.slice(0, 99) } : {}),
         status: 'pending',
         memoId,
-        reference:
+        reference: (
           params.kind === 'extra_deposit'
-            ? `Extra Savings Verification -> "${params.plan.title}"`
-            : `Goal "${params.plan.title}" — Week ${params.weekIndex} Verification`,
+            ? `Extra Savings Verification -> "${cleanPlanTitle}"`
+            : `Goal "${cleanPlanTitle}" — Week ${params.weekIndex} Verification`
+        ).slice(0, 200),
         idempotencyKey: `tx_ext_inst_${params.plan.id}_${instId}`,
         timestamp: serverTimestamp(),
         updatedAt: serverTimestamp()
@@ -813,6 +863,20 @@ export async function moveCompletedPlanToFlexible(
         throw new Error('No unreleased goal balance remaining.');
       }
 
+      if (
+        livePlan.withdrawalMode === 'date_unlock' &&
+        !autoMoved &&
+        livePlan.currentEndDateIso &&
+        Date.now() < new Date(livePlan.currentEndDateIso).getTime()
+      ) {
+        const unlockLabel = new Date(livePlan.currentEndDateIso).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric'
+        });
+        throw new Error(`Date Unlock plan releases on ${unlockLabel} once the full duration elapses.`);
+      }
+
       const isEarlyFlex =
         livePlan.withdrawalMode === 'flexible_goal' && liveSaved < Number(livePlan.targetAmount || 0);
 
@@ -891,125 +955,37 @@ export async function selectOrActivateSavingsReward(
   const nowIso = new Date().toISOString();
   const bracket = resolveRewardBracket(params.plan.durationWeeks);
   const planRef = doc(db, 'savings_plans', params.plan.id);
-  const userRef = doc(db, 'users', params.user.uid);
-  const rewardRef = doc(db, 'savings_rewards', `rew_${params.plan.id}`);
 
-  let appliedStatus: SavingsPlan['rewardStatus'] = 'claimed';
-  let note = '';
-
-  try {
-    await runTransaction(db, async (t) => {
-      const [planSnap, userSnap, rewSnap] = await Promise.all([
-        t.get(planRef),
-        t.get(userRef),
-        t.get(rewardRef)
-      ]);
-      if (!planSnap.exists() || !userSnap.exists()) throw new Error('Plan or account record not found.');
-
-      const livePlan = planSnap.data() as SavingsPlan;
-      const liveUser = userSnap.data() as UserProfile;
-
-      if (livePlan.emergencyUnlockUsed || livePlan.status === 'cancelled') {
-        throw new Error('Rewards are no longer eligible on this plan.');
-      }
-
-      if (!livePlan.isFirstPlan) {
-        const isCompleted = Number(livePlan.savedAmount || 0) >= Number(livePlan.targetAmount || 0);
-        const isDurationElapsed = Date.now() >= new Date(livePlan.currentEndDateIso).getTime();
-        if (!isCompleted || !isDurationElapsed) {
-          throw new Error('Follow-up plan rewards unlock after 100% funded and full duration completed.');
-        }
-      }
-
-      const { newTier, newExpiresAtIso } = computeExtendedSubscriptionExpiry({
-        currentTier: liveUser.subscriptionTier,
-        currentStatus: liveUser.subscriptionStatus,
-        currentExpiresAt: liveUser.subscriptionExpiresAt,
-        rewardTier: bracket.tier,
-        rewardDays: bracket.tierDays
-      });
-
-      const userUpdates: Record<string, any> = {
-        subscriptionTier: newTier,
-        subscriptionStatus: 'active',
-        subscriptionExpiresAt: newExpiresAtIso,
-        borrowingLimit: Math.max(Number(liveUser.borrowingLimit || 0), newTier === 'gold' ? 2500 : 1500),
-        updatedAt: serverTimestamp()
-      };
-
-      let limitStatus: 'none' | 'active' | 'deferred_overdue' = 'none';
-      let discountStatus: 'none' | 'available' = 'none';
-
-      if (params.choice === 'limit_increase' || params.choice === 'both') {
-        if (params.hasOverdueLoan) {
-          appliedStatus = 'deferred_overdue';
-          limitStatus = 'deferred_overdue';
-          userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-          userUpdates.savingsLimitBonusStatus = 'deferred_overdue';
-          note = `৳${bracket.limitIncreaseAmount} limit boost is reserved and unlocks once your overdue loan is cleared.`;
-        } else {
-          appliedStatus = 'claimed';
-          limitStatus = 'active';
-          userUpdates.savingsLimitBonusAmount = bracket.limitIncreaseAmount;
-          userUpdates.savingsLimitBonusExpiresAt = addDaysIso(nowIso, bracket.limitIncreaseDays || 30);
-          userUpdates.savingsLimitBonusStatus = 'active';
-          note = `৳${bracket.limitIncreaseAmount} borrow limit boost active for 30 days.`;
-        }
-      }
-
-      if (params.choice === 'subscription_discount' || params.choice === 'both') {
-        discountStatus = 'available';
-        userUpdates.savingsDiscountPercent = bracket.discountPercent;
-        userUpdates.savingsDiscountExpiresAt = addDaysIso(nowIso, bracket.discountExpiryDays || 60);
-        userUpdates.savingsDiscountStatus = 'available';
-        if (params.choice === 'subscription_discount') {
-          appliedStatus = 'claimed';
-          note = `${bracket.discountPercent}% subscription discount voucher unlocked (valid 60 days).`;
-        } else {
-          note += ` + ${bracket.discountPercent}% subscription discount unlocked!`;
-        }
-      }
-
-      t.update(userRef, userUpdates);
-      t.update(planRef, {
-        rewardStatus: appliedStatus,
-        rewardChoiceSelected: params.choice,
-        rewardActivatedAtIso: livePlan.rewardActivatedAtIso || nowIso,
-        updatedAt: nowIso
-      });
-
-      const rewPayload = {
-        id: `rew_${livePlan.id}`,
-        userId: params.user.uid,
-        userName: liveUser.name || 'Member',
-        planId: livePlan.id,
-        planTitle: livePlan.title,
-        isFirstPlan: livePlan.isFirstPlan,
-        bracketWeeks: bracket.bracketWeeks,
-        rewardTier: bracket.tier,
-        rewardTierDays: bracket.tierDays,
-        selectedOption: params.choice,
-        limitIncreaseAmount: bracket.limitIncreaseAmount,
-        limitIncreaseStatus: limitStatus,
-        limitActivatedAtIso: limitStatus === 'active' ? nowIso : null,
-        limitExpiresAtIso: limitStatus === 'active' ? addDaysIso(nowIso, bracket.limitIncreaseDays || 30) : null,
-        discountPercent: bracket.discountPercent,
-        discountStatus,
-        discountExpiresAtIso: discountStatus === 'available' ? addDaysIso(nowIso, bracket.discountExpiryDays || 60) : null,
-        profileBadge: bracket.profileBadge || null,
-        completionCertificate: bracket.completionCertificate,
-        status: appliedStatus,
-        grantedAtIso: rewSnap.exists() ? (rewSnap.data()?.grantedAtIso || nowIso) : nowIso,
-        updatedAt: nowIso
-      };
-      if (rewSnap.exists()) t.update(rewardRef, rewPayload);
-      else t.set(rewardRef, rewPayload);
-    });
-
-    return { appliedStatus, note };
-  } catch (err) {
-    return logSavingsFirestoreError(err, 'update', `savings_plans/${params.plan.id}`);
+  if (params.plan.emergencyUnlockUsed || params.plan.status === 'cancelled') {
+    throw new Error('Rewards are no longer eligible on this plan.');
   }
+
+  // Members never self-approve tiers, limits, or discounts directly.
+  // For or_choice brackets awaiting Admin verification, record the member's preference on the plan.
+  if (
+    (params.choice === 'limit_increase' || params.choice === 'subscription_discount') &&
+    bracket.optionType === 'or_choice' &&
+    (params.plan.rewardStatus === 'pending_verification' || params.plan.rewardStatus === 'awaiting_choice')
+  ) {
+    try {
+      await updateDoc(planRef, {
+        rewardChoiceSelected: params.choice,
+        updatedAt: nowIso
+      });
+      const choiceText =
+        params.choice === 'limit_increase'
+          ? `+৳${bracket.limitIncreaseAmount} borrowing limit boost${params.hasOverdueLoan ? ' (will stay deferred until overdue loan is cleared)' : ''}`
+          : `${bracket.discountPercent}% subscription discount voucher`;
+      return {
+        appliedStatus: params.plan.rewardStatus,
+        note: `Preference saved: ${choiceText}. Admin will apply it upon verification.`
+      };
+    } catch (err) {
+      return logSavingsFirestoreError(err, 'update', `savings_plans/${params.plan.id}`);
+    }
+  }
+
+  throw new Error('Rewards are activated exclusively after Admin verification. Please check your plan reward status.');
 }
 
 export async function submitEmergencyUnlockRequest(

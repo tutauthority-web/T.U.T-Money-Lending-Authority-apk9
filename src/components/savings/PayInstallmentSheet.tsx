@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -15,6 +15,7 @@ import type { Firestore } from 'firebase/firestore';
 import type { SavingsInstallmentMethod, SavingsPlan } from '../../types/savings';
 import type { UserProfile } from '../../App';
 import {
+  formatSavingsError,
   paySavingsInstallmentWithBalance,
   submitExternalSavingsPayment
 } from '../../services/savingsService';
@@ -55,7 +56,10 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
       ? Math.min(plan.weeklyAmount, Math.max(1, remainingToGoal))
       : Math.min(Math.max(plan.weeklyAmount, 50), Math.max(1, remainingToGoal));
 
-  const [source, setSource] = useState<'balance' | 'external'>('balance');
+  const flexibleBalance = Math.max(0, Number(user.totalDeposit) || 0);
+  const [source, setSource] = useState<'balance' | 'external'>(
+    flexibleBalance >= defaultAmt ? 'balance' : 'external'
+  );
   const [extMethod, setExtMethod] = useState<'Bkash' | 'Nagad' | 'Cash'>('Bkash');
   const [customAmount, setCustomAmount] = useState<string>(String(defaultAmt));
   const [accountNumber, setAccountNumber] = useState<string>(user.phone || '');
@@ -64,9 +68,19 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const liveBal = Math.max(0, Number(user.totalDeposit) || 0);
+    setSource(liveBal >= defaultAmt ? 'balance' : 'external');
+    setExtMethod('Bkash');
+    setCustomAmount(String(defaultAmt));
+    setAccountNumber(user.phone || '');
+    setTrxId('');
+    setErrorMsg(null);
+  }, [isOpen, plan.id, mode, defaultAmt, user.phone, user.totalDeposit]);
+
   if (!isOpen) return null;
 
-  const flexibleBalance = Math.max(0, Number(user.totalDeposit) || 0);
   const amountNum = mode === 'installment' ? defaultAmt : Math.round(Number(customAmount) || 0);
   const shortfall = Math.max(0, amountNum - flexibleBalance);
   const insufficientBalance = source === 'balance' && amountNum > flexibleBalance;
@@ -126,17 +140,14 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
         onSuccess({ method: 'Account Balance', amount: amountNum, completedNow: res.completedNow });
         onClose();
       } catch (err: any) {
-        setErrorMsg(err?.message || 'Could not process Flexible Balance payment.');
+        setErrorMsg(formatSavingsError(err, 'Could not process Flexible Balance payment.'));
       } finally {
         setSubmitting(false);
       }
     } else {
-      if (!accountNumber.trim() || !trxId.trim()) {
-        setErrorMsg(
-          extMethod === 'Cash'
-            ? 'Please enter the payer mobile number and cash desk reference / slip ID.'
-            : 'Please enter your sender mobile number and bKash/Nagad Transaction ID.'
-        );
+      const isMobile = extMethod === 'Bkash' || extMethod === 'Nagad';
+      if (isMobile && (!accountNumber.trim() || !trxId.trim())) {
+        setErrorMsg('Please enter your sender mobile number and bKash/Nagad Transaction ID.');
         return;
       }
       setSubmitting(true);
@@ -148,8 +159,8 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
           weekIndex: mode === 'installment' ? weekIndex : 0,
           kind: mode,
           method: extMethod,
-          accountNumber,
-          transactionId: trxId
+          accountNumber: isMobile ? accountNumber.trim() : accountNumber.trim(),
+          transactionId: isMobile ? trxId.trim() : trxId.trim()
         });
 
         await dispatchSavingsEvent?.('savings_deposit_submitted', {
@@ -160,7 +171,7 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
             amount: amountNum,
             method: extMethod,
             memoId: res.memoId,
-            transactionId: trxId.trim(),
+            ...(trxId.trim() ? { transactionId: trxId.trim() } : {}),
             loanReason: plan.title
           }
         });
@@ -173,7 +184,7 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
         onSuccess({ method: extMethod, amount: amountNum });
         onClose();
       } catch (err: any) {
-        setErrorMsg(err?.message || 'Failed to submit external savings payment.');
+        setErrorMsg(formatSavingsError(err, 'Failed to submit external savings payment.'));
       } finally {
         setSubmitting(false);
       }
@@ -395,14 +406,14 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
                   </div>
                 ) : (
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-300">
-                    Hand cash to the T.U.T. Operations Desk and enter your phone + receipt note below.
+                    Hand cash to the T.U.T. Operations Desk. Contact number and receipt note are optional.
                   </div>
                 )}
 
                 <div className="space-y-2.5">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      {extMethod === 'Cash' ? 'Payer Contact Number' : `Your ${extMethod === 'Bkash' ? 'bKash' : 'Nagad'} Number`}
+                      {extMethod === 'Cash' ? 'Payer Contact Number (optional)' : `Your ${extMethod === 'Bkash' ? 'bKash' : 'Nagad'} Number`}
                     </label>
                     <input
                       type="text"
@@ -414,7 +425,7 @@ export const PayInstallmentSheet: React.FC<PayInstallmentSheetProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      {extMethod === 'Cash' ? 'Desk Reference / Slip Note' : 'Transaction ID (TrxID)'}
+                      {extMethod === 'Cash' ? 'Desk Reference / Slip Note (optional)' : 'Transaction ID (TrxID)'}
                     </label>
                     <input
                       type="text"

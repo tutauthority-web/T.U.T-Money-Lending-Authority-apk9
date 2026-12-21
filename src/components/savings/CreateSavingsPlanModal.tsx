@@ -36,6 +36,7 @@ import {
   addDaysIso,
   alignToWeekdayIso,
   getMinWeeklyAmountForPlan,
+  isEligibleForFirstSavingsPlan,
   MAX_ACTIVE_SAVINGS_PLANS,
   MIN_SAVINGS_DURATION_WEEKS,
   QUICK_WEEKLY_AMOUNTS,
@@ -43,7 +44,7 @@ import {
   SHARIAH_REWARD_DISCLAIMER,
   WEEKDAY_NAMES
 } from '../../utils/savingsEngine';
-import { createSavingsPlan } from '../../services/savingsService';
+import { createSavingsPlan, formatSavingsError } from '../../services/savingsService';
 import { SavingsSproutIcon } from '../icons/SavingsSproutIcon';
 import { BkashMarkSVG, NagadMarkSVG } from '../PaymentBrandLogos';
 
@@ -169,8 +170,10 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
   ).length;
   const maxPlansReached = activeCount >= MAX_ACTIVE_SAVINGS_PLANS;
 
-  const isFirstPlan = !user.hasUsedFirstSavingsPlanBenefit && existingPlans.length === 0;
-  const parsedWeeks = Math.max(MIN_SAVINGS_DURATION_WEEKS, Math.floor(Number(durationWeeks) || 12));
+  const isFirstPlan = isEligibleForFirstSavingsPlan(user.hasUsedFirstSavingsPlanBenefit, existingPlans);
+  const rawWeeksNum = Number(durationWeeks);
+  const isDurationValid = Number.isFinite(rawWeeksNum) && Math.floor(rawWeeksNum) >= MIN_SAVINGS_DURATION_WEEKS && Math.floor(rawWeeksNum) <= 104;
+  const parsedWeeks = Math.max(MIN_SAVINGS_DURATION_WEEKS, Math.min(104, Math.floor(rawWeeksNum) || 12));
   const parsedWeekly = Math.round(Number(weeklyAmount) || 0);
   const minWeeklyAllowed = getMinWeeklyAmountForPlan(parsedWeeks, isFirstPlan);
   const bracket = resolveRewardBracket(parsedWeeks);
@@ -208,7 +211,7 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
 
   const handleNextToConfirm = () => {
     setErrorMsg(null);
-    if (parsedWeeks < MIN_SAVINGS_DURATION_WEEKS || parsedWeeks > 104) {
+    if (!isDurationValid) {
       setErrorMsg(`Duration must be between ${MIN_SAVINGS_DURATION_WEEKS} and 104 weeks.`);
       return;
     }
@@ -219,6 +222,12 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
           : `For a ${parsedWeeks}-week follow-up plan, minimum weekly amount is ৳${minWeeklyAllowed}.`
       );
       return;
+    }
+    // Auto-select mobile banking / cash if Flexible Balance is insufficient so users are never stuck on a disabled button
+    if (flexibleBalance < parsedWeekly) {
+      setPaymentSource('external');
+    } else {
+      setPaymentSource('balance');
     }
     setStep(2);
   };
@@ -327,7 +336,9 @@ export const CreateSavingsPlanModal: React.FC<CreateSavingsPlanModalProps> = ({
       onClose();
     } catch (err: any) {
       console.error('[CreateSavingsPlanModal] Failed to start savings plan:', err);
-      setErrorMsg('দুঃখিত, এখন শুরু করা যাচ্ছে না। একটু পরে আবার চেষ্টা করুন।');
+      const friendly = formatSavingsError(err);
+      setErrorMsg(friendly);
+      addToast('Plan Creation Failed', friendly, 'warning');
     } finally {
       setSubmitting(false);
     }
