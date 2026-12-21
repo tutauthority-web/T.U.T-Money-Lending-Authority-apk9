@@ -734,6 +734,16 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
       applyNavTarget(initialNavTarget);
     }
 
+    try {
+      if (sessionStorage.getItem('tut_open_admin_update_policy') === '1') {
+        setSelectedRequest(null);
+        setSelectedMember(null);
+        setActiveSection('settings');
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     const handleAdminNavEvent = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       applyNavTarget(detail);

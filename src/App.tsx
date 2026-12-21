@@ -76,6 +76,7 @@ import { PwaUpdateModal } from './components/PwaUpdateModal';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { APP_VERSION_DISPLAY } from './config/appVersion';
 import { reportMemberAppVersionIfNeeded } from './utils/memberVersionTracker';
+import { useAppPreferences } from './contexts/AppPreferencesContext';
 
 const CARD_PAYMENT_SYSTEM_ENABLED = false;
 import {
@@ -769,6 +770,9 @@ export interface UserProfile {
   pushProvider?: string;
   pushPlanTag?: string;
   pushUpdatedAt?: any;
+  preferredLanguage?: 'en' | 'bn';
+  themeMode?: 'navy-gold' | 'pure-black';
+  autoUpdateEnabled?: boolean;
   // Social Media
   facebook?: string;
   whatsapp?: string;
@@ -1666,6 +1670,7 @@ export default function App() {
     useEffect(() => {
     setupPushNotifications();
   }, []);
+  const { t, syncFromProfile } = useAppPreferences();
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(() => {
     try {
@@ -1675,6 +1680,21 @@ export default function App() {
       return null;
     }
   });
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+    syncFromProfile(profile.uid, {
+      preferredLanguage: profile.preferredLanguage,
+      themeMode: profile.themeMode,
+      autoUpdateEnabled: profile.autoUpdateEnabled,
+    });
+  }, [
+    profile?.uid,
+    profile?.preferredLanguage,
+    profile?.themeMode,
+    profile?.autoUpdateEnabled,
+    syncFromProfile,
+  ]);
   const [loading, setLoading] = useState(true);
   const [loadingStatusIndex, setLoadingStatusIndex] = useState(0);
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -4111,7 +4131,7 @@ export default function App() {
             uid: user.uid,
             email: 'tahsinullahtusher999@gmail.com',
             name: "Tahsin Ullah Tusher",
-            nid: "1234567890",
+            nid: "",
             address: "T.U.T. Headquarters",
             occupation: "Chief Admin",
             phone: "01700000000",
@@ -9558,7 +9578,7 @@ export default function App() {
                     </span>
                   )}
                 </div>
-                <p className="hidden min-[360px]:block text-[10px] font-medium text-slate-400 tracking-wide truncate leading-none mt-1">Private Lending</p>
+                <p className="hidden min-[360px]:block text-[10px] font-medium text-slate-400 tracking-wide truncate leading-none mt-1">{t('nav.privateLending')}</p>
               </div>
             </button>
 
@@ -9566,12 +9586,12 @@ export default function App() {
             {profile?.status === 'approved' && !isAdminLoggedIn && (
               <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-0.5 lg:gap-1 min-w-0">
                 {[
-                  { id: 'dashboard', label: 'Home', icon: Home },
-                  { id: 'memos', label: 'Vault', icon: FileText, badge: pendingMemberTxCount },
-                  { id: 'subscription', label: 'Premium', icon: Award },
-                  { id: 'savings', label: 'Savings', icon: SavingsWalletIcon },
-                  { id: 'partners', label: 'Deals', icon: Briefcase },
-                  { id: 'profile', label: 'Profile', icon: User },
+                  { id: 'dashboard', label: t('nav.home'), icon: Home },
+                  { id: 'memos', label: t('nav.vault'), icon: FileText, badge: pendingMemberTxCount },
+                  { id: 'subscription', label: t('nav.premium'), icon: Award },
+                  { id: 'savings', label: t('nav.savings'), icon: SavingsWalletIcon },
+                  { id: 'partners', label: t('nav.deals'), icon: Briefcase },
+                  { id: 'profile', label: t('nav.profile'), icon: User },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isSelected = !showProfileModal && !showNotificationCenter && (
@@ -10421,6 +10441,25 @@ export default function App() {
             onEnablePushNotifications={() => requestNotificationPermission()}
             onDisablePushNotifications={handleDisablePushNotifications}
             onRecheckPushStatus={handleRecheckPushStatus}
+            onOpenAdminUpdatePolicy={() => {
+              try {
+                sessionStorage.setItem('tut_open_admin_update_policy', '1');
+              } catch {
+                // ignore storage limits
+              }
+              setShowAdminLogin(true);
+            }}
+            pwaUpdateInfo={{
+              runningVersion: pwaUpdate.runningVersion,
+              runningBuild: pwaUpdate.runningBuild,
+              level: pwaUpdate.level,
+              hasWaitingWorker: pwaUpdate.hasWaitingWorker,
+              targetVersion: pwaUpdate.targetVersion,
+              targetBuild: pwaUpdate.targetBuild,
+              changelog: pwaUpdate.changelog,
+              checkForUpdatesNow: pwaUpdate.checkForUpdatesNow,
+              applyUpdateNow: pwaUpdate.applyUpdateNow,
+            }}
           />
         )}
       </main>

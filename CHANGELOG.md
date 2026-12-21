@@ -2,6 +2,13 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.5.0] (Build 11) — 2026-12-21 · MINOR
+- Redesigned Profile page with a smooth animated two-tab segmented bar (`Profile` / `App Settings`) with a sliding gold pill and session-only tab memory.
+- Added instant `English` / `বাংলা` language switching (Navigation, Home, Profile, App Settings) persisted to Firestore & `localStorage`, with English digits for money amounts (`৳500`) and synced AI support language.
+- Added whole-app `Navy Gold` (default) and `Pure Black` themes persisted to Firestore & `localStorage` and applied before first paint.
+- Added real `App Update` status (`Latest` / `Update available`), live `Check for Update`, Bangla `What's New` changelog, and `Auto Update` toggle, plus an admin-only `Update Management` shortcut.
+- Cleaned up Profile truth issues: removed fake `Interest Concession`, `103.14.24.72` IP node, `plan: admin` tag sync, fake `1234567890` admin NID, and `VERIFIED KYC L3` on pending profiles; moved `Log Out` to the bottom of the Profile tab.
+
 ## [1.4.0] (Build 10) — 2026-12-21 · MINOR
 - Unified Credit Score calculation, fixed 5 bands (`0-39 Low`, `40-54 Average`, `55-69 Good`, `70-84 Very Good`, `85-100 Excellent`), and identical colors across Home, Vault, Detail, and Admin (fixed legacy Home `< 580` red `Low` bug).
 - Fixed Vault Collateral Coverage so `৳0` deposit always shows `0%` coverage (never `50%`).

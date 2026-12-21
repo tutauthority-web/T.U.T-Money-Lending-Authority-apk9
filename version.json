@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0",
-  "build": 10,
+  "version": "1.5.0",
+  "build": 11,
   "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Unified single-source credit score engine (consistent score, band, and colors across Home, Vault, Detail, and Admin), fixed 0 deposit = 0% coverage, removed invented statutory/extra-limit/SSL claims, and redesigned Credit Score into 3 clean Bangla tabs."
+  "whatsNew": "Redesigned Profile with smooth two-tab Profile / App Settings bar, instant English / Bangla language switch (nav, Home, Profile, App Settings), Navy Gold & Pure Black whole-app themes, real App Update status with Bangla changelog & Auto Update toggle, truthful KYC/membership display, and admin-only Update Management."
 }

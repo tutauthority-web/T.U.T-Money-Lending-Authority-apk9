@@ -155,6 +155,26 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
     localStorage.setItem('tut_support_language', lang);
   };
 
+  useEffect(() => {
+    const onLanguageChanged = (e: Event) => {
+      const next = (e as CustomEvent).detail;
+      if (next === 'bn' || next === 'en') {
+        setLanguage(next);
+      }
+    };
+    const onOpenAiSupport = () => {
+      setIsMinimized(false);
+      setIsOpen(true);
+      setViewMode('chat');
+    };
+    window.addEventListener('tut-language-changed', onLanguageChanged);
+    window.addEventListener('tut-open-ai-support', onOpenAiSupport);
+    return () => {
+      window.removeEventListener('tut-language-changed', onLanguageChanged);
+      window.removeEventListener('tut-open-ai-support', onOpenAiSupport);
+    };
+  }, []);
+
   // Compute live credit, loan allocation, repayment eligibility & ledger snapshot for expert officers
   const enrichedUserContext = useMemo(() => {
     const creditReport = calculateComprehensiveCreditScore(currentUser, transactions);

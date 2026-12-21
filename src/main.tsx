@@ -1,6 +1,7 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
 import App, { ErrorBoundary } from './App.tsx';
+import { AppPreferencesProvider } from './contexts/AppPreferencesContext';
 import './index.css';
 
 const renderApp = () => {
@@ -9,9 +10,11 @@ const renderApp = () => {
     createRoot(rootElement).render(
       <StrictMode>
         <ErrorBoundary>
-          <App />
+          <AppPreferencesProvider>
+            <App />
+          </AppPreferencesProvider>
         </ErrorBoundary>
-      </StrictMode>,
+      </StrictMode>
     );
   }
 };

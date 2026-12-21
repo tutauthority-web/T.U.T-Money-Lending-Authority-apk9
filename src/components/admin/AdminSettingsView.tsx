@@ -255,6 +255,18 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     loadUpdatePolicyFromCloud(false);
   }, [loadUpdatePolicyFromCloud]);
 
+  // Auto-open PWA Update Policy modal when launched from member App Settings "Update Management"
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('tut_open_admin_update_policy') === '1') {
+        sessionStorage.removeItem('tut_open_admin_update_policy');
+        setActiveModal('updates');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   // Reload fresh from server whenever the Update Policy modal opens (without overwriting unsaved edits)
   useEffect(() => {
     if (activeModal === 'updates') {

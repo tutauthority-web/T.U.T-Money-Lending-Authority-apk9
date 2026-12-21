@@ -1,9 +1,38 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: "Playfair Display", Georgia, Cambria, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+[data-theme="navy-gold"] {
+  --app-bg: #040814;
+  --app-surface: #0b1222;
+  --app-surface-elevated: #0f1a33;
+  --app-surface-soft: rgba(15, 23, 42, 0.72);
+  --app-border: rgba(255, 255, 255, 0.08);
+  --app-divider: rgba(255, 255, 255, 0.06);
+  --app-gold: #d4af37;
+  --app-gold-soft: #e5c76b;
+  --app-gold-bg: rgba(212, 175, 55, 0.14);
+  --app-gold-border: rgba(212, 175, 55, 0.34);
+  --app-nav-bg: rgba(2, 6, 23, 0.92);
+}
+
+[data-theme="pure-black"] {
+  --app-bg: #000000;
+  --app-surface: #080808;
+  --app-surface-elevated: #111111;
+  --app-surface-soft: rgba(14, 14, 14, 0.92);
+  --app-border: rgba(212, 175, 55, 0.14);
+  --app-divider: rgba(255, 255, 255, 0.07);
+  --app-gold: #d4af37;
+  --app-gold-soft: #e5c76b;
+  --app-gold-bg: rgba(212, 175, 55, 0.14);
+  --app-gold-border: rgba(212, 175, 55, 0.36);
+  --app-nav-bg: rgba(0, 0, 0, 0.96);
 }
 
 @layer utilities {
@@ -39,7 +68,8 @@
   }
 
   body {
-    @apply bg-[#040814] text-blue-50 antialiased min-h-screen overflow-x-hidden max-w-[100vw];
+    @apply text-blue-50 antialiased min-h-screen overflow-x-hidden max-w-[100vw];
+    background-color: var(--app-bg);
     background-image:
       radial-gradient(circle at 12% 0%, rgba(223, 192, 124, 0.055) 0%, transparent 42%),
       radial-gradient(circle at 88% 10%, rgba(59, 130, 246, 0.07) 0%, transparent 45%),
@@ -48,6 +78,68 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
     user-select: text;
     -webkit-overflow-scrolling: touch;
+  }
+
+  [data-theme="pure-black"] body {
+    background-color: #000000 !important;
+    background-image: none !important;
+  }
+
+  /* Whole-app Pure Black theme overrides (keeps identical gold accents & layout) */
+  [data-theme="pure-black"] .bg-\[\#040814\],
+  [data-theme="pure-black"] .bg-\[\#050914\],
+  [data-theme="pure-black"] .bg-\[\#070E22\],
+  [data-theme="pure-black"] .bg-\[\#070D19\],
+  [data-theme="pure-black"] .bg-slate-950,
+  [data-theme="pure-black"] .bg-slate-950\/95,
+  [data-theme="pure-black"] .bg-slate-950\/92,
+  [data-theme="pure-black"] .bg-slate-950\/90,
+  [data-theme="pure-black"] .bg-slate-950\/85,
+  [data-theme="pure-black"] .bg-slate-950\/80 {
+    background-color: #000000 !important;
+  }
+
+  [data-theme="pure-black"] .bg-\[\#0B1222\],
+  [data-theme="pure-black"] .bg-\[\#0A132C\],
+  [data-theme="pure-black"] .bg-\[\#0C152E\],
+  [data-theme="pure-black"] .bg-\[\#0C152E\]\/95,
+  [data-theme="pure-black"] .bg-\[\#0B1326\],
+  [data-theme="pure-black"] .bg-\[\#090F24\],
+  [data-theme="pure-black"] .bg-slate-900,
+  [data-theme="pure-black"] .bg-slate-900\/95,
+  [data-theme="pure-black"] .bg-slate-900\/90,
+  [data-theme="pure-black"] .bg-slate-900\/80,
+  [data-theme="pure-black"] .bg-slate-900\/70,
+  [data-theme="pure-black"] .bg-slate-900\/60,
+  [data-theme="pure-black"] .bg-slate-900\/40,
+  [data-theme="pure-black"] .glass-card {
+    background-color: #080808 !important;
+  }
+
+  [data-theme="pure-black"] .bg-\[\#111D3B\],
+  [data-theme="pure-black"] .bg-\[\#132247\],
+  [data-theme="pure-black"] .bg-slate-800,
+  [data-theme="pure-black"] .bg-slate-800\/80 {
+    background-color: #141414 !important;
+  }
+
+  [data-theme="pure-black"] .bg-vault-mesh {
+    background-color: #000000 !important;
+    background-image: radial-gradient(ellipse 75% 45% at 78% 12%, rgba(212, 175, 55, 0.08) 0%, transparent 60%) !important;
+  }
+
+  [data-theme="pure-black"] .gold-rim-card {
+    background: linear-gradient(175deg, #0b0b0b 0%, #030303 100%) !important;
+    border-color: rgba(212, 175, 55, 0.34) !important;
+  }
+
+  [data-theme="pure-black"] nav[aria-label="User Dashboard Mobile Navigation"],
+  [data-theme="pure-black"] header {
+    background-color: rgba(0, 0, 0, 0.96) !important;
+  }
+
+  [data-theme="pure-black"] ::-webkit-scrollbar-track {
+    background: #000000 !important;
   }
 
   /* Eliminate 300ms mobile tap delay and accidental text selection on controls */

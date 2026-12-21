@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PromoCard } from './common/PromoCard';
 import { usePromoInbox } from '../hooks/usePromoInbox';
+import { ProfileSettingsView, type PwaUpdateSummary } from './ProfileSettingsView';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { formatTakaEn } from '../i18n/translations';
 import { 
   Wallet, 
   Shield, 
@@ -486,6 +489,8 @@ interface MemberDashboardProps {
   onEnablePushNotifications?: () => void;
   onDisablePushNotifications?: () => void;
   onRecheckPushStatus?: () => void;
+  onOpenAdminUpdatePolicy?: () => void;
+  pwaUpdateInfo?: PwaUpdateSummary;
 }
 
 export function MemberDashboard({
@@ -529,8 +534,11 @@ export function MemberDashboard({
   syncedPlanTag = 'free',
   onEnablePushNotifications,
   onDisablePushNotifications,
-  onRecheckPushStatus
+  onRecheckPushStatus,
+  onOpenAdminUpdatePolicy,
+  pwaUpdateInfo
 }: MemberDashboardProps) {
+  const { t, language } = useAppPreferences();
   const [internalMemberTab, setInternalMemberTab] = useState<'dashboard' | 'memos' | 'subscription' | 'savings' | 'partners' | 'profile' | 'wallets'>('dashboard');
   const memberTab = activeTab ?? internalMemberTab;
 
@@ -1752,7 +1760,15 @@ export function MemberDashboard({
       {/* Top Executive Banking Bar - Visible on Home (dashboard) tab when not inside a sub-page */}
       {memberTab === 'dashboard' && !showCreditModal && (() => {
         const hour = new Date().getHours();
-        const timeGreeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+        const timeGreeting = hour < 12 ? t('home.goodMorning') : hour < 17 ? t('home.goodAfternoon') : t('home.goodEvening');
+        const tierShortLabel =
+          profile.subscriptionTier === 'gold'
+            ? t('home.finishGold')
+            : profile.subscriptionTier === 'silver'
+            ? t('home.finishSilver')
+            : profile.subscriptionTier === 'bronze'
+            ? t('home.finishBronze')
+            : t('home.planStandard');
         return (
           <div className="p-3.5 sm:px-4 sm:py-3.5 bg-[#0B1222] border border-white/[0.07] rounded-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             {/* Identity Row */}
@@ -1762,7 +1778,7 @@ export function MemberDashboard({
                   type="button"
                   onClick={() => setMemberTab('profile')}
                   className="w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-white/15 overflow-hidden bg-slate-900 cursor-pointer hover:border-blue-400/50 transition-colors active:scale-95 flex items-center justify-center flex-shrink-0"
-                  title="View Profile"
+                  title={t('nav.profile')}
                 >
                   {profile.photoUrl ? (
                     <img src={profile.photoUrl} alt={profile.name} className="w-full h-full object-cover" />
@@ -1777,9 +1793,9 @@ export function MemberDashboard({
                     {profile.name}
                   </h2>
                   <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400 font-mono mt-0.5 truncate">
-                    <span className="truncate">{profile.memberId || 'Verified Member'}</span>
+                    <span className="truncate">{profile.memberId || t('home.verifiedMember')}</span>
                     <span aria-hidden="true" className="text-slate-600 shrink-0">·</span>
-                    <span className="capitalize text-slate-300 shrink-0">{profile.subscriptionTier || 'Standard'}</span>
+                    <span className="text-slate-300 shrink-0">{tierShortLabel}</span>
                   </div>
                 </div>
               </div>
@@ -1789,8 +1805,8 @@ export function MemberDashboard({
                 type="button"
                 onClick={togglePrivacyMode}
                 className="sm:hidden w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer tap-interactive shrink-0"
-                title={hideBalances ? 'Show balances' : 'Hide balances'}
-                aria-label={hideBalances ? 'Show balances' : 'Hide balances'}
+                title={hideBalances ? t('home.showBalances') : t('home.hideBalances')}
+                aria-label={hideBalances ? t('home.showBalances') : t('home.hideBalances')}
               >
                 {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -1802,8 +1818,8 @@ export function MemberDashboard({
                 type="button"
                 onClick={togglePrivacyMode}
                 className="hidden sm:flex w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] text-slate-400 hover:text-white items-center justify-center transition-colors cursor-pointer tap-interactive shrink-0"
-                title={hideBalances ? 'Show balances' : 'Hide balances'}
-                aria-label={hideBalances ? 'Show balances' : 'Hide balances'}
+                title={hideBalances ? t('home.showBalances') : t('home.hideBalances')}
+                aria-label={hideBalances ? t('home.showBalances') : t('home.hideBalances')}
               >
                 {hideBalances ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -1812,10 +1828,10 @@ export function MemberDashboard({
                 type="button"
                 onClick={openCreditPage}
                 className="w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/[0.08] hover:border-white/15 flex sm:block items-center justify-between text-left sm:text-right cursor-pointer group transition-colors tap-interactive"
-                title="View credit scorecard"
+                title={t('home.viewCreditScorecard')}
               >
                 <span className="text-[11px] sm:text-[10px] font-medium text-slate-400 sm:block leading-none sm:mb-1">
-                  Credit Score
+                  {t('home.creditScore')}
                 </span>
                 <div className="flex items-center justify-end gap-1.5 font-mono tabular-nums leading-none">
                   <span className={cn("text-sm sm:text-[15px] font-bold", scoreTextClass)}>
@@ -1895,11 +1911,18 @@ export function MemberDashboard({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-semibold text-slate-400 mr-0.5">Card Finish:</span>
+                      <span className="text-[11px] font-semibold text-slate-400 mr-0.5">{t('home.cardFinish')}</span>
                       {(['auto', 'bronze', 'silver', 'gold'] as const).map((mode) => {
                         const isUnlocked = unlockedModes.includes(mode);
                         const isSelected = cardTextureMode === mode;
-                        const label = mode === 'auto' ? 'Auto' : mode === 'bronze' ? 'Bronze' : mode === 'silver' ? 'Silver' : 'Gold';
+                        const label =
+                          mode === 'auto'
+                            ? t('home.finishAuto')
+                            : mode === 'bronze'
+                            ? t('home.finishBronze')
+                            : mode === 'silver'
+                            ? t('home.finishSilver')
+                            : t('home.finishGold');
                         return (
                           <button
                             key={mode}
@@ -1934,7 +1957,7 @@ export function MemberDashboard({
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EAD39C] hover:text-amber-200 transition-colors cursor-pointer"
                       >
                         <Crown className="w-3 h-3 text-[#DFC07C]" />
-                        <span>Unlock Tiers</span>
+                        <span>{t('home.unlockTiers')}</span>
                       </button>
                     )}
                   </div>
@@ -1967,7 +1990,14 @@ export function MemberDashboard({
               const usedPercent = maxBorrowCap > 0 ? Math.min(100, Math.round((usedDebt / maxBorrowCap) * 100)) : 0;
               const availableBorrow = Math.max(0, maxBorrowCap - usedDebt);
 
-              const planDisplayName = activeTier === 'gold' ? 'Gold Sovereign' : activeTier === 'silver' ? 'Silver Executive' : activeTier === 'bronze' ? 'Bronze Reserve' : 'Standard Member';
+              const planDisplayName =
+                activeTier === 'gold'
+                  ? t('home.planGold')
+                  : activeTier === 'silver'
+                  ? t('home.planSilver')
+                  : activeTier === 'bronze'
+                  ? t('home.planBronze')
+                  : t('home.planStandard');
               const planColor = activeTier === 'gold' ? '#DFC07C' : activeTier === 'silver' ? '#CBD5E1' : activeTier === 'bronze' ? '#D39D73' : '#64748B';
 
               // Smart usage-based color theme: Low (Emerald) -> Moderate (Amber/Yellow) -> Elevated (Orange) -> High/Critical (Crimson Red)
@@ -1976,7 +2006,7 @@ export function MemberDashboard({
                     barGradient: 'from-slate-600 to-slate-500',
                     barGlow: '',
                     textColor: 'text-slate-400',
-                    statusLabel: 'No active limit',
+                    statusLabel: t('home.noActiveLimit'),
                     cardBorder: 'border-slate-700/40 hover:border-slate-600/70',
                     ambientGlow: 'from-slate-500/[0.03] to-transparent',
                     badgeText: 'text-slate-400',
@@ -1986,7 +2016,7 @@ export function MemberDashboard({
                     barGradient: 'from-emerald-500 via-emerald-400 to-teal-400',
                     barGlow: 'shadow-[0_0_12px_rgba(16,185,129,0.55)]',
                     textColor: 'text-emerald-400',
-                    statusLabel: usedPercent === 0 ? 'Full capacity ready' : 'Low usage · Healthy',
+                    statusLabel: usedPercent === 0 ? t('home.fullCapacity') : t('home.lowUsage'),
                     cardBorder: 'border-emerald-500/20 hover:border-emerald-500/45',
                     ambientGlow: 'from-emerald-500/[0.06] to-transparent',
                     badgeText: 'text-emerald-400/90',
@@ -1996,7 +2026,7 @@ export function MemberDashboard({
                     barGradient: 'from-lime-400 via-amber-400 to-yellow-400',
                     barGlow: 'shadow-[0_0_12px_rgba(250,204,21,0.45)]',
                     textColor: 'text-amber-300',
-                    statusLabel: 'Moderate usage',
+                    statusLabel: t('home.moderateUsage'),
                     cardBorder: 'border-amber-500/25 hover:border-amber-500/50',
                     ambientGlow: 'from-amber-500/[0.06] to-transparent',
                     badgeText: 'text-amber-300/90',
@@ -2006,7 +2036,7 @@ export function MemberDashboard({
                     barGradient: 'from-amber-500 via-orange-500 to-orange-400',
                     barGlow: 'shadow-[0_0_12px_rgba(249,115,22,0.55)]',
                     textColor: 'text-orange-400',
-                    statusLabel: 'Elevated usage',
+                    statusLabel: t('home.elevatedUsage'),
                     cardBorder: 'border-orange-500/30 hover:border-orange-500/55',
                     ambientGlow: 'from-orange-500/[0.07] to-transparent',
                     badgeText: 'text-orange-400/90',
@@ -2015,7 +2045,7 @@ export function MemberDashboard({
                     barGradient: 'from-orange-500 via-rose-500 to-red-500',
                     barGlow: 'shadow-[0_0_14px_rgba(244,63,94,0.65)]',
                     textColor: 'text-rose-400',
-                    statusLabel: usedPercent >= 95 ? 'Limit nearly full' : 'High usage',
+                    statusLabel: usedPercent >= 95 ? t('home.limitNearlyFull') : t('home.highUsage'),
                     cardBorder: 'border-rose-500/35 hover:border-rose-500/60',
                     ambientGlow: 'from-rose-500/[0.09] to-transparent',
                     badgeText: 'text-rose-400',
@@ -2024,7 +2054,7 @@ export function MemberDashboard({
               const renewalDateDisplay = profile.subscriptionExpiresAt
                 ? format(new Date(profile.subscriptionExpiresAt), 'dd MMM yyyy')
                 : profile.subscriptionStatus === 'active'
-                ? 'Active'
+                ? t('home.statusActive')
                 : 'N/A';
 
               return (
@@ -2047,7 +2077,7 @@ export function MemberDashboard({
                           style={{ backgroundColor: planColor }}
                         />
                         <span className="text-xs font-semibold text-slate-300 tracking-tight shrink-0">
-                          Current Plan
+                          {t('home.currentPlan')}
                         </span>
                         <span aria-hidden="true" className="text-slate-600 text-xs">·</span>
                         <span 
@@ -2066,7 +2096,11 @@ export function MemberDashboard({
                           ? "text-amber-400"
                           : "text-slate-400"
                       )}>
-                        {profile.subscriptionStatus === 'active' ? 'Active' : profile.subscriptionStatus === 'pending_approval' ? 'Pending' : 'Inactive'}
+                        {profile.subscriptionStatus === 'active'
+                          ? t('home.statusActive')
+                          : profile.subscriptionStatus === 'pending_approval'
+                          ? t('home.statusPending')
+                          : t('home.statusInactive')}
                       </span>
                     </div>
 
@@ -2074,16 +2108,16 @@ export function MemberDashboard({
                     <div className="flex items-baseline justify-between gap-2">
                       <div>
                         <span className="text-[11px] text-slate-400 font-medium block">
-                          Max Borrow Cap
+                          {t('home.maxBorrowCap')}
                         </span>
                         {maxBorrowCap > 0 && (
                           <span className="text-[11px] text-slate-400 font-mono tabular-nums">
-                            {hideBalances ? '৳ •••••' : `৳${availableBorrow.toLocaleString()}`} available
+                            {hideBalances ? '৳ •••••' : formatTakaEn(availableBorrow)} {t('home.available')}
                           </span>
                         )}
                       </div>
                       <span className="text-lg sm:text-xl font-extrabold font-mono tabular-nums text-white tracking-tight">
-                        {hideBalances ? '৳ •••••' : `৳${maxBorrowCap.toLocaleString()}`}
+                        {hideBalances ? '৳ •••••' : formatTakaEn(maxBorrowCap)}
                       </span>
                     </div>
 
@@ -2107,7 +2141,7 @@ export function MemberDashboard({
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className={cn("font-bold font-mono tabular-nums transition-colors duration-300", usageTheme.textColor)}>
-                          {usedPercent}% used
+                          {usedPercent}% {t('home.used')}
                         </span>
                         <span aria-hidden="true" className="text-slate-600">·</span>
                         <span className={cn("font-medium truncate transition-colors duration-300", usageTheme.badgeText)}>
@@ -2115,7 +2149,7 @@ export function MemberDashboard({
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-slate-400 font-medium">Renewal</span>
+                        <span className="text-slate-400 font-medium">{t('home.renewal')}</span>
                         <span className="font-semibold text-slate-200 font-mono tabular-nums">
                           {renewalDateDisplay}
                         </span>
@@ -2132,36 +2166,36 @@ export function MemberDashboard({
             <div className="md:col-span-7 xl:col-span-8 space-y-4">
               {/* Quick Actions Rail — Modern Revolut/Wise Inspired */}
               <div className="space-y-2">
-                <h4 className="text-[11px] font-semibold text-slate-400 tracking-wide px-0.5">Quick Actions</h4>
+                <h4 className="text-[11px] font-semibold text-slate-400 tracking-wide px-0.5">{t('home.quickActions')}</h4>
                 <div className="p-2 sm:p-3 rounded-2xl border border-white/[0.07] bg-[#0B1222] grid grid-cols-5 gap-1 sm:gap-2.5">
                   {[
                     {
                       action: 'loan' as const,
-                      label: 'Borrow',
+                      label: t('home.actionBorrow'),
                       icon: ArrowUpRight,
                       ring: 'bg-blue-500/12 border-blue-500/25 text-blue-400 group-hover:bg-blue-500/20',
                     },
                     {
                       action: 'pay_due' as const,
-                      label: 'Repay',
+                      label: t('home.actionRepay'),
                       icon: CreditCard,
                       ring: 'bg-rose-500/12 border-rose-500/25 text-rose-400 group-hover:bg-rose-500/20',
                     },
                     {
                       action: 'deposit' as const,
-                      label: 'Deposit',
+                      label: t('home.actionDeposit'),
                       icon: Wallet,
                       ring: 'bg-emerald-500/12 border-emerald-500/25 text-emerald-400 group-hover:bg-emerald-500/20',
                     },
                     {
                       action: 'refund' as const,
-                      label: 'Withdraw',
+                      label: t('home.actionWithdraw'),
                       icon: ArrowDownLeft,
                       ring: 'bg-amber-500/12 border-amber-500/25 text-amber-300 group-hover:bg-amber-500/20',
                     },
                     {
                       action: 'transfer' as const,
-                      label: 'Transfer',
+                      label: t('home.actionTransfer'),
                       icon: Send,
                       ring: 'bg-indigo-500/12 border-indigo-500/25 text-indigo-300 group-hover:bg-indigo-500/20',
                     },
@@ -2192,10 +2226,10 @@ export function MemberDashboard({
                   <div className="flex items-center justify-between px-0.5">
                     <h4 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5" />
-                      <span>Awaiting Verification</span>
+                      <span>{t('home.awaitingVerification')}</span>
                     </h4>
                     <span className="text-[11px] font-mono tabular-nums text-amber-300/80">
-                      {pendingTransactions.length} pending
+                      {pendingTransactions.length} {t('home.pendingCount')}
                     </span>
                   </div>
                   <div className={cn("grid gap-2.5", pendingTransactions.length > 1 ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1")}>
@@ -2222,11 +2256,21 @@ export function MemberDashboard({
                            <ArrowDownLeft className="w-4 h-4" />}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold capitalize text-white truncate group-hover:text-amber-200 transition-colors">
-                            {tx.type === 'loan' ? 'Loan Request' : tx.type === 'deposit' ? 'Security Deposit' : tx.type === 'refund' ? 'Refund Request' : tx.type === 'pay_due' ? 'Due Repayment' : tx.type}
+                          <p className="text-xs font-semibold text-white truncate group-hover:text-amber-200 transition-colors">
+                            {tx.type === 'loan'
+                              ? t('home.txLoanRequest')
+                              : tx.type === 'deposit'
+                              ? t('home.txDeposit')
+                              : tx.type === 'refund'
+                              ? t('home.txRefundRequest')
+                              : tx.type === 'pay_due'
+                              ? t('home.txRepayment')
+                              : tx.type === 'subscription'
+                              ? t('home.txMembership')
+                              : t('home.txTransaction')}
                           </p>
                           <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {tx.method ? `Via ${tx.method}` : 'Processing'} · {formatTxDate(tx, 'Just now')}
+                            {tx.method ? `${t('home.txVia')} ${tx.method}` : t('home.txProcessing')} · {formatTxDate(tx, t('home.justNow'))}
                           </p>
                         </div>
                       </div>
@@ -2234,10 +2278,10 @@ export function MemberDashboard({
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <div className="text-right">
                           <p className="text-sm font-bold text-amber-300 font-mono tabular-nums">
-                            {hideBalances ? '৳ •••••' : `৳${tx.amount.toLocaleString()}`}
+                            {hideBalances ? '৳ •••••' : formatTakaEn(tx.amount)}
                           </p>
                           <span className="text-[10.5px] font-semibold text-amber-400/85 block mt-0.5">
-                            Manage →
+                            {t('home.manageArrow')}
                           </span>
                         </div>
                       </div>
@@ -2250,13 +2294,13 @@ export function MemberDashboard({
             {/* Latest Transactions Activity Ledger */}
             <div className="space-y-2.5">
               <div className="flex justify-between items-center px-0.5">
-                <h4 className="text-xs font-semibold text-slate-300">Latest Transactions</h4>
+                <h4 className="text-xs font-semibold text-slate-300">{t('home.latestTransactions')}</h4>
                 <button
                   type="button"
                   onClick={() => setMemberTab('memos')}
                   className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  <span>See Vault</span>
+                  <span>{t('home.seeVault')}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -2274,44 +2318,46 @@ export function MemberDashboard({
                     case 'deposit':
                       sign = '+';
                       colorClass = 'text-emerald-400';
-                      title = 'Portal Deposit';
-                      subtitle = `Via ${tx.method}`;
+                      title = t('home.txPortalDeposit');
+                      subtitle = `${t('home.txVia')} ${tx.method}`;
                       IconComponent = ArrowDownLeft;
                       iconStyle = 'bg-emerald-500/12 border-emerald-500/20 text-emerald-400';
                       break;
                     case 'loan':
                       sign = '+';
                       colorClass = 'text-blue-400';
-                      title = 'Loan Disbursed';
+                      title = t('home.txLoanDisbursed');
                       subtitle = tx.method === 'Recharge' 
                         ? `Recharge (${tx.mobileOperator || 'GP'})` 
-                        : `Via ${tx.method}`;
+                        : `${t('home.txVia')} ${tx.method}`;
                       IconComponent = ArrowUpRight;
                       iconStyle = 'bg-blue-500/12 border-blue-500/20 text-blue-400';
                       break;
                     case 'refund':
                       sign = '+';
                       colorClass = 'text-emerald-400';
-                      title = 'Deposit Refund';
+                      title = t('home.txDepositRefund');
                       subtitle = tx.method === 'Recharge' 
                         ? `Recharge (${tx.mobileOperator || 'GP'})` 
-                        : `Via ${tx.method}`;
+                        : `${t('home.txVia')} ${tx.method}`;
                       IconComponent = ArrowDownLeft;
                       iconStyle = 'bg-teal-500/12 border-teal-500/20 text-teal-400';
                       break;
                     case 'pay_due':
                       sign = '-';
                       colorClass = 'text-slate-200';
-                      title = 'Due Repayment';
-                      subtitle = `Via ${tx.method}`;
+                      title = t('home.txRepayment');
+                      subtitle = `${t('home.txVia')} ${tx.method}`;
                       IconComponent = CreditCard;
                       iconStyle = 'bg-rose-500/12 border-rose-500/20 text-rose-400';
                       break;
                     case 'subscription':
                       sign = '-';
                       colorClass = 'text-[#EAD39C]';
-                      title = `${tx.subscriptionMonths ? tx.subscriptionMonths + '-Month' : 'Tier'} Membership`;
-                      subtitle = 'Plan activation';
+                      title = tx.subscriptionMonths
+                        ? `${tx.subscriptionMonths}-Month ${t('home.txMembership')}`
+                        : t('home.txMembership');
+                      subtitle = t('home.txPlanActivation');
                       IconComponent = Award;
                       iconStyle = 'bg-[#DFC07C]/12 border-[#DFC07C]/25 text-[#EAD39C]';
                       break;
@@ -2320,13 +2366,13 @@ export function MemberDashboard({
                     case 'wallet_payment':
                       sign = '-';
                       colorClass = 'text-amber-300';
-                      title = tx.merchantName ? `Paid ${tx.merchantName}` : 'Connected App Payment';
-                      subtitle = tx.method ? `Via ${tx.method}${tx.cardLast4 ? ` (••${tx.cardLast4})` : ''}` : 'T.U.T. Gateway';
+                      title = tx.merchantName ? `${tx.merchantName}` : t('home.txAppPayment');
+                      subtitle = tx.method ? `${t('home.txVia')} ${tx.method}${tx.cardLast4 ? ` (••${tx.cardLast4})` : ''}` : 'T.U.T. Gateway';
                       IconComponent = Zap;
                       iconStyle = 'bg-amber-500/12 border-amber-500/25 text-amber-300';
                       break;
                     default:
-                      title = 'Transaction';
+                      title = t('home.txTransaction');
                       subtitle = `${tx.method || 'Ledger'}`;
                       IconComponent = FileText;
                       iconStyle = 'bg-slate-500/12 border-slate-500/20 text-slate-300';
@@ -2338,17 +2384,17 @@ export function MemberDashboard({
                     if (tx.transferType === 'out') {
                       sign = '-';
                       colorClass = 'text-slate-200';
-                      title = `Transfer to ${tx.transferRecipientName || 'Member'}`;
-                      subtitle = 'Peer Transfer';
+                      title = `${t('home.txTransferTo')} ${tx.transferRecipientName || 'Member'}`;
+                      subtitle = t('home.txPeerTransfer');
                     } else {
                       sign = '+';
                       colorClass = 'text-emerald-400';
-                      title = `Transfer from ${tx.transferSenderName || 'Member'}`;
-                      subtitle = 'Peer Transfer';
+                      title = `${t('home.txTransferFrom')} ${tx.transferSenderName || 'Member'}`;
+                      subtitle = t('home.txPeerTransfer');
                     }
                   }
 
-                  const txTime = tx.timestamp?.toDate ? format(tx.timestamp.toDate(), 'dd MMM, HH:mm') : 'Just now';
+                  const txTime = tx.timestamp?.toDate ? format(tx.timestamp.toDate(), 'dd MMM, HH:mm') : t('home.justNow');
 
                   return (
                     <button
@@ -2359,7 +2405,6 @@ export function MemberDashboard({
                         setMemberTab('memos');
                       }}
                       className="w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 group cursor-pointer hover:bg-white/[0.03] transition-colors"
-                      title="View verified transaction receipt & memo"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center border flex-shrink-0", iconStyle)}>
@@ -2378,7 +2423,7 @@ export function MemberDashboard({
 
                       <div className="flex items-center gap-2 flex-shrink-0">
                         <span className={cn("text-sm font-bold font-mono tabular-nums tracking-tight", colorClass)}>
-                          {hideBalances ? '•••••' : `${sign}৳${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                          {hideBalances ? '•••••' : `${sign}৳${tx.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                         </span>
                         <ChevronRight className="w-3.5 h-3.5 text-slate-600 group-hover:text-slate-300 group-hover:translate-x-0.5 transition-all" />
                       </div>
@@ -2392,8 +2437,8 @@ export function MemberDashboard({
                       <CreditCard className="w-5 h-5" />
                     </div>
                     <div className="space-y-1 max-w-[280px]">
-                      <p className="text-xs font-semibold text-slate-200">No Confirmed Transactions Yet</p>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">Once your deposit, loan, or repayment requests are verified, they will appear here automatically.</p>
+                      <p className="text-xs font-semibold text-slate-200">{t('home.noTransactionsTitle')}</p>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">{t('home.noTransactionsDesc')}</p>
                     </div>
                   </div>
                 )}
@@ -2412,8 +2457,8 @@ export function MemberDashboard({
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-white">Direct Member Desk</p>
-                  <p className="text-[11px] text-slate-400">WhatsApp concierge support</p>
+                  <p className="text-xs font-semibold text-white">{t('home.directMemberDesk')}</p>
+                  <p className="text-[11px] text-slate-400">{t('home.whatsappConcierge')}</p>
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
@@ -5563,802 +5608,55 @@ export function MemberDashboard({
 
         {/* TAB 5: PROFILE & SETTINGS (Redesigned with user reference layout) */}
         {memberTab === 'profile' && (() => {
-          const limit = profile.borrowingLimit ?? (profile.subscriptionTier === 'gold' ? 2500 : profile.subscriptionTier === 'silver' ? 1500 : profile.subscriptionTier === 'bronze' ? 500 : 0);
-          const remainingDebt = remainingDebtVal;
-          const availableBorrow = Math.max(0, limit - remainingDebt);
-          const usagePercent = limit > 0 ? Math.min(100, Math.round((remainingDebt / limit) * 100)) : 0;
-          const joinedDate = profile.createdAt?.toDate ? format(profile.createdAt.toDate(), 'dd MMM yyyy') : '21 Sep 2026';
-          
-          const tierDisplayName = profile.subscriptionTier === 'gold' ? 'Gold Sovereign' : profile.subscriptionTier === 'silver' ? 'Silver Executive' : profile.subscriptionTier === 'bronze' ? 'Bronze Reserve' : 'Standard Member';
-          const tierColor = profile.subscriptionTier === 'gold' ? '#DFC07C' : profile.subscriptionTier === 'silver' ? '#CBD5E1' : profile.subscriptionTier === 'bronze' ? '#D39D73' : '#64748B';
-          const tierEmoji = profile.subscriptionTier === 'gold' ? '🥇' : profile.subscriptionTier === 'silver' ? '🥈' : profile.subscriptionTier === 'bronze' ? '🥉' : '🛡️';
-
-          const fields = [profile.name, profile.nid, profile.address, profile.occupation, profile.phone, profile.email, profile.photoUrl, profile.fatherName, profile.motherName, profile.dob, profile.bloodGroup, profile.emergencyContact, profile.nomineeName, profile.nomineeRelation, profile.permanentAddress, profile.referenceContact];
-          const filled = fields.filter(Boolean).length;
-          const completeness = Math.round((filled / fields.length) * 100);
-          const healthScore = remainingDebt > 0 ? Math.max(60, 100 - Math.floor((remainingDebt / limit) * 40)) : 100;
-
+          const isMemberAdmin =
+            profile?.role === 'admin' ||
+            profile?.email?.toLowerCase() === 'tahsinullahtusher999@gmail.com';
           return (
-            <div className="w-full space-y-5 text-left select-none pb-20 md:pb-8 mx-auto">
-              
-              {/* Clean Profile Header */}
-              <div className="flex items-center justify-between pb-2 border-b border-white/[0.06]">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setMemberTab('dashboard')}
-                    className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/10 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <div>
-                    <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">Member Profile</h1>
-                    <p className="text-xs text-slate-400 leading-tight">Identity, security, and linked wallets</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowProfileModal(true)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Edit Profile
-                </button>
-              </div>
-
-              {/* Responsive 12-Column Profile Workbench */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
-                {/* Left Identity & Quick Tools Rail */}
-                <div className="md:col-span-5 lg:col-span-4 space-y-4 md:sticky md:top-20">
-
-              {/* HERO CARD */}
-              <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900/90 via-slate-900/60 to-slate-950 border border-white/10 p-3.5 sm:p-4 shadow-xl">
-                <div className="flex items-center gap-3">
-                  {/* Avatar */}
-                  <div className="relative w-13 h-13 rounded-full flex-shrink-0 flex items-center justify-center border-2" style={{ borderColor: tierColor }}>
-                    {profile.photoUrl ? (
-                      <img src={profile.photoUrl} alt={profile.name} className="w-full h-full object-cover rounded-full" />
-                    ) : (
-                      <div className="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-xl font-black text-blue-400">
-                        {profile.name.charAt(0)}
-                      </div>
-                    )}
-                    <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 rounded-full border-2 border-slate-950" />
-                  </div>
-
-                  {/* Name and Badges */}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h2 className="text-sm sm:text-base font-black text-white tracking-tight truncate leading-tight">
-                      {profile.name}
-                    </h2>
-                    
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded-md leading-none font-mono">
-                        <ShieldCheck className="w-2.5 h-2.5" /> VERIFIED KYC L3
-                      </span>
-                      <span 
-                        className="inline-flex items-center gap-0.5 text-[8.5px] font-bold tracking-wider px-1.5 py-0.5 rounded-md leading-none uppercase font-mono"
-                        style={{ color: tierColor, backgroundColor: `${tierColor}15`, border: `1px solid ${tierColor}35` }}
-                      >
-                        {tierEmoji} {tierDisplayName}
-                      </span>
-                      {profile.savingsProfileBadge && (
-                        <span className="inline-flex items-center gap-0.5 text-[8.5px] font-bold tracking-wider text-amber-300 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded-md leading-none uppercase font-mono">
-                          <Award className="w-2.5 h-2.5" /> {profile.savingsProfileBadge}
-                        </span>
-                      )}
-                      <button
-                        onClick={() => {
-                          if (profile.memberId) {
-                            navigator.clipboard.writeText(profile.memberId);
-                            if (addToast) addToast('Copied', `Member ID ${profile.memberId} copied to clipboard!`, 'success');
-                          }
-                        }}
-                        className="inline-flex items-center gap-0.5 text-[8.5px] font-mono text-slate-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded-md hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-                        title="Click to copy ID"
-                      >
-                        <span>{profile.memberId || 'TUT-MBR-PENDING'}</span>
-                        <Copy className="w-2.5 h-2.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <p className="text-[9.5px] text-slate-400 font-medium mt-2.5 pt-2 border-t border-white/5">
-                  {profile.occupation || 'Member'} &nbsp;•&nbsp; Joined {joinedDate} &nbsp;•&nbsp; <span className="text-emerald-400 font-bold">Lifetime Active</span>
-                </p>
-              </div>
-
-              {/* LEDGER STATS CARD */}
-              <div className="rounded-2xl bg-gradient-to-br from-slate-900/80 to-slate-950/80 border border-white/10 p-3 sm:p-3.5 shadow-lg space-y-2.5">
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-400 leading-tight">
-                      TOTAL<br />DEPOSITS
-                    </span>
-                    <span className="text-xs sm:text-sm font-black font-mono text-emerald-400 mt-1 block">
-                      ৳{(profile.totalDeposit || 0).toLocaleString()}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-400 leading-tight">
-                      OUTSTANDING<br />DEBT
-                    </span>
-                    <span className={cn("text-xs sm:text-sm font-black font-mono mt-1 block", remainingDebt > 0 ? "text-rose-400" : "text-white")}>
-                      ৳{remainingDebt.toLocaleString()}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-400 leading-tight">
-                      BORROW<br />CAPACITY
-                    </span>
-                    <span className="text-xs sm:text-sm font-black font-mono text-blue-400 mt-1 block">
-                      ৳{availableBorrow.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="h-[1px] bg-white/5" />
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[8.5px] font-bold uppercase text-slate-400 tracking-wider">
-                    <span>RESERVE LIMIT USED</span>
-                    <span className="font-mono text-emerald-400">{usagePercent}%</span>
-                  </div>
-                  <div className="h-1.5 w-full bg-slate-950/80 rounded-full overflow-hidden border border-white/5">
-                    <div 
-                      className={cn(
-                        "h-full rounded-full transition-all duration-500",
-                        usagePercent > 75 ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.4)]" : "bg-gradient-to-r from-blue-500 to-sky-400 shadow-[0_0_6px_rgba(59,130,246,0.4)]"
-                      )}
-                      style={{ width: `${usagePercent}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* QUICK ACTIONS */}
-              <div className="space-y-1.5 pt-0.5">
-                <h3 className="text-[9.5px] font-black uppercase tracking-[0.18em] text-slate-400 ml-1">
-                  QUICK ACTIONS
-                </h3>
-                
-                <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-3 gap-2">
-                  {/* Action 1: Edit Profile */}
-                  <button
-                    onClick={() => setShowProfileModal(true)}
-                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-blue-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                      <User className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Edit<br />Profile</span>
-                  </button>
-
-                  {/* Action 2: QR Verify */}
-                  <button
-                    onClick={() => setShowQrModal(true)}
-                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-indigo-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-indigo-600/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                      <Fingerprint className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">QR<br />Verify</span>
-                  </button>
-
-                  {/* Action 3: Admin Entrance (Visible ONLY for authorized Admin role) */}
-                  {(profile?.role === 'admin' || profile?.email?.toLowerCase() === 'tahsinullahtusher999@gmail.com') && (
-                    <button
-                      onClick={() => setShowAdminLogin(true)}
-                      className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-amber-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                    >
-                      <div className="w-9 h-9 rounded-full bg-amber-600/15 border border-amber-500/30 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                        <Cpu className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Admin<br />Entrance</span>
-                    </button>
-                  )}
-
-                  {/* Action 4: Download Certificate */}
-                  <button
-                    onClick={() => {
-                      setSelectedDoc({
-                        id: 'CERT-MEMB-2026',
-                        type: 'certificate',
-                        amount: 0,
-                        method: 'Cash',
-                        status: 'confirmed',
-                        memoId: `CERT-${profile.memberId}`
-                      });
-                    }}
-                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-teal-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-teal-600/15 border border-teal-500/30 flex items-center justify-center text-teal-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                      <Download className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Download<br />Card</span>
-                  </button>
-
-                  {/* Action 5: Change PIN */}
-                  <button
-                    onClick={() => setShowPinModal(true)}
-                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-purple-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-purple-600/15 border border-purple-500/30 flex items-center justify-center text-purple-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                      <Lock className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Change<br />PIN</span>
-                  </button>
-
-                  {/* Action 6: Manage Wallets & Beta Cards */}
-                  <button
-                    onClick={() => setMemberTab('wallets')}
-                    className="flex flex-col items-center justify-center p-2 rounded-xl bg-slate-900/60 border border-white/5 hover:border-pink-500/30 hover:bg-slate-800/60 transition-all cursor-pointer group active:scale-95 text-center"
-                  >
-                    <div className="w-9 h-9 rounded-full bg-pink-600/15 border border-pink-500/30 flex items-center justify-center text-pink-400 group-hover:scale-105 transition-transform mb-1 shadow-sm">
-                      <CreditCard className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[8.5px] font-bold text-slate-300 group-hover:text-white leading-tight">Manage<br />Accounts</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* DANGER ZONE */}
-              <div className="pt-1 space-y-1.5">
-                <div className="text-[9px] font-black uppercase tracking-[0.18em] text-rose-400/90 ml-1">
-                  DANGER ZONE
-                </div>
-                <button
-                  onClick={() => signOutUnified(auth)}
-                  className="w-full py-3 rounded-2xl bg-rose-950/20 border border-rose-500/30 hover:bg-rose-500/10 text-rose-400 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
-                >
-                  <LogOut className="w-4 h-4 text-rose-400" />
-                  <span>Secure Ledger Log Out</span>
-                </button>
-              </div>
-              </div>
-
-              {/* Right Account Settings Groups Workspace */}
-              <div className="md:col-span-7 lg:col-span-8 space-y-3">
-                <h3 className="text-[9.5px] font-black uppercase tracking-[0.18em] text-slate-400 ml-1">
-                  ACCOUNT SETTINGS
-                </h3>
-
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
-
-                {/* Group 1: Personal Information */}
-                <details open className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
-                      <User className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Personal Information</div>
-                      <div className="text-[9px] text-slate-400 font-medium">Demographics · Contact · Address</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-1.5 text-xs">
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Father's Name</span>
-                      <span className="font-semibold text-white text-[11px]">{profile.fatherName || 'Not Specified'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Mother's Name</span>
-                      <span className="font-semibold text-white text-[11px]">{profile.motherName || 'Not Specified'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Date of Birth</span>
-                      <span className="font-semibold font-mono text-white text-[11px]">{profile.dob || 'Not Specified'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Blood Group</span>
-                      <span className={cn("font-semibold font-mono text-[11px]", profile.bloodGroup ? "text-rose-400" : "text-slate-400")}>
-                        {profile.bloodGroup || 'Not Specified'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Occupation</span>
-                      <span className="font-semibold text-white text-[11px]">{profile.occupation || 'Chief Admin'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Phone Line</span>
-                      <span className="font-semibold font-mono text-white text-[11px]">{profile.phone}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Email</span>
-                      <span className="font-semibold text-white text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.email || 'Not Specified'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Registered Address</span>
-                      <span className="font-semibold text-slate-200 text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.address}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5 gap-3">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400 shrink-0">Permanent Address</span>
-                      <span className="font-semibold text-slate-300 text-[11px] truncate max-w-[180px] sm:max-w-[260px] md:max-w-[210px] xl:max-w-[230px] text-right">{profile.permanentAddress || 'Same as Registered'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Emergency Contact</span>
-                      <span className="font-semibold font-mono text-white text-[11px]">{profile.emergencyContact || 'Not Specified'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Reference Contact</span>
-                      <span className="font-semibold font-mono text-white text-[11px]">{profile.referenceContact || 'Not Specified'}</span>
-                    </div>
-
-                    <button 
-                      onClick={() => setShowProfileModal(true)}
-                      className="w-full flex items-center justify-between pt-2 pb-0.5 border-t border-white/5 text-blue-400 hover:text-blue-300 font-bold text-[11px] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <User className="w-3.5 h-3.5" /> Edit Profile Info
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                    </button>
-                  </div>
-                </details>
-
-                {/* Group 2: Government ID Verification */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-600/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
-                      <ShieldCheck className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Government ID Verification</div>
-                      <div className="text-[9px] text-slate-400 font-medium">KYC Approved · Level 3</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-2 text-xs">
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">National ID / Passport</span>
-                      <span className="font-bold font-mono text-white text-[11px]">{profile.nid}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">KYC Status</span>
-                      <span className="text-[8.5px] font-bold uppercase text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono">
-                        Approved Level 3
-                      </span>
-                    </div>
-
-                    {/* Government ID Visual Representation */}
-                    <div className="rounded-xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 border border-blue-500/20 p-2.5 space-y-1.5">
-                      <p className="text-[7px] font-bold text-slate-400 tracking-wider uppercase">
-                        GOVERNMENT IDENTIFICATION · PEOPLE'S REPUBLIC OF BANGLADESH
-                      </p>
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-[9px] font-black text-blue-400 shrink-0">
-                          NID
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-black text-white truncate">{profile.name}</p>
-                          <p className="text-[8.5px] font-mono text-slate-400">No: {profile.nid}</p>
-                          <p className="text-[7.5px] font-bold text-emerald-400 mt-0.5">● System Compliant</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </details>
-
-                {/* Group 3: Membership & Limits */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-amber-600/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shrink-0">
-                      <TrendingUp className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Membership & Limits</div>
-                      <div className="text-[9px] text-slate-400 font-medium">{tierDisplayName} · Lifetime Active</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-1.5 text-xs">
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Active Tier Level</span>
-                      <span className="font-bold flex items-center gap-1.5 text-[11px]" style={{ color: tierColor }}>
-                        <span>{tierEmoji}</span>
-                        <span>{tierDisplayName}</span>
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Reserve Credit Limit</span>
-                      <span className="font-bold font-mono text-white text-[11px]">৳{limit.toLocaleString()} BDT</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Membership Validity</span>
-                      <span className="font-bold text-purple-400 text-[11px]">
-                        {profile.subscriptionStatus === 'active' && profile.subscriptionExpiresAt 
-                          ? `Valid till ${format(new Date(profile.subscriptionExpiresAt), 'dd MMM yyyy')}`
-                          : 'Lifetime Active'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Interest Concession</span>
-                      <span className="font-bold text-emerald-400 text-[11px]">
-                        {profile.subscriptionTier === 'gold' ? '-5.0% Reduced' :
-                         profile.subscriptionTier === 'silver' ? '-3.0% Reduced' :
-                         profile.subscriptionTier === 'bronze' ? '-1.5% Reduced' : 'Base Rate'}
-                      </span>
-                    </div>
-
-                    <div className="pt-1 space-y-0.5">
-                      <button
-                        onClick={() => {
-                          setMemberTab('memos');
-                          setDocFilter('loans');
-                        }}
-                        className="w-full flex items-center justify-between py-1 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <TrendingUp className="w-3.5 h-3.5 text-blue-400" /> Loan History
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          setMemberTab('memos');
-                          setDocFilter('all');
-                        }}
-                        className="w-full flex items-center justify-between py-1 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <FileText className="w-3.5 h-3.5 text-blue-400" /> Ledger Statements
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                      </button>
-                    </div>
-                  </div>
-                </details>
-
-                {/* Group 4: Security & Sessions */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-purple-600/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shrink-0">
-                      <Lock className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Security & Sessions</div>
-                      <div className="text-[9px] text-slate-400 font-medium">Health {healthScore}% · Device Bonded</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-1.5 text-xs">
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Account Health Score</span>
-                      <span className="font-bold text-emerald-400 text-[11px]">{healthScore}% {healthScore >= 90 ? 'Excellent' : 'Good'}</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Profile Completion</span>
-                      <span className="font-bold font-mono text-blue-400 text-[11px]">{completeness}%</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Device Enclave Shield</span>
-                      <span className="font-bold text-emerald-400 uppercase tracking-wider text-[10px]">Active & Bonded</span>
-                    </div>
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Device IP Node</span>
-                      <span className="font-bold font-mono text-slate-400 text-[11px]">103.14.24.72</span>
-                    </div>
-
-                    <div className="pt-1 space-y-0.5">
-                      <button
-                        onClick={() => setShowSecuritySettingsModal(true)}
-                        className="w-full flex items-center justify-between py-1 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Shield className="w-3.5 h-3.5 text-blue-400" /> Security Settings
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                      </button>
-                      <button
-                        onClick={() => setShowPinModal(true)}
-                        className="w-full flex items-center justify-between py-1 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Lock className="w-3.5 h-3.5 text-blue-400" /> Change PIN
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                      </button>
-                    </div>
-
-                    {/* Timeline */}
-                    <div className="pt-2 border-t border-white/5 space-y-1.5">
-                      <div className="flex gap-2 items-start">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mt-1 shrink-0" />
-                        <div>
-                          <p className="text-[9.5px] font-bold text-white leading-tight">Authentication Successful</p>
-                          <p className="text-[8px] text-slate-400">Chrome session verified via secure key exchange · Just now</p>
-                        </div>
-                      </div>
-                      <div className="flex gap-2 items-start">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-400 mt-1 shrink-0" />
-                        <div>
-                          <p className="text-[9.5px] font-bold text-white leading-tight">Identity Keys Signed</p>
-                          <p className="text-[8px] text-slate-400">Authority handshake validated · 3 hours ago</p>
-                        </div>
-                      </div>
-                      <div className="flex gap-2 items-start">
-                        <span className="w-1.5 h-1.5 rounded-full bg-slate-500 mt-1 shrink-0" />
-                        <div>
-                          <p className="text-[9.5px] font-bold text-slate-400 leading-tight">Session Key Refreshed</p>
-                          <p className="text-[8px] text-slate-500">Ledger session auto-rolled for privacy · 24 hours ago</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </details>
-
-                {/* Group 5: Linked Payment Wallets */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-pink-600/10 border border-pink-500/20 flex items-center justify-center text-pink-400 shrink-0">
-                      <Wallet className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Linked Payment Wallets</div>
-                      <div className="text-[9px] text-slate-400 font-medium">3 gateways · Nagad, bKash, Cash</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-2 text-xs">
-                    {/* Wallets list */}
-                    {wallets.length === 0 ? (
-                      <div className="py-2 text-center text-slate-400 text-[10px]">
-                        No external digital wallets linked yet.
-                      </div>
-                    ) : (
-                      wallets.map((w) => {
-                        const isbKash = w.provider === 'bKash';
-                        const colorClass = isbKash ? '#e2136e' : '#f64a1e';
-                        const maskNum = w.mobileNumber.slice(0, 3) + '***' + w.mobileNumber.slice(-4);
-                        return (
-                          <div key={w.id} className="flex items-center justify-between py-1 border-b border-white/5">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {isbKash ? <BkashLogo size="xs" /> : <NagadLogo size="xs" />}
-                              <div className="min-w-0">
-                                <div className="font-bold text-white truncate text-[10.5px]">
-                                  {w.provider} Wallet Node {w.isDefault && <span className="text-amber-400">★</span>}
-                                </div>
-                                <div className="text-[8.5px] font-mono text-slate-400">{maskNum}</div>
-                              </div>
-                            </div>
-                            <span className="text-[7.5px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded uppercase font-mono">
-                              {w.isVerified ? 'Bonded' : 'Pending'}
-                            </span>
-                          </div>
-                        );
-                      })
-                    )}
-
-                    {/* Physical Reserve Cash */}
-                    <div className="flex items-center justify-between py-1 border-b border-white/5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-6 h-6 rounded-md bg-emerald-700/80 flex items-center justify-center text-white font-black text-[11px] shrink-0">
-                          ৳
-                        </div>
-                        <div className="min-w-0">
-                          <div className="font-bold text-white text-[10.5px]">Physical Reserve Ledger</div>
-                          <div className="text-[8.5px] text-slate-400">Over-the-counter handover</div>
-                        </div>
-                      </div>
-                      <span className="text-[7.5px] font-bold text-slate-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded font-mono">
-                        Always Active
-                      </span>
-                    </div>
-
-                    <button
-                      onClick={() => setMemberTab('wallets')}
-                      className="w-full mt-1.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 font-bold text-[9.5px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                    >
-                      <span>MANAGE PAYMENT METHODS</span>
-                      <ChevronRight className="w-3 h-3 text-slate-400" />
-                    </button>
-                  </div>
-                </details>
-
-                {/* Group 6: Manage Accounts */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className="w-8 h-8 rounded-xl bg-sky-600/10 border border-sky-500/20 flex items-center justify-center text-sky-400 shrink-0">
-                      <CreditCard className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Manage Accounts & Cards</div>
-                      <div className="text-[9px] text-slate-400 font-medium">Cards · Linked bank accounts</div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3 pt-1 border-t border-white/5 space-y-1 text-xs">
-                    <button
-                      onClick={() => setMemberTab('wallets')}
-                      className="w-full flex items-center justify-between py-1.5 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <CreditCard className="w-3.5 h-3.5 text-blue-400" /> Manage Accounts
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        setSelectedDoc({
-                          id: 'CERT-MEMB-2026',
-                          type: 'certificate',
-                          amount: 0,
-                          method: 'Cash',
-                          status: 'confirmed',
-                          memoId: `CERT-${profile.memberId}`
-                        });
-                      }}
-                      className="w-full flex items-center justify-between py-1.5 text-slate-300 hover:text-white font-semibold text-[10.5px] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Download className="w-3.5 h-3.5 text-teal-400" /> Download Card
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                    </button>
-                  </div>
-                </details>
-
-                {/* Group 7: Notifications & Push Alerts */}
-                <details className="group rounded-2xl bg-slate-900/40 border border-white/10 hover:border-slate-700/80 transition-all overflow-hidden xl:col-span-2">
-                  <summary className="list-none cursor-pointer p-3 sm:p-3.5 flex items-center gap-2.5 select-none transition-colors hover:bg-white/[0.02]">
-                    <div className={cn(
-                      "w-8 h-8 rounded-xl border flex items-center justify-center shrink-0",
-                      pushStatus === 'granted'
-                        ? "bg-emerald-600/10 border-emerald-500/20 text-emerald-400"
-                        : pushStatus === 'denied'
-                          ? "bg-rose-600/10 border-rose-500/20 text-rose-400"
-                          : "bg-blue-600/10 border-blue-500/20 text-blue-400"
-                    )}>
-                      {pushStatus === 'denied' ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-white tracking-tight">Notifications & Push Alerts</div>
-                      <div className="text-[9px] text-slate-400 font-medium">
-                        Push: {pushStatus === 'granted' ? 'Enabled' : pushStatus === 'denied' ? 'Declined' : 'Not Enabled'} · Email: {profile.emailNotificationsEnabled !== false ? 'Active' : 'Muted'}
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-open:rotate-90 transition-transform duration-200 shrink-0" />
-                  </summary>
-                  <div className="px-3 sm:px-3.5 pb-3.5 pt-2 border-t border-white/5 space-y-2.5 text-xs">
-                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 py-1 border-b border-white/5">
-                      <div className="min-w-0">
-                        <span className="text-[9.5px] font-bold uppercase text-slate-400 block">
-                          {pushPlatform === 'nativine-android'
-                            ? 'Android Push Notifications'
-                            : pushPlatform === 'nativine-ios'
-                              ? 'Mobile Push Notifications'
-                              : 'Device Push Alerts'}
-                        </span>
-                        <span className={cn(
-                          "text-[11px] font-semibold block",
-                          pushStatus === 'granted'
-                            ? "text-emerald-400"
-                            : pushStatus === 'denied'
-                              ? "text-rose-400"
-                              : "text-slate-200"
-                        )}>
-                          {pushStatus === 'granted'
-                            ? `Active (${pushPlatform === 'nativine-android' ? 'Nativine Android' : 'Browser'})`
-                            : pushStatus === 'denied'
-                              ? 'Permission Declined in Settings'
-                              : sdkStatus === 'error'
-                                ? 'Push SDK Unavailable'
-                                : 'Off — Click to activate real-time updates'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {pushStatus === 'granted' ? (
-                          <>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
-                              <Check className="w-3.5 h-3.5" /> Enabled
-                            </span>
-                            {(pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios') && onDisablePushNotifications && (
-                              <button
-                                type="button"
-                                disabled={isSubscribingPush}
-                                onClick={onDisablePushNotifications}
-                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-semibold text-slate-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                              >
-                                Disable
-                              </button>
-                            )}
-                          </>
-                        ) : pushStatus === 'denied' ? (
-                          onRecheckPushStatus ? (
-                            <button
-                              type="button"
-                              disabled={isSubscribingPush}
-                              onClick={onRecheckPushStatus}
-                              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <RefreshCw className={cn("w-3 h-3", isSubscribingPush && "animate-spin")} />
-                              <span>Recheck Status</span>
-                            </button>
-                          ) : null
-                        ) : onEnablePushNotifications ? (
-                          <button
-                            type="button"
-                            disabled={isSubscribingPush}
-                            onClick={onEnablePushNotifications}
-                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                          >
-                            {isSubscribingPush && <RefreshCw className="w-3 h-3 animate-spin" />}
-                            <span>{isSubscribingPush ? 'Enabling...' : 'Enable Notifications'}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {pushStatus === 'denied' && (
-                      <p className="text-[10.5px] text-slate-400 leading-relaxed">
-                        {pushPlatform === 'nativine-android' || pushPlatform === 'nativine-ios'
-                          ? 'To re-enable notifications, open Android App Settings -> Apps -> T.U.T. -> Notifications, then tap Recheck Status.'
-                          : 'Browser notifications were declined. Re-enable them in your browser site permissions if you change your mind.'}
-                      </p>
-                    )}
-
-                    {pushError && (
-                      <div className="px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2 text-[10.5px] text-amber-200">
-                        <span className="leading-snug">{pushError}</span>
-                        {onRecheckPushStatus && (
-                          <button
-                            type="button"
-                            disabled={isSubscribingPush}
-                            onClick={onRecheckPushStatus}
-                            className="font-semibold text-amber-300 hover:text-white shrink-0 cursor-pointer"
-                          >
-                            Retry
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Account Tag Sync</span>
-                      <span className="font-mono font-semibold text-slate-200 text-[10.5px]">
-                        plan: {syncedPlanTag}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between items-center py-1 border-b border-white/5">
-                      <span className="text-[9.5px] font-bold uppercase text-slate-400">Email Statements</span>
-                      <span className={cn(
-                        "font-semibold text-[10.5px]",
-                        profile.emailNotificationsEnabled !== false ? "text-emerald-400" : "text-slate-400"
-                      )}>
-                        {profile.emailNotificationsEnabled !== false ? 'Active' : 'Muted'}
-                      </span>
-                    </div>
-
-                    {onOpenNotifications && (
-                      <button
-                        type="button"
-                        onClick={onOpenNotifications}
-                        className="w-full flex items-center justify-between pt-1.5 text-blue-400 hover:text-blue-300 font-bold text-[10.5px] cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Bell className="w-3.5 h-3.5" /> Open Notification Center & Preferences
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                      </button>
-                    )}
-                  </div>
-                </details>
-                </div>
-
-                {/* App Version Footer */}
-                <div className="pt-2 pb-1 flex items-center justify-center text-center">
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {APP_VERSION_DISPLAY}
-                  </span>
-                </div>
-              </div>
-              </div>
+            <>
+              <ProfileSettingsView
+                profile={profile}
+                remainingDebtVal={remainingDebtVal}
+                wallets={wallets}
+                isAdmin={isMemberAdmin}
+                addToast={addToast}
+                onBackToHome={() => setMemberTab('dashboard')}
+                onEditProfile={() => setShowProfileModal(true)}
+                onOpenQr={() => setShowQrModal(true)}
+                onOpenAdminPanel={() => setShowAdminLogin(true)}
+                onDownloadCard={() => {
+                  setSelectedDoc({
+                    id: 'CERT-MEMB-2026',
+                    type: 'certificate',
+                    amount: 0,
+                    method: 'Cash',
+                    status: 'confirmed',
+                    memoId: `CERT-${profile.memberId}`,
+                  });
+                }}
+                onOpenChangePin={() => setShowPinModal(true)}
+                onOpenWallets={() => setMemberTab('wallets')}
+                onOpenSecuritySettings={() => setShowSecuritySettingsModal(true)}
+                onOpenLoanHistory={() => {
+                  setMemberTab('memos');
+                  setDocFilter('loans');
+                }}
+                onOpenVaultStatements={() => {
+                  setMemberTab('memos');
+                  setDocFilter('all');
+                }}
+                onOpenNotifications={onOpenNotifications}
+                onOpenAdminUpdatePolicy={onOpenAdminUpdatePolicy}
+                onSignOut={() => signOutUnified(auth)}
+                pushStatus={pushStatus}
+                pushPlatform={pushPlatform}
+                sdkStatus={sdkStatus}
+                pushError={pushError}
+                isSubscribingPush={isSubscribingPush}
+                onEnablePushNotifications={onEnablePushNotifications}
+                onDisablePushNotifications={onDisablePushNotifications}
+                onRecheckPushStatus={onRecheckPushStatus}
+                pwaUpdateInfo={pwaUpdateInfo}
+              />
 
               {/* QR Modal Overlay */}
             <AnimatePresence>
@@ -6729,7 +6027,7 @@ export function MemberDashboard({
               )}
             </AnimatePresence>
 
-          </div>
+          </>
         );
       })()}
         </>
@@ -6742,12 +6040,12 @@ export function MemberDashboard({
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/92 backdrop-blur-xl border-t border-white/[0.08] py-1.5 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex justify-around max-w-lg mx-auto sm:rounded-t-2xl sm:border-x shadow-[0_-10px_30px_rgba(0,0,0,0.8)] select-none"
       >
         {[
-          { id: 'dashboard', label: 'Home', icon: Home },
-          { id: 'memos', label: 'Vault', icon: FileText, badge: pendingTransactions.length },
-          { id: 'subscription', label: 'Premium', icon: Award },
-          { id: 'savings', label: 'Savings', icon: SavingsWalletIcon },
-          { id: 'partners', label: 'Deals', icon: Briefcase },
-          { id: 'profile', label: 'Profile', icon: User }
+          { id: 'dashboard', label: t('nav.home'), icon: Home },
+          { id: 'memos', label: t('nav.vault'), icon: FileText, badge: pendingTransactions.length },
+          { id: 'subscription', label: t('nav.premium'), icon: Award },
+          { id: 'savings', label: t('nav.savings'), icon: SavingsWalletIcon },
+          { id: 'partners', label: t('nav.deals'), icon: Briefcase },
+          { id: 'profile', label: t('nav.profile'), icon: User }
         ].map(item => {
           const Icon = item.icon;
           const isSelected = memberTab === item.id || (item.id === 'profile' && memberTab === 'wallets');

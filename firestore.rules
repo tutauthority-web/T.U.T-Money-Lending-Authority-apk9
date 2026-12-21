@@ -143,7 +143,10 @@ service cloud.firestore {
              (!('savingsDiscountStatus' in data) || data.savingsDiscountStatus == null || (data.savingsDiscountStatus is string && data.savingsDiscountStatus.size() <= 40)) &&
              (!('appVersion' in data) || data.appVersion == null || (data.appVersion is string && data.appVersion.size() <= 32)) &&
              (!('appBuild' in data) || data.appBuild == null || (isNumeric(data.appBuild) && data.appBuild >= 0 && data.appBuild <= 1000000)) &&
-             (!('appLastSeenAt' in data) || data.appLastSeenAt == null || (data.appLastSeenAt is string && data.appLastSeenAt.size() <= 64) || data.appLastSeenAt is timestamp || isNumeric(data.appLastSeenAt));
+             (!('appLastSeenAt' in data) || data.appLastSeenAt == null || (data.appLastSeenAt is string && data.appLastSeenAt.size() <= 64) || data.appLastSeenAt is timestamp || isNumeric(data.appLastSeenAt)) &&
+             (!('preferredLanguage' in data) || data.preferredLanguage == null || (data.preferredLanguage is string && data.preferredLanguage in ['en', 'bn'])) &&
+             (!('themeMode' in data) || data.themeMode == null || (data.themeMode is string && data.themeMode in ['navy-gold', 'pure-black'])) &&
+             (!('autoUpdateEnabled' in data) || data.autoUpdateEnabled == null || data.autoUpdateEnabled is bool);
     }
 
     function isValidTransaction(data) {
