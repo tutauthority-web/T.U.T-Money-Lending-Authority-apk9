@@ -361,6 +361,59 @@ export function isValidFourDigitPin(pin: string): boolean {
   return /^\d{4}$/.test(String(pin || '').trim());
 }
 
+/**
+ * Generates a long, cryptographically random, URL-safe record token (192 bits of entropy).
+ */
+export function generateSponsorRecordToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = bytes[i + 1] ?? 0;
+    const b2 = bytes[i + 2] ?? 0;
+    out += alphabet[b0 >> 2];
+    out += alphabet[((b0 & 3) << 4) | (b1 >> 4)];
+    out += alphabet[((b1 & 15) << 2) | (b2 >> 6)];
+    out += alphabet[b2 & 63];
+  }
+  return out;
+}
+
+export function isCampaignExpiredByDate(
+  campaign?: Partial<Pick<LiveSponsoredCampaign, 'endDate' | 'status'>> | null,
+  todayDateKey: string = getDhakaDateKey()
+): boolean {
+  if (!campaign) return false;
+  if (campaign.status === 'completed') return true;
+  const end = String(campaign.endDate || '').slice(0, 10);
+  return Boolean(end && /^\d{4}-\d{2}-\d{2}$/.test(end) && todayDateKey > end);
+}
+
+export function formatReadableDateTime(iso?: string | null): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+    return d.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch {
+    return String(iso).slice(0, 16);
+  }
+}
+
 export function formatReceiptNumber(campaignId: string, dateKey: string = getDhakaDateKey()): string {
   const shortDay = dateKey.replace(/-/g, '').slice(2);
   const tail = String(campaignId || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(-5).padStart(5, '0');

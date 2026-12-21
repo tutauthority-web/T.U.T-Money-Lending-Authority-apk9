@@ -56,7 +56,7 @@ import {
   mergeSponsorshipConfig,
   normalizeSponsorCategory
 } from '../../utils/sponsorshipEngine';
-import { resetCampaignStatsToZero } from '../../services/sponsorshipService';
+import { logDeletedSponsorRecord, resetCampaignStatsToZero } from '../../services/sponsorshipService';
 import { AdminSponsorApplicationsTab } from './sponsorship/AdminSponsorApplicationsTab';
 import { AdminSponsorLedgerTab } from './sponsorship/AdminSponsorLedgerTab';
 import { AdminSponsorPackagesTab } from './sponsorship/AdminSponsorPackagesTab';
@@ -204,13 +204,22 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
     };
   }, [db]);
 
-  const pendingAppsCount = useMemo(
-    () => applications.filter((a) => a.status === 'pending').length,
-    [applications]
-  );
+  const requestCounts = useMemo(() => {
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const a of applications) {
+      if (a.status === 'pending') pending++;
+      else if (a.status === 'approved') approved++;
+      else if (a.status === 'rejected') rejected++;
+    }
+    return { pending, approved, rejected };
+  }, [applications]);
 
-  // Guarded delete states
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Guarded delete states (permanent deletion audit log)
+  const [deleteTargetCampaign, setDeleteTargetCampaign] = useState<SponsorshipCampaign | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [isDeletingSingle, setIsDeletingSingle] = useState(false);
   const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
   const [isClearingAll, setIsClearingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -459,19 +468,46 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
     }
   };
 
-  const handleDeleteCampaign = async (c: SponsorshipCampaign) => {
-    if (confirmDeleteId !== c.id) {
-      setConfirmDeleteId(c.id);
-      setTimeout(() => setConfirmDeleteId(prev => (prev === c.id ? null : prev)), 4000);
-      return;
-    }
+  const handleDeleteCampaign = (c: SponsorshipCampaign) => {
+    setDeleteReason('');
+    setDeleteTargetCampaign(c);
+  };
+
+  const confirmDeleteSingleCampaign = async () => {
+    if (!deleteTargetCampaign || isDeletingSingle) return;
+    setIsDeletingSingle(true);
     try {
+      const c = deleteTargetCampaign;
       await deleteDoc(doc(db, 'sponsorships', c.id));
-      await logAuditEvent('CAMPAIGN_DELETED', `Deleted ad campaign ${c.companyName} (${c.id})`, 'warning');
-      addToast('Campaign Removed', `${c.companyName} permanently removed.`, 'info');
-      setConfirmDeleteId(null);
+      await logDeletedSponsorRecord(db, {
+        recordType: 'campaign',
+        recordId: c.id,
+        businessName: c.companyName,
+        deletedBy: adminEmail,
+        reason: deleteReason.trim() || 'Admin deleted campaign from Ad Control',
+        snapshotSummary: {
+          status: c.status,
+          startDate: c.startDate,
+          endDate: c.endDate,
+          impressions: Number(c.impressions) || 0,
+          clicks: Number(c.clicks) || 0,
+          claimsCount: Number(c.claimsCount) || 0,
+          redeemedCount: Number(c.redeemedCount) || 0,
+          receiptNo: c.receiptNo || ''
+        }
+      });
+      await logAuditEvent(
+        'CAMPAIGN_DELETED',
+        `Deleted ad campaign ${c.companyName} (${c.id}). Logged to sponsorship_deleted_logs; ledger/applications/coupons retained.`,
+        'warning'
+      );
+      addToast('Campaign Removed', `${c.companyName} removed and logged permanently. Payment & request records preserved.`, 'info');
+      setDeleteTargetCampaign(null);
+      setDeleteReason('');
     } catch (err: any) {
       addToast('Delete Failed', err.message || 'Could not delete campaign.', 'warning');
+    } finally {
+      setIsDeletingSingle(false);
     }
   };
 
@@ -486,9 +522,30 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       for (const c of campaigns) {
         if (c.id === 'config_seeded') continue;
         await deleteDoc(doc(db, 'sponsorships', c.id));
+        await logDeletedSponsorRecord(db, {
+          recordType: 'clear_all',
+          recordId: c.id,
+          businessName: c.companyName,
+          deletedBy: adminEmail,
+          reason: 'Bulk Clear All by admin',
+          snapshotSummary: {
+            status: c.status,
+            startDate: c.startDate,
+            endDate: c.endDate,
+            impressions: Number(c.impressions) || 0,
+            clicks: Number(c.clicks) || 0,
+            claimsCount: Number(c.claimsCount) || 0,
+            redeemedCount: Number(c.redeemedCount) || 0,
+            receiptNo: c.receiptNo || ''
+          }
+        });
       }
-      await logAuditEvent('ALL_CAMPAIGNS_CLEARED', `Purged ${campaigns.length} sponsorship campaigns`, 'critical');
-      addToast('All Campaigns Cleared', 'All sponsorship ads removed from active rotation.', 'info');
+      await logAuditEvent(
+        'ALL_CAMPAIGNS_CLEARED',
+        `Purged ${campaigns.length} sponsorship campaigns (logged to sponsorship_deleted_logs; payment & request records preserved)`,
+        'critical'
+      );
+      addToast('All Campaigns Cleared', 'All active campaigns removed and logged. Ledger & requests remain safe.', 'info');
       setShowClearAllConfirm(false);
       setClearAllConfirmText('');
     } catch (err: any) {
@@ -613,42 +670,90 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
 
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'campaigns' as const, label: `Campaigns (${campaigns.length})` },
-          { id: 'applications' as const, label: 'Applications', badge: pendingAppsCount },
-          { id: 'ledger' as const, label: `Income Ledger (${ledgerEntries.length})` },
-          { id: 'packages' as const, label: 'Packages & Settings' }
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveSubTab(tab.id)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeSubTab === tab.id
-                ? 'bg-amber-400 text-slate-950 border-amber-400'
-                : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('campaigns')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            activeSubTab === 'campaigns'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Campaigns ({campaigns.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('applications')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex flex-wrap items-center gap-1.5 ${
+            activeSubTab === 'applications'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Campaign Requests</span>
+          <span
+            title="Pending"
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+              activeSubTab === 'applications'
+                ? 'bg-slate-950/85 text-amber-300'
+                : 'bg-amber-500/20 text-amber-300'
             }`}
           >
-            <span>{tab.label}</span>
-            {tab.badge !== undefined && tab.badge > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
-                  activeSubTab === tab.id
-                    ? 'bg-slate-950 text-amber-300'
-                    : 'bg-rose-500 text-white'
-                }`}
-              >
-                {tab.badge}
-              </span>
-            )}
-          </button>
-        ))}
+            P:{requestCounts.pending}
+          </span>
+          <span
+            title="Approved"
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+              activeSubTab === 'applications'
+                ? 'bg-slate-950/85 text-emerald-300'
+                : 'bg-emerald-500/20 text-emerald-300'
+            }`}
+          >
+            A:{requestCounts.approved}
+          </span>
+          <span
+            title="Rejected"
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+              activeSubTab === 'applications'
+                ? 'bg-slate-950/85 text-rose-300'
+                : 'bg-rose-500/20 text-rose-300'
+            }`}
+          >
+            R:{requestCounts.rejected}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('ledger')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            activeSubTab === 'ledger'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Income Ledger ({ledgerEntries.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('packages')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            activeSubTab === 'packages'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Packages & Settings</span>
+        </button>
       </div>
 
       {activeSubTab === 'applications' && (
         <AdminSponsorApplicationsTab
           db={db}
           applications={applications}
+          campaigns={campaigns}
           adminEmail={adminEmail}
           logAuditEvent={logAuditEvent}
           addToast={addToast}
@@ -1023,14 +1128,10 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteCampaign(c)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 cursor-pointer ${
-                        confirmDeleteId === c.id
-                          ? 'bg-rose-600 text-white border-rose-500'
-                          : 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border-rose-500/20'
-                      }`}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 cursor-pointer bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border-rose-500/20"
                     >
                       <Trash2 className="w-3 h-3" />
-                      <span>{confirmDeleteId === c.id ? 'Confirm?' : 'Delete'}</span>
+                      <span>Delete</span>
                     </button>
                   </div>
                 </div>
@@ -1599,6 +1700,50 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         </div>
       )}
 
+      {/* SINGLE DELETE CONFIRMATION MODAL (writes permanent deleted log) */}
+      {deleteTargetCampaign && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0B1326] border border-rose-500/35 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-2.5 text-rose-400">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-sm font-bold text-white">Delete {deleteTargetCampaign.companyName}?</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              This removes the active campaign from member Deals immediately and writes a permanent audit log entry.
+              Payment ledger, Campaign Requests, coupons, and redemption records are kept permanently and will NOT be deleted.
+            </p>
+            <input
+              type="text"
+              value={deleteReason}
+              onChange={(e) => setDeleteReason(e.target.value)}
+              placeholder="Optional deletion reason..."
+              className="w-full px-3 py-2 rounded-lg bg-[#070D19] border border-white/15 text-xs text-white focus:outline-none focus:border-rose-400"
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingSingle}
+                onClick={() => {
+                  setDeleteTargetCampaign(null);
+                  setDeleteReason('');
+                }}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingSingle}
+                onClick={confirmDeleteSingleCampaign}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white cursor-pointer"
+              >
+                {isDeletingSingle ? 'Deleting...' : 'Confirm Delete & Log'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* CLEAR ALL GUARD MODAL — REQUIRES TYPING DELETE ALL */}
       {showClearAllConfirm && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1608,7 +1753,8 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
               <h3 className="text-sm font-bold text-white">Clear All Sponsorship Campaigns?</h3>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              This will permanently remove all {campaigns.length} campaign records from Firestore and stop all entrance popups & sponsored deals immediately. Type <strong className="font-mono text-rose-300">DELETE ALL</strong> to confirm.
+              This will remove all {campaigns.length} active campaign listings and log each deletion permanently.
+              Payment ledger, Campaign Requests, coupons, and redemption logs remain preserved. Type <strong className="font-mono text-rose-300">DELETE ALL</strong> to confirm.
             </p>
             <input
               type="text"
@@ -1635,7 +1781,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                 onClick={handleClearAllCampaigns}
                 className="px-4 py-2 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white cursor-pointer"
               >
-                {isClearingAll ? 'Clearing...' : 'Yes, Purge All Ads'}
+                {isClearingAll ? 'Clearing...' : 'Yes, Clear & Log All'}
               </button>
             </div>
           </div>

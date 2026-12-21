@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Calendar,
   CheckCircle2,
-  XCircle,
   KeyRound,
+  Loader2,
   Ticket,
-  Loader2
+  XCircle
 } from 'lucide-react';
+import { formatReadableDateTime } from '../../utils/sponsorshipEngine';
 
 interface VerifiedCouponInfo {
   code: string;
@@ -17,7 +19,21 @@ interface VerifiedCouponInfo {
   redeemedAt: string;
 }
 
+interface CampaignHeaderInfo {
+  id: string;
+  businessName: string;
+  category: string;
+  logoUrl: string;
+  offerHeadline: string;
+  discountBadge: string;
+  startDate: string;
+  endDate: string;
+  status: string;
+}
+
 export const VerifyCouponPage: React.FC = () => {
+  const [campaignId, setCampaignId] = useState('');
+  const [campaignInfo, setCampaignInfo] = useState<CampaignHeaderInfo | null>(null);
   const [couponCode, setCouponCode] = useState('');
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
@@ -26,10 +42,28 @@ export const VerifyCouponPage: React.FC = () => {
     message: string;
     coupon?: VerifiedCouponInfo;
     redeemedAt?: string | null;
+    expiryDate?: string | null;
   } | null>(null);
 
   useEffect(() => {
     document.title = 'T.U.T. কুপন যাচাই | Verify Coupon';
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cid = (params.get('campaign') || '').trim();
+    if (!cid) return;
+    setCampaignId(cid);
+
+    fetch(`/api/sponsorship/verify-campaign-info?campaign=${encodeURIComponent(cid)}`)
+      .then(async (resp) => {
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data?.success && data?.campaign) {
+          setCampaignInfo(data.campaign as CampaignHeaderInfo);
+          document.title = `${data.campaign.businessName} — কুপন যাচাই`;
+        }
+      })
+      .catch(() => {
+        // Non-blocking header enhancement
+      });
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -42,7 +76,8 @@ export const VerifyCouponPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           couponCode: couponCode.trim().toUpperCase(),
-          pin: pin.trim()
+          pin: pin.trim(),
+          ...(campaignId ? { campaignId } : {})
         })
       });
       const data = await resp.json().catch(() => ({}));
@@ -55,14 +90,15 @@ export const VerifyCouponPage: React.FC = () => {
       } else {
         setResult({
           ok: false,
-          message: data?.message || 'কুপন যাচাই করা যায়নি। কোড ও ৪-ডিজিট PIN পরীক্ষা করুন।',
-          redeemedAt: data?.redeemedAt || null
+          message: data?.message || 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন',
+          redeemedAt: data?.redeemedAt || null,
+          expiryDate: data?.expiryDate || null
         });
       }
     } catch {
       setResult({
         ok: false,
-        message: 'সার্ভারের সাথে সংযোগ করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।'
+        message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
       });
     } finally {
       setLoading(false);
@@ -97,15 +133,61 @@ export const VerifyCouponPage: React.FC = () => {
 
       <main className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md rounded-3xl bg-[#0B1430] border border-white/10 p-6 sm:p-7 space-y-6 shadow-2xl">
-          <div className="text-center space-y-1.5">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
-              <Ticket className="w-6 h-6" />
+          {campaignInfo ? (
+            <div className="rounded-2xl bg-[#071029] border border-amber-500/25 p-4 flex items-start gap-3">
+              {campaignInfo.logoUrl ? (
+                <img
+                  src={campaignInfo.logoUrl}
+                  alt={campaignInfo.businessName}
+                  className="w-12 h-12 rounded-xl object-cover bg-slate-950 border border-white/10 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-lg font-black text-amber-300 shrink-0">
+                  {campaignInfo.businessName.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-black text-white truncate">
+                    {campaignInfo.businessName}
+                  </span>
+                  {campaignInfo.discountBadge && (
+                    <span className="px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 text-[10px] font-mono font-black">
+                      {campaignInfo.discountBadge}
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-slate-300 line-clamp-2">
+                  {campaignInfo.offerHeadline}
+                </div>
+                <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
+                  <Calendar className="w-3 h-3 text-amber-400" />
+                  <span>
+                    {campaignInfo.startDate} → {campaignInfo.endDate}
+                  </span>
+                </div>
+              </div>
             </div>
-            <h1 className="text-xl font-black text-white">কুপন কোড ও PIN যাচাই করুন</h1>
-            <p className="text-xs text-slate-400">
-              কাস্টমারের দেখানো কুপন কোড এবং আপনার ৪-ডিজিট স্পনসর PIN লিখুন। যাচাই হলে কুপনটি স্বয়ংক্রিয়ভাবে Redeemed হবে।
-            </p>
-          </div>
+          ) : (
+            <div className="text-center space-y-1.5">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+                <Ticket className="w-6 h-6" />
+              </div>
+              <h1 className="text-xl font-black text-white">কুপন কোড ও PIN যাচাই করুন</h1>
+              <p className="text-xs text-slate-400">
+                কাস্টমারের দেখানো কুপন কোড এবং আপনার ৪-ডিজিট স্পনসর PIN লিখুন। যাচাই হলে কুপনটি স্বয়ংক্রিয়ভাবে Redeemed হবে।
+              </p>
+            </div>
+          )}
+
+          {campaignInfo && (
+            <div className="text-center space-y-1">
+              <h1 className="text-lg font-black text-white">কুপন কোড ও PIN লিখুন</h1>
+              <p className="text-xs text-slate-400">
+                শুধু কাস্টমারের কুপন কোড এবং আপনার গোপন ৪-ডিজিট PIN দিন।
+              </p>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <label className="block space-y-1.5">
@@ -117,6 +199,7 @@ export const VerifyCouponPage: React.FC = () => {
                 value={couponCode}
                 onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
                 placeholder="TUT-XXXX-XXXXXX"
+                autoComplete="off"
                 className="w-full rounded-xl bg-slate-950/70 border border-white/15 px-3.5 py-3 text-sm font-mono uppercase tracking-wider text-white focus:outline-none focus:border-amber-400"
               />
             </label>
@@ -128,10 +211,12 @@ export const VerifyCouponPage: React.FC = () => {
               <input
                 required
                 inputMode="numeric"
+                type="password"
                 maxLength={4}
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
                 placeholder="••••"
+                autoComplete="off"
                 className="w-full rounded-xl bg-slate-950/70 border border-white/15 px-3.5 py-3 text-base font-mono tracking-[0.4em] text-center text-white focus:outline-none focus:border-amber-400"
               />
             </label>
@@ -159,15 +244,15 @@ export const VerifyCouponPage: React.FC = () => {
                   : 'bg-rose-500/10 border-rose-500/40'
               }`}
             >
-              <div className="flex items-center gap-2 font-black text-sm">
+              <div className="flex items-start gap-2 font-black text-sm">
                 {result.ok ? (
                   <>
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     <span className="text-emerald-300">{result.message}</span>
                   </>
                 ) : (
                   <>
-                    <XCircle className="w-5 h-5 text-rose-400 shrink-0" />
+                    <XCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
                     <span className="text-rose-200">{result.message}</span>
                   </>
                 )}
@@ -192,15 +277,15 @@ export const VerifyCouponPage: React.FC = () => {
                   <div className="flex justify-between">
                     <span className="text-slate-400">রিডিম সময়</span>
                     <span className="font-mono text-[11px]">
-                      {new Date(result.coupon.redeemedAt).toLocaleString('en-GB')}
+                      {formatReadableDateTime(result.coupon.redeemedAt)}
                     </span>
                   </div>
                 </div>
               )}
 
-              {!result.ok && result.redeemedAt && (
+              {!result.ok && result.expiryDate && (
                 <div className="text-[11px] font-mono text-rose-200/80 pt-1">
-                  আগে রিডিম হয়েছিল: {new Date(result.redeemedAt).toLocaleString('en-GB')}
+                  মেয়াদ শেষের তারিখ: {result.expiryDate}
                 </div>
               )}
             </div>

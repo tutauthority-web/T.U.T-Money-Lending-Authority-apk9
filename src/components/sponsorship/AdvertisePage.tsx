@@ -32,6 +32,11 @@ import type {
   SponsorPaymentMethod,
   SponsorshipConfigDoc
 } from '../../types/sponsorship';
+import {
+  buildAdvertiseShareMessage,
+  buildAdvertiseUrl
+} from '../../utils/sponsorshipShare';
+import { ShareActionsBar } from './ShareActionsBar';
 
 async function compressLogoToDataUrl(file: File, maxDim: number = 320): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -318,6 +323,18 @@ export const AdvertisePage: React.FC = () => {
                     <div className="text-slate-400">ভিউ, ক্লেইম ও PIN রিডিম</div>
                   </div>
                 </div>
+              </div>
+              <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-300 font-semibold">
+                  এই বিজ্ঞাপন পেজটি পরিচিত ব্যবসায়ীদের সাথে শেয়ার করুন:
+                </span>
+                <ShareActionsBar
+                  title="T.U.T. স্পনসরশিপ ও বিজ্ঞাপন"
+                  url={buildAdvertiseUrl()}
+                  message={buildAdvertiseShareMessage(buildAdvertiseUrl())}
+                  compact
+                  nativeLabel="শেয়ার করুন"
+                />
               </div>
             </section>
 

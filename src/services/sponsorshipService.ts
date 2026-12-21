@@ -21,6 +21,9 @@ import type {
   SponsorPackageId,
   SponsorPaymentMethod,
   SponsorPinDoc,
+  SponsorRecordTokenDoc,
+  SponsorRedemptionLogDoc,
+  SponsorDeletedLogDoc,
   SponsorshipConfigDoc
 } from '../types/sponsorship';
 import {
@@ -32,6 +35,7 @@ import {
   computeSponsorPaymentStatus,
   formatReceiptNumber,
   generateSponsorPin,
+  generateSponsorRecordToken,
   generateUniqueCouponCode,
   getDhakaDateKey,
   isBangladeshPhone,
@@ -177,6 +181,7 @@ export async function approveSponsorApplication(params: {
 }): Promise<{
   campaignId: string;
   pin: string;
+  recordToken: string;
   receiptNo: string;
   startDate: string;
   endDate: string;
@@ -197,6 +202,7 @@ export async function approveSponsorApplication(params: {
   const campaignId = `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   const receiptNo = formatReceiptNumber(campaignId, startDate);
   const pin = generateSponsorPin();
+  const recordToken = generateSponsorRecordToken();
   const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
 
   const expectedAmount = Math.max(0, Number(application.expectedAmount) || 0);
@@ -281,13 +287,23 @@ export async function approveSponsorApplication(params: {
     businessName: application.businessName,
     pin,
     pinHash,
+    recordToken,
     createdAt: nowIso
+  };
+
+  const tokenDoc: SponsorRecordTokenDoc = {
+    token: recordToken,
+    campaignId,
+    active: true,
+    createdAt: nowIso,
+    createdBy: adminEmail
   };
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'sponsorships', campaignId), campaignPayload);
   batch.set(doc(db, 'sponsorship_ledger', ledgerEntry.id), ledgerEntry);
   batch.set(doc(db, 'sponsor_pins', campaignId), pinDoc);
+  batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
   batch.update(doc(db, 'sponsorship_applications', application.id), {
     status: 'approved',
     halalChecklist,
@@ -309,7 +325,7 @@ export async function approveSponsorApplication(params: {
   }
 
   await batch.commit();
-  return { campaignId, pin, receiptNo, startDate, endDate };
+  return { campaignId, pin, recordToken, receiptNo, startDate, endDate };
 }
 
 export async function rejectSponsorApplication(params: {
@@ -491,6 +507,20 @@ export async function adminRedeemCoupon(
   if (effStatus === 'expired') throw new Error('This coupon has expired.');
 
   const nowIso = new Date().toISOString();
+  const redemptionLogRef = doc(collection(db, 'sponsorship_redemptions'));
+  const redemptionLog: SponsorRedemptionLogDoc = {
+    id: redemptionLogRef.id,
+    couponId: coupon.id,
+    couponCode: coupon.code,
+    campaignId: coupon.campaignId,
+    businessName: coupon.businessName,
+    offerHeadline: coupon.offerHeadline,
+    discountBadge: coupon.discountBadge,
+    redeemedAt: nowIso,
+    redeemedVia: 'admin',
+    status: 'redeemed'
+  };
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'sponsorship_coupons', coupon.id), {
     status: 'used',
@@ -500,6 +530,7 @@ export async function adminRedeemCoupon(
   batch.update(doc(db, 'sponsorships', coupon.campaignId), {
     redeemedCount: increment(1)
   });
+  batch.set(redemptionLogRef, redemptionLog);
   await batch.commit();
 
   return {
@@ -513,23 +544,56 @@ export async function adminRedeemCoupon(
 export async function ensureSponsorPinDoc(
   db: Firestore,
   campaignId: string,
-  businessName: string
+  businessName: string,
+  adminEmail: string = ''
 ): Promise<SponsorPinDoc> {
   const ref = doc(db, 'sponsor_pins', campaignId);
   const snap = await getDoc(ref);
+  const nowIso = new Date().toISOString();
+
   if (snap.exists()) {
-    return snap.data() as SponsorPinDoc;
+    const existing = snap.data() as SponsorPinDoc;
+    if (existing.recordToken && existing.recordToken.length >= 16) {
+      return existing;
+    }
+    // Backfill unguessable recordToken for pre-existing approved campaigns
+    const recordToken = generateSponsorRecordToken();
+    const tokenDoc: SponsorRecordTokenDoc = {
+      token: recordToken,
+      campaignId,
+      active: true,
+      createdAt: nowIso,
+      createdBy: adminEmail
+    };
+    const batch = writeBatch(db);
+    batch.update(ref, { recordToken, updatedAt: nowIso });
+    batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
+    await batch.commit();
+    return { ...existing, recordToken, updatedAt: nowIso };
   }
+
   const pin = generateSponsorPin();
+  const recordToken = generateSponsorRecordToken();
   const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
   const payload: SponsorPinDoc = {
     campaignId,
     businessName,
     pin,
     pinHash,
-    createdAt: new Date().toISOString()
+    recordToken,
+    createdAt: nowIso
   };
-  await setDoc(ref, payload);
+  const tokenDoc: SponsorRecordTokenDoc = {
+    token: recordToken,
+    campaignId,
+    active: true,
+    createdAt: nowIso,
+    createdBy: adminEmail
+  };
+  const batch = writeBatch(db);
+  batch.set(ref, payload);
+  batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
+  await batch.commit();
   return payload;
 }
 
@@ -538,17 +602,92 @@ export async function regenerateSponsorPin(
   campaignId: string,
   businessName: string
 ): Promise<SponsorPinDoc> {
+  const ref = doc(db, 'sponsor_pins', campaignId);
+  const snap = await getDoc(ref);
+  const existing = snap.exists() ? (snap.data() as SponsorPinDoc) : null;
   const pin = generateSponsorPin();
   const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
   const nowIso = new Date().toISOString();
+  const recordToken = existing?.recordToken || generateSponsorRecordToken();
   const payload: SponsorPinDoc = {
     campaignId,
     businessName,
     pin,
     pinHash,
-    createdAt: nowIso,
+    recordToken,
+    createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso
   };
-  await setDoc(doc(db, 'sponsor_pins', campaignId), payload);
+
+  if (!existing?.recordToken) {
+    const batch = writeBatch(db);
+    batch.set(ref, payload);
+    batch.set(doc(db, 'sponsor_record_tokens', recordToken), {
+      token: recordToken,
+      campaignId,
+      active: true,
+      createdAt: nowIso
+    } as SponsorRecordTokenDoc);
+    await batch.commit();
+  } else {
+    await setDoc(ref, payload);
+  }
   return payload;
+}
+
+export async function regenerateSponsorRecordToken(
+  db: Firestore,
+  campaignId: string,
+  businessName: string,
+  adminEmail: string
+): Promise<SponsorPinDoc> {
+  const ensured = await ensureSponsorPinDoc(db, campaignId, businessName, adminEmail);
+  const oldToken = ensured.recordToken || '';
+  const newToken = generateSponsorRecordToken();
+  const nowIso = new Date().toISOString();
+
+  const batch = writeBatch(db);
+  if (oldToken) {
+    batch.set(
+      doc(db, 'sponsor_record_tokens', oldToken),
+      {
+        token: oldToken,
+        campaignId,
+        active: false,
+        revokedAt: nowIso
+      },
+      { merge: true }
+    );
+  }
+  batch.set(doc(db, 'sponsor_record_tokens', newToken), {
+    token: newToken,
+    campaignId,
+    active: true,
+    createdAt: nowIso,
+    createdBy: adminEmail
+  } as SponsorRecordTokenDoc);
+  batch.update(doc(db, 'sponsor_pins', campaignId), {
+    recordToken: newToken,
+    updatedAt: nowIso
+  });
+  await batch.commit();
+
+  return {
+    ...ensured,
+    recordToken: newToken,
+    updatedAt: nowIso
+  };
+}
+
+export async function logDeletedSponsorRecord(
+  db: Firestore,
+  entry: Omit<SponsorDeletedLogDoc, 'id' | 'deletedAt'>
+): Promise<void> {
+  const logRef = doc(collection(db, 'sponsorship_deleted_logs'));
+  const payload: SponsorDeletedLogDoc = {
+    ...entry,
+    id: logRef.id,
+    deletedAt: new Date().toISOString()
+  };
+  await setDoc(logRef, payload);
 }

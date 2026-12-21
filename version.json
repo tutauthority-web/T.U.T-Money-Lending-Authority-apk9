@@ -1,7 +1,7 @@
 {
-  "version": "1.6.1",
-  "build": 13,
-  "bumpType": "PATCH",
+  "version": "1.7.0",
+  "build": 14,
+  "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Replaced header red Log Out button with a neutral/gold Settings gear button opening a dedicated App Settings page (Language, Theme, App Update, Notifications, Help & Support, About, and admin-only Update Management). Simplified Profile page to remove the two-tab bar and added a confirmation dialog to the bottom Log Out button."
+  "whatsNew": "Fixed coupon verification Firestore read-after-write transaction error with friendly Bangla messages, added permanent unguessable /sponsor-record/[token] pages and dedicated /verify-coupon?campaign=[id] links, universal sharing (Share Sheet, WhatsApp, Copy Link, Copy Message) with secret PIN protection and token/PIN rotation, permanent deletion audit logs, and an always-visible Campaign Requests tab with live counts, filters, and search."
 }

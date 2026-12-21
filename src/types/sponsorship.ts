@@ -120,8 +120,83 @@ export interface SponsorPinDoc {
   businessName: string;
   pin: string;
   pinHash: string;
+  recordToken?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface SponsorRecordTokenDoc {
+  token: string;
+  campaignId: string;
+  active: boolean;
+  createdAt: string;
+  revokedAt?: string;
+  createdBy?: string;
+}
+
+export interface SponsorRedemptionLogDoc {
+  id: string;
+  couponId: string;
+  couponCode: string;
+  campaignId: string;
+  businessName: string;
+  offerHeadline?: string;
+  discountBadge?: string;
+  redeemedAt: string;
+  redeemedVia: 'sponsor_pin' | 'admin';
+  status: 'redeemed';
+}
+
+export interface SponsorDeletedLogDoc {
+  id: string;
+  recordType: 'campaign' | 'application' | 'clear_all';
+  recordId: string;
+  businessName: string;
+  reason?: string;
+  deletedBy: string;
+  deletedAt: string;
+  snapshotSummary?: Record<string, any>;
+}
+
+export interface SponsorPublicCouponRow {
+  code: string;
+  status: SponsorCouponStatus;
+  claimedAt: string;
+  redeemedAt?: string | null;
+  expiryDate: string;
+}
+
+export interface SponsorPublicRecordResponse {
+  campaignId: string;
+  businessName: string;
+  category: string;
+  offerHeadline: string;
+  offerTerms: string;
+  discountBadge: string;
+  logoUrl: string;
+  imageUrl: string;
+  packageId: SponsorPackageId;
+  packageName: string;
+  startDate: string;
+  endDate: string;
+  status: 'active' | 'paused' | 'completed' | 'expired';
+  impressions: number;
+  clicks: number;
+  claimsCount: number;
+  redeemedCount: number;
+  payment: {
+    receiptNo: string;
+    expectedAmount: number;
+    paidAmount: number;
+    dueAmount: number;
+    paymentStatus: SponsorPaymentStatus;
+    paymentMethod: string;
+    trxId: string;
+    recordedAt: string;
+    notes?: string;
+  };
+  coupons: SponsorPublicCouponRow[];
+  verifyPath: string;
 }
 
 export interface LiveSponsoredCampaign {

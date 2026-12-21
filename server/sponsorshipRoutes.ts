@@ -4,10 +4,22 @@ import { getPromoAdminFirestore } from './firebaseAdmin';
 import {
   DEFAULT_SPONSORSHIP_CONFIG,
   computeCouponEffectiveStatus,
+  formatReadableDateTime,
+  getDhakaDateKey,
+  isCampaignExpiredByDate,
   isValidFourDigitPin,
-  mergeSponsorshipConfig
+  mergeSponsorshipConfig,
+  packageIdToLabel
 } from '../src/utils/sponsorshipEngine';
-import type { SponsorCouponDoc, SponsorPinDoc } from '../src/types/sponsorship';
+import type {
+  LiveSponsoredCampaign,
+  SponsorCouponDoc,
+  SponsorLedgerEntryDoc,
+  SponsorPackageId,
+  SponsorPinDoc,
+  SponsorPublicCouponRow,
+  SponsorPublicRecordResponse
+} from '../src/types/sponsorship';
 
 export interface SponsorshipRoutesDeps {
   app: express.Express;
@@ -30,6 +42,19 @@ function safeEqualHex(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ba, bb);
 }
 
+class VerifyError extends Error {
+  status: number;
+  errorCode: string;
+  extra?: Record<string, any>;
+
+  constructor(status: number, errorCode: string, message: string, extra?: Record<string, any>) {
+    super(message);
+    this.status = status;
+    this.errorCode = errorCode;
+    this.extra = extra;
+  }
+}
+
 export function mountSponsorshipRoutes({
   app,
   safeAsync,
@@ -43,23 +68,223 @@ export function mountSponsorshipRoutes({
   app.get(
     '/api/sponsorship/public-config',
     safeAsync(async (_req, res) => {
-      const adminDb = getAdminDb();
-      if (!adminDb) {
+      try {
+        const adminDb = getAdminDb();
+        if (!adminDb) {
+          return res.json({
+            success: true,
+            source: 'default',
+            config: mergeSponsorshipConfig(DEFAULT_SPONSORSHIP_CONFIG)
+          });
+        }
+        const snap = await adminDb.collection('sponsorship_config').doc('default').get();
+        const config = snap.exists
+          ? mergeSponsorshipConfig(snap.data() as any)
+          : mergeSponsorshipConfig(DEFAULT_SPONSORSHIP_CONFIG);
+        return res.json({ success: true, source: 'firestore', config });
+      } catch (err) {
+        console.error('[public-config] error:', err);
         return res.json({
           success: true,
           source: 'default',
           config: mergeSponsorshipConfig(DEFAULT_SPONSORSHIP_CONFIG)
         });
       }
-      const snap = await adminDb.collection('sponsorship_config').doc('default').get();
-      const config = snap.exists
-        ? mergeSponsorshipConfig(snap.data() as any)
-        : mergeSponsorshipConfig(DEFAULT_SPONSORSHIP_CONFIG);
-      return res.json({ success: true, source: 'firestore', config });
+    })
+  );
+
+  // Public non-sensitive campaign header for /verify-coupon?campaign=[id] (NEVER returns PIN or token)
+  app.get(
+    '/api/sponsorship/verify-campaign-info',
+    safeAsync(async (req, res) => {
+      try {
+        const campaignId = String(req.query?.campaign || '').trim();
+        if (!campaignId || campaignId.length > 100 || !/^[a-zA-Z0-9_-]+$/.test(campaignId)) {
+          return res.status(400).json({
+            success: false,
+            message: 'ক্যাম্পেইন তথ্য সঠিক নয়।'
+          });
+        }
+
+        const adminDb = getAdminDb();
+        if (!adminDb) {
+          return res.status(503).json({
+            success: false,
+            message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+          });
+        }
+
+        const campSnap = await adminDb.collection('sponsorships').doc(campaignId).get();
+        if (!campSnap.exists) {
+          return res.status(404).json({
+            success: false,
+            message: 'এই ক্যাম্পেইনটি পাওয়া যায়নি।'
+          });
+        }
+
+        const camp = campSnap.data() as LiveSponsoredCampaign;
+        const expired = isCampaignExpiredByDate(camp);
+        return res.json({
+          success: true,
+          campaign: {
+            id: campSnap.id,
+            businessName: camp.companyName || '',
+            category: camp.category || '',
+            logoUrl: camp.logoUrl || '',
+            offerHeadline: camp.specialOffer || camp.promotionText || '',
+            discountBadge: camp.discountBadge || '',
+            startDate: camp.startDate || '',
+            endDate: camp.endDate || '',
+            status: expired ? 'expired' : camp.status || 'active'
+          }
+        });
+      } catch (err) {
+        console.error('[verify-campaign-info] error:', err);
+        return res.status(500).json({
+          success: false,
+          message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+        });
+      }
+    })
+  );
+
+  // Public permanent sponsor record page API (unguessable token, read-only, NO PIN, NO member PII)
+  app.get(
+    '/api/sponsorship/record/:token',
+    safeAsync(async (req, res) => {
+      const clientIp =
+        String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+        req.socket?.remoteAddress ||
+        'unknown';
+
+      if (checkRateLimit && !checkRateLimit(`sponsor-record:${clientIp}`, 60, 10 * 60 * 1000)) {
+        return res.status(429).json({
+          success: false,
+          message: 'অনেকবার চেষ্টা করা হয়েছে। একটু পরে আবার চেষ্টা করুন।'
+        });
+      }
+
+      try {
+        const token = String(req.params?.token || '').trim();
+        if (!token || token.length < 16 || token.length > 128 || !/^[A-Za-z0-9_-]+$/.test(token)) {
+          return res.status(404).json({
+            success: false,
+            message: 'এই রেকর্ড লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।'
+          });
+        }
+
+        const adminDb = getAdminDb();
+        if (!adminDb) {
+          return res.status(503).json({
+            success: false,
+            message: 'এই মুহূর্তে রেকর্ডটি লোড করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+          });
+        }
+
+        const tokenSnap = await adminDb.collection('sponsor_record_tokens').doc(token).get();
+        if (!tokenSnap.exists) {
+          return res.status(404).json({
+            success: false,
+            message: 'এই রেকর্ড লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।'
+          });
+        }
+
+        const tokenData = tokenSnap.data() as { campaignId?: string; active?: boolean };
+        if (!tokenData?.active || !tokenData?.campaignId) {
+          return res.status(404).json({
+            success: false,
+            message: 'এই রেকর্ড লিংকটি বাতিল করা হয়েছে। নতুন লিংকের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।'
+          });
+        }
+
+        const campaignId = String(tokenData.campaignId);
+        const [campSnap, ledgerSnap, couponsSnap] = await Promise.all([
+          adminDb.collection('sponsorships').doc(campaignId).get(),
+          adminDb.collection('sponsorship_ledger').where('campaignId', '==', campaignId).limit(5).get(),
+          adminDb.collection('sponsorship_coupons').where('campaignId', '==', campaignId).limit(500).get()
+        ]);
+
+        if (!campSnap.exists) {
+          return res.status(404).json({
+            success: false,
+            message: 'এই ক্যাম্পেইনের রেকর্ড পাওয়া যায়নি।'
+          });
+        }
+
+        const camp = campSnap.data() as LiveSponsoredCampaign;
+        const ledgerDoc = ledgerSnap.empty
+          ? null
+          : (ledgerSnap.docs[0].data() as SponsorLedgerEntryDoc);
+
+        const todayKey = getDhakaDateKey();
+        const expired = isCampaignExpiredByDate(camp, todayKey);
+        const packageId: SponsorPackageId =
+          camp.packageId || ledgerDoc?.packageId || 'listing';
+
+        // STRICT PRIVACY: expose ONLY coupon code, status, claimedAt, redeemedAt, expiryDate (no member PII)
+        const coupons: SponsorPublicCouponRow[] = couponsSnap.docs
+          .map((d) => {
+            const raw = d.data() as SponsorCouponDoc;
+            return {
+              code: raw.code,
+              status: computeCouponEffectiveStatus(raw, todayKey),
+              claimedAt: raw.claimedAt || '',
+              redeemedAt: raw.redeemedAt || null,
+              expiryDate: raw.expiryDate || String(camp.endDate || '').slice(0, 10)
+            };
+          })
+          .sort((a, b) => String(b.claimedAt).localeCompare(String(a.claimedAt)));
+
+        const responsePayload: SponsorPublicRecordResponse = {
+          campaignId,
+          businessName: camp.companyName || ledgerDoc?.businessName || '',
+          category: camp.category || 'Others',
+          offerHeadline: camp.specialOffer || camp.promotionText || '',
+          offerTerms: camp.offerTerms || '',
+          discountBadge: camp.discountBadge || 'OFFER',
+          logoUrl: camp.logoUrl || '',
+          imageUrl: camp.imageUrl || '',
+          packageId,
+          packageName: ledgerDoc?.packageName || packageIdToLabel(packageId, 'en'),
+          startDate: camp.startDate || ledgerDoc?.startDate || '',
+          endDate: camp.endDate || ledgerDoc?.endDate || '',
+          status: expired ? 'expired' : (camp.status || 'active'),
+          impressions: Number(camp.impressions) || 0,
+          clicks: Number(camp.clicks) || 0,
+          claimsCount: Number(camp.claimsCount ?? coupons.length) || 0,
+          redeemedCount:
+            Number(camp.redeemedCount ?? coupons.filter((c) => c.status === 'used').length) || 0,
+          payment: {
+            receiptNo: ledgerDoc?.receiptNo || camp.receiptNo || `SP-${campaignId.slice(-6).toUpperCase()}`,
+            expectedAmount: Number(ledgerDoc?.expectedAmount ?? camp.dealValue ?? 0),
+            paidAmount: Number(ledgerDoc?.paidAmount ?? camp.paidAmount ?? camp.dealValue ?? 0),
+            dueAmount: Number(ledgerDoc?.dueAmount ?? camp.dueAmount ?? 0),
+            paymentStatus: ledgerDoc?.paymentStatus || camp.paymentStatus || 'paid',
+            paymentMethod: String(ledgerDoc?.paymentMethod || camp.paymentMethod || 'Manual'),
+            trxId: String(ledgerDoc?.trxId || camp.trxId || ''),
+            recordedAt: ledgerDoc?.recordedAt || camp.updatedAt || '',
+            notes: ledgerDoc?.notes || ''
+          },
+          coupons,
+          verifyPath: `/verify-coupon?campaign=${encodeURIComponent(campaignId)}`
+        };
+
+        return res.json({
+          success: true,
+          record: responsePayload
+        });
+      } catch (err) {
+        console.error('[sponsor-record] error:', err);
+        return res.status(500).json({
+          success: false,
+          message: 'এই মুহূর্তে রেকর্ডটি লোড করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+        });
+      }
     })
   );
 
   // Public sponsor coupon verification & redemption (requires coupon code + 4-digit sponsor PIN)
+  // STRICT Firestore transaction rule: ALL reads execute BEFORE ANY write!
   app.post(
     '/api/sponsorship/verify-coupon',
     safeAsync(async (req, res) => {
@@ -68,11 +293,11 @@ export function mountSponsorshipRoutes({
         req.socket?.remoteAddress ||
         'unknown';
 
-      if (checkRateLimit && !checkRateLimit(`sponsor-verify:${clientIp}`, 20, 10 * 60 * 1000)) {
+      if (checkRateLimit && !checkRateLimit(`sponsor-verify:${clientIp}`, 25, 10 * 60 * 1000)) {
         return res.status(429).json({
           success: false,
           errorCode: 'RATE_LIMITED',
-          message: 'অনেকবার চেষ্টা করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+          message: 'অনেকবার চেষ্টা করা হয়েছে। একটু পরে আবার চেষ্টা করুন।'
         });
       }
 
@@ -80,12 +305,13 @@ export function mountSponsorshipRoutes({
         .trim()
         .toUpperCase();
       const pin = String(req.body?.pin || '').trim();
+      const requestedCampaignId = String(req.body?.campaignId || '').trim();
 
       if (!couponCode || couponCode.length < 5 || couponCode.length > 32) {
         return res.status(400).json({
           success: false,
           errorCode: 'INVALID_CODE',
-          message: 'সঠিক কুপন কোড লিখুন।'
+          message: 'সঠিক কুপন কোড লিখুন'
         });
       }
 
@@ -93,115 +319,181 @@ export function mountSponsorshipRoutes({
         return res.status(400).json({
           success: false,
           errorCode: 'INVALID_PIN_FORMAT',
-          message: '৪ ডিজিটের সঠিক PIN লিখুন।'
+          message: 'PIN সঠিক নয়'
         });
       }
 
-      const adminDb = getAdminDb();
-      if (!adminDb) {
-        return res.status(503).json({
-          success: false,
-          errorCode: 'SERVER_UNCONFIGURED',
-          message:
-            'স্বয়ংক্রিয় যাচাই সেবা এখন সাময়িকভাবে বন্ধ আছে। অনুগ্রহ করে T.U.T. Admin-এর মাধ্যমে কুপন যাচাই করুন।'
-        });
-      }
-
-      const couponQuery = await adminDb
-        .collection('sponsorship_coupons')
-        .where('code', '==', couponCode)
-        .limit(1)
-        .get();
-
-      if (couponQuery.empty) {
-        return res.status(404).json({
-          success: false,
-          errorCode: 'COUPON_NOT_FOUND',
-          message: 'এই কুপন কোডটি পাওয়া যায়নি।'
-        });
-      }
-
-      const couponDoc = couponQuery.docs[0];
-      const coupon = { id: couponDoc.id, ...(couponDoc.data() as SponsorCouponDoc) };
-
-      const pinSnap = await adminDb.collection('sponsor_pins').doc(coupon.campaignId).get();
-      if (!pinSnap.exists) {
-        return res.status(403).json({
-          success: false,
-          errorCode: 'PIN_NOT_FOUND',
-          message: 'এই ক্যাম্পেইনের PIN সেট করা হয়নি। T.U.T. Admin-এর সাথে যোগাযোগ করুন।'
-        });
-      }
-
-      const pinData = pinSnap.data() as SponsorPinDoc;
-      const expectedHash = pinData.pinHash || sha256Hex(`${coupon.campaignId}:${pinData.pin}`);
-      const providedHash = sha256Hex(`${coupon.campaignId}:${pin}`);
-      if (!safeEqualHex(expectedHash, providedHash)) {
-        return res.status(403).json({
-          success: false,
-          errorCode: 'INVALID_PIN',
-          message: 'ভুল PIN। সঠিক ৪ ডিজিটের স্পনসর PIN দিন।'
-        });
-      }
-
-      const effectiveStatus = computeCouponEffectiveStatus(coupon);
-      if (effectiveStatus === 'used') {
-        return res.status(409).json({
-          success: false,
-          errorCode: 'ALREADY_REDEEMED',
-          message: 'এই কুপনটি আগেই ব্যবহার (Redeemed) করা হয়েছে।',
-          redeemedAt: coupon.redeemedAt || null
-        });
-      }
-
-      if (effectiveStatus === 'expired') {
-        return res.status(410).json({
-          success: false,
-          errorCode: 'EXPIRED',
-          message: 'এই কুপনটির মেয়াদ শেষ হয়ে গেছে।',
-          expiryDate: coupon.expiryDate
-        });
-      }
-
-      const nowIso = new Date().toISOString();
-      const result = await adminDb.runTransaction(async (tx) => {
-        const freshCouponSnap = await tx.get(couponDoc.ref);
-        if (!freshCouponSnap.exists) {
-          throw new Error('COUPON_NOT_FOUND');
-        }
-        const fresh = freshCouponSnap.data() as SponsorCouponDoc;
-        if (fresh.status === 'used') {
-          throw new Error('ALREADY_REDEEMED');
+      try {
+        const adminDb = getAdminDb();
+        if (!adminDb) {
+          console.error('[verify-coupon] Admin Firestore instance unavailable');
+          return res.status(503).json({
+            success: false,
+            errorCode: 'SERVER_UNCONFIGURED',
+            message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+          });
         }
 
-        tx.update(couponDoc.ref, {
-          status: 'used',
-          redeemedAt: nowIso,
-          redeemedBy: `sponsor_pin:${coupon.campaignId}`
-        });
+        // Lookup coupon reference outside the write phase so transaction reads all docs up-front
+        const couponQuery = await adminDb
+          .collection('sponsorship_coupons')
+          .where('code', '==', couponCode)
+          .limit(1)
+          .get();
 
-        const campRef = adminDb.collection('sponsorships').doc(coupon.campaignId);
-        const campSnap = await tx.get(campRef);
-        if (campSnap.exists) {
-          const prevRedeemed = Number(campSnap.data()?.redeemedCount || 0);
-          tx.update(campRef, { redeemedCount: prevRedeemed + 1 });
+        if (couponQuery.empty) {
+          return res.status(404).json({
+            success: false,
+            errorCode: 'COUPON_NOT_FOUND',
+            message: 'কুপনটি পাওয়া যায়নি'
+          });
         }
 
-        return {
-          code: fresh.code,
-          businessName: fresh.businessName,
-          offerHeadline: fresh.offerHeadline,
-          discountBadge: fresh.discountBadge,
-          expiryDate: fresh.expiryDate,
-          redeemedAt: nowIso
-        };
-      });
+        const couponDocRef = couponQuery.docs[0].ref;
+        const initialCoupon = couponQuery.docs[0].data() as SponsorCouponDoc;
+        const campaignId = String(initialCoupon.campaignId || '');
 
-      return res.json({
-        success: true,
-        message: 'কুপন সফলভাবে যাচাই ও রিডিম হয়েছে!',
-        coupon: result
-      });
+        if (!campaignId) {
+          return res.status(404).json({
+            success: false,
+            errorCode: 'COUPON_NOT_FOUND',
+            message: 'কুপনটি পাওয়া যায়নি'
+          });
+        }
+
+        if (requestedCampaignId && requestedCampaignId !== campaignId) {
+          return res.status(404).json({
+            success: false,
+            errorCode: 'WRONG_CAMPAIGN',
+            message: 'কুপনটি পাওয়া যায়নি'
+          });
+        }
+
+        const campRef = adminDb.collection('sponsorships').doc(campaignId);
+        const pinRef = adminDb.collection('sponsor_pins').doc(campaignId);
+        const redemptionLogRef = adminDb.collection('sponsorship_redemptions').doc();
+
+        const nowIso = new Date().toISOString();
+        const todayKey = getDhakaDateKey();
+
+        const result = await adminDb.runTransaction(async (tx) => {
+          // ── PHASE 1: ALL READS FIRST (ZERO WRITES BEFORE THIS FINISHES) ──
+          const [freshCouponSnap, campSnap, pinSnap] = await Promise.all([
+            tx.get(couponDocRef),
+            tx.get(campRef),
+            tx.get(pinRef)
+          ]);
+
+          // ── PHASE 2: VALIDATE EVERYTHING IN MEMORY ──
+          if (!freshCouponSnap.exists) {
+            throw new VerifyError(404, 'COUPON_NOT_FOUND', 'কুপনটি পাওয়া যায়নি');
+          }
+
+          const fresh = freshCouponSnap.data() as SponsorCouponDoc;
+
+          if (requestedCampaignId && fresh.campaignId !== requestedCampaignId) {
+            throw new VerifyError(404, 'WRONG_CAMPAIGN', 'কুপনটি পাওয়া যায়নি');
+          }
+
+          if (!pinSnap.exists) {
+            throw new VerifyError(403, 'INVALID_PIN', 'PIN সঠিক নয়');
+          }
+
+          const pinData = pinSnap.data() as SponsorPinDoc;
+          const expectedHash = pinData.pinHash || sha256Hex(`${campaignId}:${pinData.pin}`);
+          const providedHash = sha256Hex(`${campaignId}:${pin}`);
+          if (!safeEqualHex(expectedHash, providedHash)) {
+            // Failed PIN attempt leaves coupon untouched & Active
+            throw new VerifyError(403, 'INVALID_PIN', 'PIN সঠিক নয়');
+          }
+
+          const effectiveStatus = computeCouponEffectiveStatus(fresh, todayKey);
+          if (effectiveStatus === 'used') {
+            const usedDateLabel = formatReadableDateTime(fresh.redeemedAt);
+            throw new VerifyError(
+              409,
+              'ALREADY_REDEEMED',
+              usedDateLabel
+                ? `এই কুপনটি আগেই ব্যবহার করা হয়েছে (${usedDateLabel})`
+                : 'এই কুপনটি আগেই ব্যবহার করা হয়েছে',
+              { redeemedAt: fresh.redeemedAt || null }
+            );
+          }
+
+          if (effectiveStatus === 'expired') {
+            throw new VerifyError(410, 'EXPIRED', 'কুপনটির মেয়াদ শেষ', {
+              expiryDate: fresh.expiryDate || null
+            });
+          }
+
+          if (!campSnap.exists) {
+            throw new VerifyError(404, 'COUPON_NOT_FOUND', 'কুপনটি পাওয়া যায়নি');
+          }
+
+          const campData = campSnap.data() as LiveSponsoredCampaign;
+          if (campData.status !== 'active' || isCampaignExpiredByDate(campData, todayKey)) {
+            throw new VerifyError(410, 'EXPIRED', 'কুপনটির মেয়াদ শেষ', {
+              expiryDate: campData.endDate || fresh.expiryDate || null
+            });
+          }
+
+          // ── PHASE 3: ALL WRITES LAST ──
+          const prevRedeemed = Number(campData.redeemedCount || 0);
+
+          tx.update(couponDocRef, {
+            status: 'used',
+            redeemedAt: nowIso,
+            redeemedBy: `sponsor_pin:${campaignId}`
+          });
+
+          tx.update(campRef, {
+            redeemedCount: prevRedeemed + 1
+          });
+
+          tx.set(redemptionLogRef, {
+            id: redemptionLogRef.id,
+            couponId: freshCouponSnap.id,
+            couponCode: fresh.code,
+            campaignId,
+            businessName: fresh.businessName || campData.companyName || '',
+            offerHeadline: fresh.offerHeadline || campData.specialOffer || '',
+            discountBadge: fresh.discountBadge || campData.discountBadge || '',
+            redeemedAt: nowIso,
+            redeemedVia: 'sponsor_pin',
+            status: 'redeemed'
+          });
+
+          return {
+            code: fresh.code,
+            businessName: fresh.businessName || campData.companyName || '',
+            offerHeadline: fresh.offerHeadline || campData.specialOffer || '',
+            discountBadge: fresh.discountBadge || campData.discountBadge || '',
+            expiryDate: fresh.expiryDate,
+            redeemedAt: nowIso
+          };
+        });
+
+        return res.json({
+          success: true,
+          message: 'কুপন সফলভাবে যাচাই ও রিডিম হয়েছে!',
+          coupon: result
+        });
+      } catch (err: any) {
+        if (err instanceof VerifyError) {
+          return res.status(err.status).json({
+            success: false,
+            errorCode: err.errorCode,
+            message: err.message,
+            ...(err.extra || {})
+          });
+        }
+        console.error('[verify-coupon] unexpected error:', err);
+        return res.status(500).json({
+          success: false,
+          errorCode: 'SYSTEM_ERROR',
+          message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+        });
+      }
     })
   );
 }

@@ -10,7 +10,9 @@ import {
   Ticket,
   X,
   Loader2,
-  ShieldCheck
+  ShieldCheck,
+  ExternalLink,
+  ShieldAlert
 } from 'lucide-react';
 import type {
   LiveSponsoredCampaign,
@@ -22,8 +24,16 @@ import {
   adminLookupCouponByCode,
   adminRedeemCoupon,
   ensureSponsorPinDoc,
-  regenerateSponsorPin
+  regenerateSponsorPin,
+  regenerateSponsorRecordToken
 } from '../../../services/sponsorshipService';
+import {
+  buildCampaignVerifyUrl,
+  buildSponsorOwnerShareMessage,
+  buildSponsorRecordShareMessage,
+  buildSponsorRecordUrl
+} from '../../../utils/sponsorshipShare';
+import { ShareActionsBar } from '../../sponsorship/ShareActionsBar';
 
 interface AdminSponsorLedgerTabProps {
   db: Firestore;
@@ -43,8 +53,11 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
   addToast
 }) => {
   const [receiptModal, setReceiptModal] = useState<SponsorLedgerEntryDoc | null>(null);
+  const [receiptRecordToken, setReceiptRecordToken] = useState<string>('');
   const [pinModal, setPinModal] = useState<SponsorPinDoc | null>(null);
   const [loadingPinId, setLoadingPinId] = useState<string | null>(null);
+  const [regenTokenBusy, setRegenTokenBusy] = useState(false);
+  const [confirmRegenToken, setConfirmRegenToken] = useState(false);
 
   // Manual coupon lookup & redeem
   const [couponQuery, setCouponQuery] = useState('');
@@ -70,10 +83,22 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
     [ledgerEntries]
   );
 
+  const handleOpenReceipt = async (entry: SponsorLedgerEntryDoc) => {
+    setReceiptModal(entry);
+    setReceiptRecordToken('');
+    try {
+      const pinDoc = await ensureSponsorPinDoc(db, entry.campaignId, entry.businessName, adminEmail);
+      setReceiptRecordToken(pinDoc.recordToken || '');
+    } catch {
+      // Optional enrichment; receipt still opens cleanly
+    }
+  };
+
   const handleOpenPin = async (campaignId: string, businessName: string) => {
     setLoadingPinId(campaignId);
+    setConfirmRegenToken(false);
     try {
-      const docData = await ensureSponsorPinDoc(db, campaignId, businessName);
+      const docData = await ensureSponsorPinDoc(db, campaignId, businessName, adminEmail);
       setPinModal(docData);
     } catch (err: any) {
       addToast('PIN Error', err?.message || 'Could not load sponsor PIN.', 'warning');
@@ -93,11 +118,36 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
         `Regenerated coupon PIN for ${pinModal.businessName} (${pinModal.campaignId})`,
         'warning'
       );
-      addToast('PIN Updated', `New 4-digit PIN issued for ${pinModal.businessName}.`, 'success');
+      addToast('PIN Updated', `New 4-digit PIN issued for ${pinModal.businessName}. Old PIN stopped working.`, 'success');
     } catch (err: any) {
       addToast('Failed', err?.message || 'Could not regenerate PIN.', 'warning');
     } finally {
       setLoadingPinId(null);
+    }
+  };
+
+  const handleRegenerateRecordToken = async () => {
+    if (!pinModal || regenTokenBusy) return;
+    setRegenTokenBusy(true);
+    try {
+      const fresh = await regenerateSponsorRecordToken(
+        db,
+        pinModal.campaignId,
+        pinModal.businessName,
+        adminEmail
+      );
+      setPinModal(fresh);
+      setConfirmRegenToken(false);
+      await logAuditEvent(
+        'SPONSOR_RECORD_TOKEN_REGENERATED',
+        `Regenerated permanent record link token for ${pinModal.businessName} (${pinModal.campaignId})`,
+        'warning'
+      );
+      addToast('Record Link Rotated', 'Old record link stopped working immediately.', 'success');
+    } catch (err: any) {
+      addToast('Rotation Failed', err?.message || 'Could not regenerate record link.', 'warning');
+    } finally {
+      setRegenTokenBusy(false);
     }
   };
 
@@ -286,7 +336,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setReceiptModal(entry)}
+                        onClick={() => handleOpenReceipt(entry)}
                         className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                       >
                         <Receipt className="w-3 h-3" /> Receipt
@@ -363,57 +413,188 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
                 </span>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
-              >
-                Print
-              </button>
-              <button
-                type="button"
-                onClick={() => setReceiptModal(null)}
-                className="px-4 py-2 rounded-lg bg-slate-200 text-slate-900 text-xs font-bold cursor-pointer"
-              >
-                Close
-              </button>
+            <div className="pt-3 border-t border-slate-200 space-y-2.5">
+              {(() => {
+                const recUrl = receiptRecordToken
+                  ? buildSponsorRecordUrl(receiptRecordToken)
+                  : buildCampaignVerifyUrl(receiptModal.campaignId);
+                const recMsg = buildSponsorRecordShareMessage({
+                  businessName: receiptModal.businessName,
+                  packageName: receiptModal.packageName,
+                  startDate: receiptModal.startDate,
+                  endDate: receiptModal.endDate,
+                  recordUrl: recUrl
+                });
+                return (
+                  <ShareActionsBar
+                    title={`${receiptModal.businessName} — Receipt ${receiptModal.receiptNo}`}
+                    url={recUrl}
+                    message={recMsg}
+                    compact
+                    onFeedback={(msg) => addToast('Share', msg, 'success')}
+                  />
+                );
+              })()}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  Print
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReceiptModal(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-200 text-slate-900 text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Sponsor PIN Viewer Modal */}
-      {pinModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0B1326] border border-amber-500/35 rounded-2xl max-w-sm w-full p-5 space-y-4 text-center shadow-2xl">
-            <h3 className="text-sm font-black text-white">{pinModal.businessName} — Sponsor PIN</h3>
-            <div className="text-3xl font-mono font-black tracking-[0.3em] text-amber-300 bg-slate-950 rounded-xl py-4 border border-white/10">
-              {pinModal.pin}
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Keep private — share only with the sponsor owner via WhatsApp for /verify-coupon.
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={handleRegeneratePin}
-                disabled={loadingPinId === pinModal.campaignId}
-                className="flex-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Regenerate
-              </button>
-              <button
-                type="button"
-                onClick={() => setPinModal(null)}
-                className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer"
-              >
-                Close
-              </button>
+      {/* Sponsor PIN + Record Link + Verify Link + Universal Share Modal */}
+      {pinModal && (() => {
+        const linkedLedger = sortedLedger.find((l) => l.campaignId === pinModal.campaignId);
+        const recordUrl = pinModal.recordToken ? buildSponsorRecordUrl(pinModal.recordToken) : '';
+        const verifyUrl = buildCampaignVerifyUrl(pinModal.campaignId);
+        const ownerMsg = buildSponsorOwnerShareMessage({
+          businessName: pinModal.businessName,
+          packageName: linkedLedger?.packageName || 'Sponsorship',
+          startDate: linkedLedger?.startDate || '-',
+          endDate: linkedLedger?.endDate || '-',
+          receiptNo: linkedLedger?.receiptNo,
+          recordUrl: recordUrl || verifyUrl,
+          verifyUrl,
+          pin: pinModal.pin
+        });
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-[#0B1326] border border-amber-500/35 rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="text-sm font-black text-white">
+                  {pinModal.businessName} — Sponsor PIN & Links
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPinModal(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="text-center text-3xl font-mono font-black tracking-[0.3em] text-amber-300 bg-slate-950 rounded-xl py-4 border border-white/10">
+                {pinModal.pin}
+              </div>
+              <p className="text-[11px] text-slate-400 text-center">
+                গোপন PIN, কারো সঙ্গে শেয়ার করবেন না। PIN কখনো URL বা রেকর্ড পেজে থাকে না।
+              </p>
+
+              {/* Permanent Record Link */}
+              <div className="rounded-xl bg-[#070D19] border border-white/10 p-3 space-y-2 text-left">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-white">Permanent Record Link</span>
+                  {recordUrl && (
+                    <a
+                      href={recordUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-amber-300 hover:text-amber-200 font-bold inline-flex items-center gap-1"
+                    >
+                      Open <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                <div className="font-mono text-[10.5px] text-slate-300 break-all bg-black/30 rounded-lg px-2 py-1.5 border border-white/5">
+                  {recordUrl || 'Token unavailable'}
+                </div>
+                {!confirmRegenToken ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRegenToken(true)}
+                    className="text-[11px] text-rose-300 hover:text-rose-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Regenerate Record Link</span>
+                  </button>
+                ) : (
+                  <div className="rounded-lg bg-rose-500/10 border border-rose-500/35 p-2 space-y-1.5">
+                    <p className="text-[11px] text-rose-200">
+                      পুরনো রেকর্ড লিংক সাথে সাথে বন্ধ হয়ে যাবে। নিশ্চিত?
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={regenTokenBusy}
+                        onClick={handleRegenerateRecordToken}
+                        className="px-2.5 py-1 rounded bg-rose-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {regenTokenBusy ? 'Updating...' : 'Yes, Regenerate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRegenToken(false)}
+                        className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Verify Link */}
+              <div className="rounded-xl bg-[#070D19] border border-white/10 p-3 space-y-1 text-left">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-white">Dedicated Verify Link</span>
+                  <a
+                    href={verifyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-300 hover:text-amber-200 font-bold inline-flex items-center gap-1"
+                  >
+                    Open <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="font-mono text-[10.5px] text-slate-300 break-all bg-black/30 rounded-lg px-2 py-1.5 border border-white/5">
+                  {verifyUrl}
+                </div>
+              </div>
+
+              <ShareActionsBar
+                title={`${pinModal.businessName} — T.U.T. Sponsorship`}
+                url={recordUrl || verifyUrl}
+                message={ownerMsg}
+                compact
+                onFeedback={(msg) => addToast('Share', msg, 'success')}
+              />
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleRegeneratePin}
+                  disabled={loadingPinId === pinModal.campaignId}
+                  className="flex-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Regenerate PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPinModal(null)}
+                  className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -8,6 +8,8 @@ import {
   mergeSponsorshipConfig
 } from '../../../utils/sponsorshipEngine';
 import { saveSponsorshipConfig } from '../../../services/sponsorshipService';
+import { buildAdvertiseShareMessage, buildAdvertiseUrl } from '../../../utils/sponsorshipShare';
+import { ShareActionsBar } from '../../sponsorship/ShareActionsBar';
 
 interface AdminSponsorPackagesTabProps {
   db: Firestore;
@@ -78,18 +80,27 @@ export const AdminSponsorPackagesTab: React.FC<AdminSponsorPackagesTabProps> = (
 
   return (
     <form onSubmit={handleSave} className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-400">
           Single source of truth — changes update the public <span className="font-mono text-amber-300">/advertise</span> page and Deals CTA banner immediately.
         </p>
-        <a
-          href="/advertise"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 inline-flex items-center gap-1.5"
-        >
-          Open /advertise <ExternalLink className="w-3.5 h-3.5" />
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/advertise"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 inline-flex items-center gap-1.5"
+          >
+            Open /advertise <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          <ShareActionsBar
+            title="T.U.T. স্পনসরশিপ আবেদন"
+            url={buildAdvertiseUrl()}
+            message={buildAdvertiseShareMessage()}
+            compact
+            onFeedback={(msg) => addToast('Share', msg, 'success')}
+          />
+        </div>
       </div>
 
       {/* 3 Editable Package Cards */}

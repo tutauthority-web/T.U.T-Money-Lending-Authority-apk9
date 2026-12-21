@@ -991,6 +991,19 @@ service cloud.firestore {
       allow read, list, create, update, delete: if isAdmin();
     }
 
+    match /sponsor_record_tokens/{token} {
+      allow read, list, create, update, delete: if isAdmin();
+    }
+
+    match /sponsorship_redemptions/{redemptionId} {
+      allow read, list, create, update, delete: if isAdmin();
+    }
+
+    match /sponsorship_deleted_logs/{logId} {
+      allow read, list, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
     match /system_controls/{documentId} {
       allow read, list: if true;
       allow create, update: if isAdmin() || (

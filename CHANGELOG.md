@@ -2,6 +2,13 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.7.0] (Build 14) — 2026-12-21 · MINOR
+- Fixed `/verify-coupon` Firestore transaction bug (`read-after-write`) by executing all `tx.get` reads (coupon, campaign, sponsor PIN) strictly before any in-memory validation or write, and audited all other `runTransaction` calls across the app (none had read-after-write).
+- Standardized friendly Bangla error messages for coupon verification (`PIN সঠিক নয়`, `এই কুপনটি আগেই ব্যবহার করা হয়েছে`, `কুপনটির মেয়াদ শেষ`, `কুপনটি পাওয়া যায়নি`, system failure fallback); failed PIN attempts never alter or consume coupons.
+- Added permanent read-only `/sponsor-record/[token]` page served via admin-only `sponsor_record_tokens` (no login, no PIN, zero member PII, printable receipt, live stats, coupon list) plus dedicated `/verify-coupon?campaign=[id]` links.
+- Added universal sharing controls (`ShareActionsBar`: Web Share API, WhatsApp, Copy Link, Copy Message) across Campaign Requests, post-approval, Ledger PIN/Receipt, Packages, Record page, and `/advertise`, with PIN and Record Link rotation controls.
+- Upgraded Admin Ad Control with an always-visible `Campaign Requests` tab displaying Pending/Approved/Rejected badges, `All`/`Pending`/`Approved`/`Rejected`/`Expired` filters, search, Bangla empty state with `/advertise` share controls, live stats on approved cards, and permanent `sponsorship_deleted_logs` entries on admin deletion (never auto-deleting financial or request records).
+
 ## [1.6.1] (Build 13) — 2026-12-21 · PATCH
 - Replaced the top-right red Log Out button in the app header with a neutral/gold Settings gear button matching the notification bell style across all main pages.
 - Created dedicated standalone `AppSettingsPage` with slide-in animation, back button, and strictly only App Settings rows (`Language`, `Theme` Navy Gold/Pure Black, `App Update`, `Notifications`, `Help & Support`, `About`, and admin-only `Update Management`) — no profile items and no Log Out.

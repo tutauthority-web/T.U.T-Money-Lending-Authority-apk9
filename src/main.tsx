@@ -4,6 +4,7 @@ import App, { ErrorBoundary } from './App.tsx';
 import { AppPreferencesProvider } from './contexts/AppPreferencesContext';
 import { AdvertisePage } from './components/sponsorship/AdvertisePage';
 import { VerifyCouponPage } from './components/sponsorship/VerifyCouponPage';
+import { SponsorRecordPage } from './components/sponsorship/SponsorRecordPage';
 import './index.css';
 
 const normalizedPath =
@@ -29,6 +30,18 @@ const renderApp = () => {
       <StrictMode>
         <ErrorBoundary>
           <VerifyCouponPage />
+        </ErrorBoundary>
+      </StrictMode>
+    );
+    return;
+  }
+
+  if (normalizedPath.startsWith('/sponsor-record/')) {
+    const token = decodeURIComponent(normalizedPath.slice('/sponsor-record/'.length)).split('/')[0];
+    createRoot(rootElement).render(
+      <StrictMode>
+        <ErrorBoundary>
+          <SponsorRecordPage token={token} />
         </ErrorBoundary>
       </StrictMode>
     );
