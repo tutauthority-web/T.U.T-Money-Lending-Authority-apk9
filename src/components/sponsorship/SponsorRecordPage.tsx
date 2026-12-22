@@ -36,6 +36,8 @@ interface SponsorRecordPageProps {
 export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) => {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const [record, setRecord] = useState<SponsorPublicRecordResponse | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
@@ -91,6 +93,7 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
     document.title = 'T.U.T. স্পনসরশিপ রেকর্ড | Sponsor Record';
     setLoading(true);
     setErrorMsg('');
+    setErrorCode('');
 
     fetch(`/api/sponsorship/record/${encodeURIComponent(token)}`)
       .then(async (resp) => {
@@ -100,12 +103,20 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
           setRecord(data.record as SponsorPublicRecordResponse);
           document.title = `${data.record.businessName} — T.U.T. Sponsor Record`;
         } else {
-          setErrorMsg(data?.message || 'এই রেকর্ড লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।');
+          const code = String(data?.errorCode || (resp.status >= 500 ? 'SERVER_ERROR' : 'NOT_FOUND'));
+          setErrorCode(code);
+          setErrorMsg(
+            data?.message ||
+              (code === 'SERVER_ERROR'
+                ? 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
+                : 'এই রেকর্ড লিংকটি পাওয়া যায়নি।')
+          );
         }
       })
       .catch(() => {
         if (!active) return;
-        setErrorMsg('এই মুহূর্তে রেকর্ডটি লোড করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।');
+        setErrorCode('SERVER_ERROR');
+        setErrorMsg('সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।');
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -114,7 +125,7 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, retrySeq]);
 
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
 
@@ -182,12 +193,31 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
             <h1 className="text-lg font-black text-white">
               {errorMsg || 'রেকর্ড পাওয়া যায়নি।'}
             </h1>
-            <a
-              href="/advertise"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black"
-            >
-              বিজ্ঞাপন পেজে যান
-            </a>
+            {errorCode === 'SERVER_ERROR' ? (
+              <button
+                type="button"
+                onClick={() => setRetrySeq((s) => s + 1)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black cursor-pointer"
+              >
+                আবার চেষ্টা করুন
+              </button>
+            ) : errorCode === 'WRONG_TYPE' ? (
+              <p className="text-xs text-slate-400">
+                অনুগ্রহ করে স্পনসর রেকর্ড লিংক (rec_) ব্যবহার করুন।
+              </p>
+            ) : errorCode === 'REVOKED' ? (
+              <p className="text-xs text-slate-400">
+                নতুন লিংকের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।
+              </p>
+            ) : null}
+            <div>
+              <a
+                href="/advertise"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800 border border-white/10 text-slate-200 text-xs font-bold"
+              >
+                বিজ্ঞাপন পেজে যান
+              </a>
+            </div>
           </div>
         ) : (
           <>

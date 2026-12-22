@@ -41,6 +41,12 @@ import {
   buildMerchantMemberDocId,
   mountMerchantExtensionsRoutes
 } from './merchantExtensionsRoutes';
+import {
+  createFirestoreTokenStore,
+  ensureTokensForCampaignWithStore,
+  validateTokenAgainstStore
+} from './sponsorTokenService';
+import { mountSponsorTokenAdminRoutes } from './sponsorTokenRoutes';
 
 export interface MerchantRoutesDeps {
   app: express.Express;
@@ -53,6 +59,7 @@ export interface MerchantRoutesDeps {
     req: express.Request
   ) => Promise<{ uid: string; email?: string; name?: string } | null>;
   signingSecret?: string;
+  encryptionSecret?: string;
 }
 
 const SESSION_COOKIE_NAME = 'tut_merchant_session';
@@ -266,7 +273,7 @@ function buildPublicInfo(
     discountBadge: camp.discountBadge || 'OFFER',
     startDate: String(camp.startDate || '').slice(0, 10),
     endDate: String(camp.endDate || '').slice(0, 10),
-    status: isExpired ? 'expired' : camp.status || 'active',
+    status: isExpired ? 'expired' : camp.status === 'draft' ? 'paused' : camp.status || 'active',
     isExpired,
     isVerified: true
   };
@@ -278,53 +285,46 @@ export function mountMerchantRoutes({
   getAdminDb,
   verifyFirebaseIdToken,
   verifyCallerIsAdmin,
-  signingSecret
+  signingSecret,
+  encryptionSecret: providedEncryptionSecret
 }: MerchantRoutesDeps): void {
   const secret =
     signingSecret?.trim() ||
     process.env.TUT_MERCHANT_SIGNING_SECRET?.trim() ||
     process.env.TUT_GATEWAY_SIGNING_SECRET?.trim() ||
     crypto.randomBytes(32).toString('hex');
+  const encryptionSecret =
+    providedEncryptionSecret?.trim() ||
+    process.env.TUT_TOKEN_ENCRYPTION_KEY?.trim() ||
+    '';
 
   async function resolveCampaignByTokenOrId(
     adminDb: Firestore,
-    tokenOrId: string
+    tokenOrId: string,
+    endpoint: string = 'merchant-resolve'
   ): Promise<{
     campaignId: string;
     campaignToken: string;
     camp: LiveSponsoredCampaign;
     matchedBySecretToken: boolean;
   } | null> {
-    const clean = String(tokenOrId || '').trim();
-    if (!clean || clean.length < 4 || clean.length > 140 || !/^[A-Za-z0-9_-]+$/.test(clean)) {
+    const store = createFirestoreTokenStore(adminDb);
+    const result = await validateTokenAgainstStore({
+      store,
+      rawToken: tokenOrId,
+      expectedType: 'merchant',
+      endpoint,
+      encryptionSecret,
+      allowCampaignIdFallback: true
+    });
+    if (result.ok === false) {
       return null;
     }
-
-    // Try record token first (unguessable permanent secret token)
-    const tokenSnap = await adminDb.collection('sponsor_record_tokens').doc(clean).get();
-    if (tokenSnap.exists) {
-      const tokenData = tokenSnap.data() as { campaignId?: string; active?: boolean };
-      if (!tokenData?.active || !tokenData?.campaignId) return null;
-      const campSnap = await adminDb.collection('sponsorships').doc(String(tokenData.campaignId)).get();
-      if (!campSnap.exists) return null;
-      return {
-        campaignId: campSnap.id,
-        campaignToken: clean,
-        camp: campSnap.data() as LiveSponsoredCampaign,
-        matchedBySecretToken: true
-      };
-    }
-
-    // Fallback: direct campaign ID (used from /verify-coupon?campaign=[id]).
-    // SECURITY: NEVER read or leak sponsor_pins.recordToken on unauthenticated campaignId lookup.
-    const campSnap = await adminDb.collection('sponsorships').doc(clean).get();
-    if (!campSnap.exists) return null;
-
     return {
-      campaignId: campSnap.id,
-      campaignToken: campSnap.id,
-      camp: campSnap.data() as LiveSponsoredCampaign,
-      matchedBySecretToken: false
+      campaignId: result.campaignId,
+      campaignToken: result.canonicalToken,
+      camp: result.campaign,
+      matchedBySecretToken: result.matchedBy !== 'campaign_id_fallback'
     };
   }
 
@@ -603,7 +603,7 @@ export function mountMerchantRoutes({
     })
   );
 
-  // ── 3. MERCHANT: Context check (auto-unlocks if 12h cookie/session is valid) ──
+  // ── 3. MERCHANT: Context check (public token-authenticated; distinct error codes) ──
   app.get(
     '/api/merchant/context/:campaignToken',
     safeAsync(async (req, res) => {
@@ -612,30 +612,39 @@ export function mountMerchantRoutes({
         if (!adminDb) {
           return res.status(503).json({
             success: false,
-            message: 'এই মুহূর্তে সংযোগ করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+            errorCode: 'SERVER_ERROR',
+            message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
           });
         }
 
-        const resolved = await resolveCampaignByTokenOrId(adminDb, req.params?.campaignToken || '');
-        if (!resolved) {
-          return res.status(404).json({
+        const validation = await validateTokenAgainstStore({
+          store: createFirestoreTokenStore(adminDb),
+          rawToken: String(req.params?.campaignToken || ''),
+          expectedType: 'merchant',
+          endpoint: 'merchant-context',
+          encryptionSecret,
+          allowCampaignIdFallback: true
+        });
+        if (validation.ok === false) {
+          return res.status(validation.status).json({
             success: false,
-            message: 'এই Merchant লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।'
+            errorCode: validation.errorCode,
+            message: validation.message
           });
         }
 
         const todayKey = getDhakaDateKey();
         const campaignInfo = buildPublicInfo(
-          resolved.campaignId,
-          resolved.campaignToken,
-          resolved.camp,
+          validation.campaignId,
+          validation.canonicalToken,
+          validation.campaign,
           todayKey
         );
 
         let sessionView = null;
         try {
           const { session } = await requireMerchantSession(adminDb, req);
-          if (session.campaignId === resolved.campaignId) {
+          if (session.campaignId === validation.campaignId) {
             sessionView = {
               sessionId: session.id,
               campaignId: session.campaignId,
@@ -658,9 +667,10 @@ export function mountMerchantRoutes({
         });
       } catch (err) {
         console.error('[merchant/context] error:', err);
-        return res.status(500).json({
+        return res.status(503).json({
           success: false,
-          message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+          errorCode: 'SERVER_ERROR',
+          message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
         });
       }
     })
@@ -833,12 +843,19 @@ export function mountMerchantRoutes({
         }
         await batch.commit();
 
-        // PIN is now verified: safe to resolve canonical secret recordToken for redirectPath
-        const pinDataAfterAuth = pinSnap.exists ? (pinSnap.data() as SponsorPinDoc) : null;
-        const canonicalToken =
-          resolved.matchedBySecretToken
-            ? resolved.campaignToken
-            : String(pinDataAfterAuth?.recordToken || campaignId);
+        // PIN is now verified: ensure canonical merchant token via unified token service
+        let canonicalToken = resolved.matchedBySecretToken ? resolved.campaignToken : campaignId;
+        try {
+          const ensured = await ensureTokensForCampaignWithStore({
+            store: createFirestoreTokenStore(adminDb),
+            campaignId,
+            encryptionSecret,
+            createdBy: 'merchant_login'
+          });
+          canonicalToken = ensured.merchantToken;
+        } catch {
+          // Fallback to already-matched token if store write transiently fails
+        }
 
         setMerchantCookie(req, res, rawSessionToken);
 
@@ -2015,6 +2032,16 @@ export function mountMerchantRoutes({
     requireMerchantSession,
     resolveCampaignByTokenOrId,
     verifyOwnerPinHash,
-    isSameOriginOrCustomHeader
+    isSameOriginOrCustomHeader,
+    encryptionSecret
+  });
+
+  // Mount Admin-only Token Audit / Repair / Ensure / Reissue / Link Test routes
+  mountSponsorTokenAdminRoutes({
+    app,
+    safeAsync,
+    getAdminDb,
+    verifyAdminRequest,
+    encryptionSecret
   });
 }

@@ -39,6 +39,8 @@ type MerchantTab = 'home' | 'coupons' | 'report' | 'history' | 'creatives' | 'pr
 export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToken }) => {
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState('');
+  const [fatalErrorCode, setFatalErrorCode] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const [campaign, setCampaign] = useState<MerchantPublicInfo | null>(null);
   const [session, setSession] = useState<MerchantSessionView | null>(null);
   const [homeData, setHomeData] = useState<MerchantHomeData | null>(null);
@@ -160,6 +162,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
     document.title = 'T.U.T. Merchant Mode';
     setLoading(true);
     setFatalError('');
+    setFatalErrorCode('');
 
     (async () => {
       try {
@@ -171,7 +174,14 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
         const out = await resp.json().catch(() => ({}));
         if (!active) return;
         if (!resp.ok || !out?.success || !out?.campaign) {
-          setFatalError(out?.message || 'এই Merchant লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।');
+          const code = String(out?.errorCode || (resp.status >= 500 ? 'SERVER_ERROR' : 'NOT_FOUND'));
+          setFatalErrorCode(code);
+          setFatalError(
+            out?.message ||
+              (code === 'SERVER_ERROR'
+                ? 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
+                : 'এই Merchant লিংকটি পাওয়া যায়নি।')
+          );
           return;
         }
         setCampaign(out.campaign as MerchantPublicInfo);
@@ -188,7 +198,10 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
           }
         }
       } catch {
-        if (active) setFatalError('এই মুহূর্তে সংযোগ করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।');
+        if (active) {
+          setFatalErrorCode('SERVER_ERROR');
+          setFatalError('সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -197,7 +210,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
     return () => {
       active = false;
     };
-  }, [campaignToken, fbReady, getAuthHeaders, fetchHome, fetchOwnerDashboard]);
+  }, [campaignToken, fbReady, retrySeq, getAuthHeaders, fetchHome, fetchOwnerDashboard]);
 
   // Live refresh every 12 seconds when tab visible (no page reload!)
   useEffect(() => {
@@ -355,12 +368,31 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
         <div className="max-w-sm w-full rounded-3xl bg-[#0B1430] border border-rose-500/35 p-8 text-center space-y-4">
           <XCircle className="w-12 h-12 text-rose-400 mx-auto" />
           <h1 className="text-lg font-black">{fatalError || 'লিংক পাওয়া যায়নি'}</h1>
-          <a
-            href="/advertise"
-            className="inline-block px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs"
-          >
-            বিজ্ঞাপন পেজে যান
-          </a>
+          {fatalErrorCode === 'SERVER_ERROR' ? (
+            <button
+              type="button"
+              onClick={() => setRetrySeq((s) => s + 1)}
+              className="inline-block px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs cursor-pointer"
+            >
+              আবার চেষ্টা করুন
+            </button>
+          ) : fatalErrorCode === 'WRONG_TYPE' ? (
+            <p className="text-xs text-slate-400">
+              অনুগ্রহ করে Merchant লিংক (mer_) ব্যবহার করুন।
+            </p>
+          ) : fatalErrorCode === 'REVOKED' ? (
+            <p className="text-xs text-slate-400">
+              নতুন লিংকের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।
+            </p>
+          ) : null}
+          <div>
+            <a
+              href="/advertise"
+              className="inline-block px-5 py-2.5 rounded-xl bg-slate-800 border border-white/10 text-slate-200 font-bold text-xs"
+            >
+              বিজ্ঞাপন পেজে যান
+            </a>
+          </div>
         </div>
       </div>
     );

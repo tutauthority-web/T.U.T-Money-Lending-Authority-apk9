@@ -3,6 +3,12 @@ import crypto from 'crypto';
 import { getPromoAdminFirestore } from './firebaseAdmin';
 import { mountMerchantRoutes, verifyPinScrypt } from './merchantRoutes';
 import {
+  createFirestoreTokenStore,
+  ensureTokensForCampaignWithStore,
+  validateAndResolveTokenEncryptionKey,
+  validateTokenAgainstStore
+} from './sponsorTokenService';
+import {
   DEFAULT_SPONSORSHIP_CONFIG,
   computeCouponEffectiveStatus,
   formatReadableDateTime,
@@ -75,13 +81,30 @@ export function mountSponsorshipRoutes({
   const getAdminDb = () =>
     getPromoAdminFirestore(firebaseConfig?.projectId, firebaseConfig?.firestoreDatabaseId);
 
+  let encryptionSecret = '';
+  const rawTokenEncKey = process.env.TUT_TOKEN_ENCRYPTION_KEY;
+  try {
+    encryptionSecret = validateAndResolveTokenEncryptionKey(rawTokenEncKey);
+  } catch (err: any) {
+    const msg = err?.message || 'TUT_TOKEN_ENCRYPTION_KEY is missing or shorter than 32 characters.';
+    const isStrictRuntime =
+      process.env.NODE_ENV === 'production' ||
+      process.env.VERCEL === '1' ||
+      process.env.VERCEL === 'true';
+    if (isStrictRuntime) {
+      throw new Error(`[FATAL STARTUP ERROR] ${msg}`);
+    }
+    console.error(`[STARTUP ERROR] ${msg} Sponsor/merchant token encryption is DISABLED (no temporary key generated).`);
+  }
+
   mountMerchantRoutes({
     app,
     safeAsync,
     getAdminDb,
     verifyFirebaseIdToken,
     verifyCallerIsAdmin,
-    signingSecret
+    signingSecret,
+    encryptionSecret
   });
 
   // Public package configuration (non-sensitive pricing/durations/receiving numbers only)
@@ -130,7 +153,8 @@ export function mountSponsorshipRoutes({
         if (!adminDb) {
           return res.status(503).json({
             success: false,
-            message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+            errorCode: 'SERVER_ERROR',
+            message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
           });
         }
 
@@ -138,6 +162,7 @@ export function mountSponsorshipRoutes({
         if (!campSnap.exists) {
           return res.status(404).json({
             success: false,
+            errorCode: 'NOT_FOUND',
             message: 'এই ক্যাম্পেইনটি পাওয়া যায়নি।'
           });
         }
@@ -155,14 +180,16 @@ export function mountSponsorshipRoutes({
             discountBadge: camp.discountBadge || '',
             startDate: camp.startDate || '',
             endDate: camp.endDate || '',
-            status: expired ? 'expired' : camp.status || 'active'
+            status: expired ? 'expired' : camp.status || 'active',
+            isExpired: expired
           }
         });
       } catch (err) {
         console.error('[verify-campaign-info] error:', err);
-        return res.status(500).json({
+        return res.status(503).json({
           success: false,
-          message: 'এই মুহূর্তে যাচাই করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন'
+          errorCode: 'SERVER_ERROR',
+          message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
         });
       }
     })
@@ -186,52 +213,39 @@ export function mountSponsorshipRoutes({
 
       try {
         const token = String(req.params?.token || '').trim();
-        if (!token || token.length < 16 || token.length > 128 || !/^[A-Za-z0-9_-]+$/.test(token)) {
-          return res.status(404).json({
-            success: false,
-            message: 'এই রেকর্ড লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।'
-          });
-        }
-
         const adminDb = getAdminDb();
         if (!adminDb) {
           return res.status(503).json({
             success: false,
-            message: 'এই মুহূর্তে রেকর্ডটি লোড করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+            errorCode: 'SERVER_ERROR',
+            message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
           });
         }
 
-        const tokenSnap = await adminDb.collection('sponsor_record_tokens').doc(token).get();
-        if (!tokenSnap.exists) {
-          return res.status(404).json({
+        const tokenStore = createFirestoreTokenStore(adminDb);
+        const validation = await validateTokenAgainstStore({
+          store: tokenStore,
+          rawToken: token,
+          expectedType: 'record',
+          endpoint: 'sponsor-record',
+          encryptionSecret
+        });
+
+        if (validation.ok === false) {
+          return res.status(validation.status).json({
             success: false,
-            message: 'এই রেকর্ড লিংকটি সঠিক নয় অথবা বাতিল করা হয়েছে।'
+            errorCode: validation.errorCode,
+            message: validation.message
           });
         }
 
-        const tokenData = tokenSnap.data() as { campaignId?: string; active?: boolean };
-        if (!tokenData?.active || !tokenData?.campaignId) {
-          return res.status(404).json({
-            success: false,
-            message: 'এই রেকর্ড লিংকটি বাতিল করা হয়েছে। নতুন লিংকের জন্য অ্যাডমিনের সাথে যোগাযোগ করুন।'
-          });
-        }
-
-        const campaignId = String(tokenData.campaignId);
-        const [campSnap, ledgerSnap, couponsSnap] = await Promise.all([
-          adminDb.collection('sponsorships').doc(campaignId).get(),
+        const campaignId = validation.campaignId;
+        const camp = validation.campaign;
+        const [ledgerSnap, couponsSnap] = await Promise.all([
           adminDb.collection('sponsorship_ledger').where('campaignId', '==', campaignId).limit(5).get(),
           adminDb.collection('sponsorship_coupons').where('campaignId', '==', campaignId).limit(500).get()
         ]);
 
-        if (!campSnap.exists) {
-          return res.status(404).json({
-            success: false,
-            message: 'এই ক্যাম্পেইনের রেকর্ড পাওয়া যায়নি।'
-          });
-        }
-
-        const camp = campSnap.data() as LiveSponsoredCampaign;
         const ledgerDoc = ledgerSnap.empty
           ? null
           : (ledgerSnap.docs[0].data() as SponsorLedgerEntryDoc);
@@ -268,7 +282,7 @@ export function mountSponsorshipRoutes({
           packageName: ledgerDoc?.packageName || packageIdToLabel(packageId, 'en'),
           startDate: camp.startDate || ledgerDoc?.startDate || '',
           endDate: camp.endDate || ledgerDoc?.endDate || '',
-          status: expired ? 'expired' : (camp.status || 'active'),
+          status: expired ? 'expired' : camp.status === 'draft' ? 'paused' : (camp.status || 'active'),
           impressions: Number(camp.impressions) || 0,
           clicks: Number(camp.clicks) || 0,
           claimsCount: Number(camp.claimsCount ?? coupons.length) || 0,
@@ -295,9 +309,10 @@ export function mountSponsorshipRoutes({
         });
       } catch (err) {
         console.error('[sponsor-record] error:', err);
-        return res.status(500).json({
+        return res.status(503).json({
           success: false,
-          message: 'এই মুহূর্তে রেকর্ডটি লোড করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।'
+          errorCode: 'SERVER_ERROR',
+          message: 'সার্ভারে সাময়িক সমস্যা হয়েছে, অনুগ্রহ করে আবার চেষ্টা করুন।'
         });
       }
     })
@@ -500,11 +515,25 @@ export function mountSponsorshipRoutes({
           };
         });
 
+        // Resolve/ensure merchant token through unified token service (safe: PIN already verified!)
+        let merchantToken = result.merchantToken;
+        try {
+          const ensured = await ensureTokensForCampaignWithStore({
+            store: createFirestoreTokenStore(adminDb),
+            campaignId: result.campaignId,
+            encryptionSecret,
+            createdBy: 'verify_coupon_upgrade'
+          });
+          merchantToken = ensured.merchantToken;
+        } catch {
+          // Non-blocking: fall back to existing campaignId/token if token store transiently unavailable
+        }
+
         return res.json({
           success: true,
           message: 'কুপন সফলভাবে যাচাই ও রিডিম হয়েছে!',
-          coupon: result,
-          merchantToken: result.merchantToken
+          coupon: { ...result, merchantToken },
+          merchantToken
         });
       } catch (err: any) {
         if (err instanceof VerifyError) {

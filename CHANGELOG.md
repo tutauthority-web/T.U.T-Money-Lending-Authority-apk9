@@ -2,6 +2,18 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.9.3] (Build 19) — 2026-12-22 · PATCH
+- Enforced strict `TUT_TOKEN_ENCRYPTION_KEY` validation (`validateAndResolveTokenEncryptionKey`): accepts **any string format** (hex, base64, URL-safe random, or passphrase) of **32+ characters** and derives the 32-byte AES-256-GCM key via SHA-256.
+- Removed all silent temporary `crypto.randomBytes(32)` and cross-secret fallbacks in `server/sponsorshipRoutes.ts` and `server/merchantRoutes.ts`.
+- Production/Vercel startup now fails loudly with `[FATAL STARTUP ERROR]` if `TUT_TOKEN_ENCRYPTION_KEY` is missing or under 32 characters; dev preview logs a loud `[STARTUP ERROR]` and returns explicit HTTP `503` (`ENCRYPTION_KEY_MISSING`) on Admin token routes instead of generating throwaway keys.
+- Added automated regression tests verifying hex, base64, and UTF-8 passphrase round-trips, missing/short key errors, and removal of silent random-key fallback.
+
+## [1.9.2] (Build 18) — 2026-12-22 · PATCH
+- Unified all sponsor-record, merchant, and verify-coupon link creation and validation into one shared server-side token service (`server/sponsorTokenService.ts`) issuing crypto-random 32-byte typed URL-safe tokens (`rec_` / `mer_`), stored solely in client-inaccessible `sponsor_tokens` (SHA-256 doc ID, AES-256-GCM encrypted at rest, `tokenVersion`, `createdAt`).
+- Enforced draft-first activation across Admin manual campaign create/toggle, Sponsor Application approval, and Merchant owner claim so no campaign can go `active` without valid `rec_` and `mer_` tokens.
+- Added Admin **Link Health** panel (`token-audit`, `token-audit/repair`, `ensure-tokens`, `reissue-tokens`, `test-links`) with failure count/reason breakdown (redacted previews only), one-click audit & non-destructive legacy migration (flags lost campaigns as `reissue_required` instead of silently regenerating), warning-guarded reissue, per-campaign `"লিংক পরীক্ষা"` button, and pre-copy/share blocking in `ShareActionsBar`.
+- Added distinct error codes (`INVALID_FORMAT`, `NOT_FOUND`, `WRONG_TYPE`, `EXPIRED`, `REVOKED`, `SERVER_ERROR`) with Bangla Retry UX on server outages, locked down `sponsor_tokens` & `sponsor_token_failures` in `firestore.rules`, and wired build-blocking regression tests (`npm run test:tokens`) into `npm run build`.
+
 ## [1.9.1] (Build 17) — 2026-12-22 · PATCH
 - Verified logged-out token access for `/api/sponsorship/record/:token`, `/api/merchant/context/:campaignToken`, `/api/sponsorship/verify-campaign-info`, and `/api/sponsorship/verify-coupon` (all validated server-side with safe fields only; all other merchant, member, and admin endpoints remain authenticated).
 - Fixed a leak where looking up `/api/merchant/context/:campaignId` by a public campaign ID returned the secret `recordToken` from `sponsor_pins`; `recordToken` is now returned only after secret-token match or valid PIN verification.

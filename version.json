@@ -1,7 +1,7 @@
 {
-  "version": "1.9.1",
-  "build": 17,
+  "version": "1.9.3",
+  "build": 19,
   "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Hardened logged-out token-authenticated sponsor-record, merchant, and verify-coupon links: prevented secret recordToken leakage on public campaignId lookup, hid internal admin ledger notes on public sponsor records, fixed PIN session cookie fallback when an unrelated Google account is signed in, and added a fast auth-init fallback so /merchant/[token] never hangs when logged out."
+  "whatsNew": "Hardened TUT_TOKEN_ENCRYPTION_KEY handling: derives the AES-256-GCM key via SHA-256 from any UTF-8 string of 32+ characters (hex, base64, or passphrase), removed all silent temporary/cross-secret key fallbacks, throws a fatal startup error in production/Vercel if missing or shorter than 32 characters, and returns explicit HTTP 503 ENCRYPTION_KEY_MISSING on Admin token endpoints in dev preview."
 }

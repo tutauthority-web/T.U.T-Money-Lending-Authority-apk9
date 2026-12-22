@@ -54,6 +54,7 @@ import {
   regenerateSponsorRecordToken,
   rejectSponsorApplication
 } from '../../../services/sponsorshipService';
+import { testCampaignLinksClient } from '../../../services/sponsorTokenClient';
 import { ShareActionsBar } from '../../sponsorship/ShareActionsBar';
 
 interface AdminSponsorApplicationsTabProps {
@@ -77,6 +78,7 @@ interface SponsorShareModalState {
   endDate: string;
   pin: string;
   recordToken: string;
+  merchantToken?: string;
   isPostApproval?: boolean;
 }
 
@@ -315,6 +317,7 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
         whatsappNumber: selectedApp.whatsappNumber,
         pin: res.pin,
         recordToken: res.recordToken,
+        merchantToken: res.merchantToken,
         receiptNo: res.receiptNo,
         startDate: res.startDate,
         endDate: res.endDate,
@@ -375,7 +378,8 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
         startDate: linkedCamp?.startDate || String(app.reviewedAt || app.createdAt || '').slice(0, 10),
         endDate: linkedCamp?.endDate || '',
         pin: pinDoc.pin,
-        recordToken: pinDoc.recordToken || ''
+        recordToken: pinDoc.recordToken || '',
+        merchantToken: pinDoc.merchantToken || ''
       });
     } catch (err: any) {
       addToast('Load Failed', err?.message || 'Could not load sponsor record & PIN.', 'warning');
@@ -424,7 +428,14 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
 
       const fresh = await regenerateSponsorPin(db, shareModal.campaignId, shareModal.businessName);
       setShareModal((prev) =>
-        prev ? { ...prev, pin: fresh.pin, recordToken: fresh.recordToken || prev.recordToken } : null
+        prev
+          ? {
+              ...prev,
+              pin: fresh.pin,
+              recordToken: fresh.recordToken || prev.recordToken,
+              merchantToken: fresh.merchantToken || prev.merchantToken
+            }
+          : null
       );
       await logAuditEvent(
         'SPONSOR_PIN_REGENERATED',
@@ -485,7 +496,15 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
         shareModal.businessName,
         adminEmail
       );
-      setShareModal((prev) => (prev ? { ...prev, recordToken: fresh.recordToken || '' } : null));
+      setShareModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              recordToken: fresh.recordToken || '',
+              merchantToken: fresh.merchantToken || prev.merchantToken
+            }
+          : null
+      );
       setConfirmRegenToken(false);
       await logAuditEvent(
         'SPONSOR_RECORD_TOKEN_REGENERATED',
@@ -519,7 +538,7 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
   const shareRecordUrl = shareModal?.recordToken ? buildSponsorRecordUrl(shareModal.recordToken) : '';
   const shareVerifyUrl = shareModal ? buildCampaignVerifyUrl(shareModal.campaignId) : '';
   const shareMerchantUrl = shareModal
-    ? buildMerchantUrl(shareModal.recordToken || shareModal.campaignId)
+    ? buildMerchantUrl(shareModal.merchantToken || shareModal.recordToken || shareModal.campaignId)
     : '';
   const ownerShareMessage = shareModal
     ? buildSponsorOwnerShareMessage({
@@ -1186,6 +1205,18 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
                 message={ownerShareMessage}
                 whatsappPhone={shareModal.whatsappNumber}
                 onFeedback={(msg) => addToast('Share', msg, 'success')}
+                validateBeforeAction={async () => {
+                  const report = await testCampaignLinksClient(shareModal.campaignId);
+                  if (report.ok) return { ok: true };
+                  const broken: string[] = [];
+                  if (!report.links.record.ok) broken.push(`Record: ${report.links.record.message}`);
+                  if (!report.links.merchant.ok) broken.push(`Merchant: ${report.links.merchant.message}`);
+                  if (!report.links.verify.ok) broken.push(`Verify: ${report.links.verify.message}`);
+                  return {
+                    ok: false,
+                    errorMessage: `লিংক যাচাই ব্যর্থ — কপি/শেয়ার বন্ধ রাখা হয়েছে (${broken.join(' | ')})`
+                  };
+                }}
               />
             </div>
 

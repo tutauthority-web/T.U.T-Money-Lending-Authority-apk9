@@ -413,7 +413,7 @@ assert.ok(sponsorRoutesSrc.includes("notes: ''"), 'Public sponsor record must no
 assert.ok(sponsorRoutesSrc.includes("'/api/sponsorship/verify-campaign-info'"));
 assert.ok(sponsorRoutesSrc.includes("'/api/sponsorship/verify-coupon'"));
 assert.ok(merchantRoutesSrc2.includes("'/api/merchant/context/:campaignToken'"));
-assert.ok(merchantRoutesSrc2.includes('matchedBySecretToken: false'), 'Public campaignId fallback must never leak secret recordToken');
+assert.ok(merchantRoutesSrc2.includes("matchedBySecretToken: result.matchedBy !== 'campaign_id_fallback'"), 'Public campaignId fallback must never leak secret recordToken');
 assert.ok(merchantRoutesSrc2.includes('const fallbackCookieToken = extractMerchantRawToken(req);'), 'Unlinked Firebase account must not block a valid PIN cookie session');
 
 console.log('ALL SPONSORSHIP, MERCHANT MODE, CREATIVES & LINKING TESTS PASSED (100%)');

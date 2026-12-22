@@ -234,7 +234,7 @@ export interface LiveSponsoredCampaign {
   promotionText: string;
   specialOffer?: string;
   offerTerms?: string;
-  status: 'active' | 'paused' | 'completed';
+  status: 'active' | 'paused' | 'completed' | 'draft';
   impressions: number;
   clicks?: number;
   claimsCount?: number;

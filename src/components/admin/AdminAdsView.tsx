@@ -35,7 +35,8 @@ import {
   AlertTriangle,
   Video,
   CheckCircle2,
-  Shield
+  Shield,
+  Link2
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { SponsorshipCampaign } from '../../App';
@@ -66,7 +67,9 @@ import { AdminSponsorApplicationsTab } from './sponsorship/AdminSponsorApplicati
 import { AdminSponsorLedgerTab } from './sponsorship/AdminSponsorLedgerTab';
 import { AdminSponsorPackagesTab } from './sponsorship/AdminSponsorPackagesTab';
 import { AdminCreativeApprovalsTab } from './sponsorship/AdminCreativeApprovalsTab';
+import { AdminLinkHealthPanel } from './sponsorship/AdminLinkHealthPanel';
 import { CreativeManager } from '../sponsorship/CreativeManager';
+import { ensureCampaignTokensClient, testCampaignLinksClient } from '../../services/sponsorTokenClient';
 
 interface AdminAdsViewProps {
   db: Firestore;
@@ -166,10 +169,42 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
 
   // Quick Preview Modal
   const [previewCampaign, setPreviewCampaign] = useState<SponsorshipCampaign | null>(null);
+  const [testingLinkId, setTestingLinkId] = useState<string | null>(null);
+
+  const handleQuickTestLinks = async (c: SponsorshipCampaign) => {
+    setTestingLinkId(c.id);
+    try {
+      const report = await testCampaignLinksClient(c.id);
+      if (report.ok) {
+        addToast(
+          'সব লিংক সচল',
+          `${c.companyName}: Record, Merchant ও Verify — তিনটি লিংকই সচল।`,
+          'success'
+        );
+      } else {
+        const failed = [
+          !report.links.record.ok ? `Record (${report.links.record.message})` : '',
+          !report.links.merchant.ok ? `Merchant (${report.links.merchant.message})` : '',
+          !report.links.verify.ok ? `Verify (${report.links.verify.message})` : ''
+        ]
+          .filter(Boolean)
+          .join(' • ');
+        addToast(
+          'লিংক পরীক্ষা ব্যর্থ',
+          `${c.companyName}: ${failed || 'Link Health ট্যাব থেকে মেরামত বা পুনরায় ইস্যু করুন।'}`,
+          'warning'
+        );
+      }
+    } catch (err: any) {
+      addToast('লিংক পরীক্ষা ব্যর্থ', err?.message || 'সার্ভারে পরীক্ষা করা যায়নি।', 'warning');
+    } finally {
+      setTestingLinkId(null);
+    }
+  };
   const [previewMode, setPreviewMode] = useState<'card' | 'popup'>('popup');
 
   // Sub-tabs for upgraded Sponsorship & Deals Control
-  const [activeSubTab, setActiveSubTab] = useState<'campaigns' | 'applications' | 'creative_approvals' | 'ledger' | 'packages'>('campaigns');
+  const [activeSubTab, setActiveSubTab] = useState<'campaigns' | 'applications' | 'creative_approvals' | 'link_health' | 'ledger' | 'packages'>('campaigns');
   const [pendingCreativeCount, setPendingCreativeCount] = useState(0);
   const [applications, setApplications] = useState<SponsorshipApplicationDoc[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<SponsorLedgerEntryDoc[]>([]);
@@ -455,8 +490,33 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       if (targetUrl.trim()) docPayload.targetUrl = targetUrl.trim();
       if (specialOffer.trim()) docPayload.specialOffer = specialOffer.trim();
 
+      // NEVER save a campaign as "active" without its record & merchant tokens successfully created
+      const wantsActive = status === 'active';
+      if (wantsActive) {
+        docPayload.status = 'draft';
+      }
+
       await setDoc(doc(db, 'sponsorships', targetId), docPayload, { merge: true });
       await setDoc(doc(db, 'system_controls', 'sponsorships_seeded'), { seeded: true, updatedAt: nowIso }, { merge: true });
+
+      if (wantsActive) {
+        try {
+          await ensureCampaignTokensClient(targetId, true);
+        } catch (tokenErr: any) {
+          await updateDoc(doc(db, 'sponsorships', targetId), {
+            status: 'draft',
+            linksStatus: 'reissue_required',
+            linksUpdatedAt: new Date().toISOString()
+          }).catch(() => {});
+          addToast(
+            'Saved as Draft (Token Error)',
+            `${companyName.trim()} could not be activated because link tokens failed: ${tokenErr?.message || 'Server error'}`,
+            'warning'
+          );
+          setStudioOpen(false);
+          return;
+        }
+      }
 
       await logAuditEvent(
         editingId ? 'CAMPAIGN_UPDATED' : 'CAMPAIGN_CREATED',
@@ -481,10 +541,14 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const handleToggleStatus = async (c: SponsorshipCampaign) => {
     const nextStatus = c.status === 'active' ? 'paused' : 'active';
     try {
-      await updateDoc(doc(db, 'sponsorships', c.id), {
-        status: nextStatus,
-        updatedAt: new Date().toISOString()
-      });
+      if (nextStatus === 'active') {
+        await ensureCampaignTokensClient(c.id, true);
+      } else {
+        await updateDoc(doc(db, 'sponsorships', c.id), {
+          status: nextStatus,
+          updatedAt: new Date().toISOString()
+        });
+      }
       await logAuditEvent('CAMPAIGN_STATUS_CHANGED', `Set ${c.companyName} status to ${nextStatus}`, 'info');
       addToast('Status Updated', `${c.companyName} is now ${nextStatus}.`, 'success');
     } catch (err: any) {
@@ -798,6 +862,18 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('link_health')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            activeSubTab === 'link_health'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Link Health</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('packages')}
           className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeSubTab === 'packages'
@@ -825,6 +901,13 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
           logAuditEvent={logAuditEvent}
           addToast={addToast}
           onPendingCountChange={setPendingCreativeCount}
+        />
+      )}
+
+      {activeSubTab === 'link_health' && (
+        <AdminLinkHealthPanel
+          addToast={addToast}
+          logAuditEvent={logAuditEvent}
         />
       )}
 
@@ -1180,6 +1263,17 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                     >
                       <Eye className="w-3 h-3 text-sky-400" />
                       <span>Preview</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={testingLinkId === c.id}
+                      onClick={() => void handleQuickTestLinks(c)}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 border border-amber-500/25 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="লিংক পরীক্ষা (Record, Merchant, Verify)"
+                    >
+                      <Link2 className={`w-3 h-3 ${testingLinkId === c.id ? 'animate-pulse' : ''}`} />
+                      <span>{testingLinkId === c.id ? 'যাচাই...' : 'লিংক পরীক্ষা'}</span>
                     </button>
                   </div>
 

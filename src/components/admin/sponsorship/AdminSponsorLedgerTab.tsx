@@ -37,6 +37,7 @@ import {
   buildSponsorRecordShareMessage,
   buildSponsorRecordUrl
 } from '../../../utils/sponsorshipShare';
+import { testCampaignLinksClient } from '../../../services/sponsorTokenClient';
 import { ShareActionsBar } from '../../sponsorship/ShareActionsBar';
 
 interface AdminSponsorLedgerTabProps {
@@ -59,6 +60,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
   const [receiptModal, setReceiptModal] = useState<SponsorLedgerEntryDoc | null>(null);
   const [receiptRecordToken, setReceiptRecordToken] = useState<string>('');
   const [pinModal, setPinModal] = useState<SponsorPinDoc | null>(null);
+  const [pinMerchantToken, setPinMerchantToken] = useState<string>('');
   const [loadingPinId, setLoadingPinId] = useState<string | null>(null);
   const [regenTokenBusy, setRegenTokenBusy] = useState(false);
   const [revokeSessionsBusy, setRevokeSessionsBusy] = useState(false);
@@ -105,6 +107,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
     try {
       const docData = await ensureSponsorPinDoc(db, campaignId, businessName, adminEmail);
       setPinModal(docData);
+      setPinMerchantToken(docData.merchantToken || '');
     } catch (err: any) {
       addToast('PIN Error', err?.message || 'Could not load sponsor PIN.', 'warning');
     } finally {
@@ -151,6 +154,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
 
       const fresh = await regenerateSponsorPin(db, pinModal.campaignId, pinModal.businessName);
       setPinModal(fresh);
+      if (fresh.merchantToken) setPinMerchantToken(fresh.merchantToken);
       await logAuditEvent(
         'SPONSOR_PIN_REGENERATED',
         `Regenerated coupon PIN for ${pinModal.businessName} (${pinModal.campaignId})`,
@@ -213,6 +217,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
         adminEmail
       );
       setPinModal(fresh);
+      if (fresh.merchantToken) setPinMerchantToken(fresh.merchantToken);
       setConfirmRegenToken(false);
       await logAuditEvent(
         'SPONSOR_RECORD_TOKEN_REGENERATED',
@@ -508,6 +513,14 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
                     message={recMsg}
                     compact
                     onFeedback={(msg) => addToast('Share', msg, 'success')}
+                    validateBeforeAction={async () => {
+                      const report = await testCampaignLinksClient(receiptModal.campaignId);
+                      if (report.links.record.ok) return { ok: true };
+                      return {
+                        ok: false,
+                        errorMessage: `রেকর্ড লিংক যাচাই ব্যর্থ: ${report.links.record.message}`
+                      };
+                    }}
                   />
                 );
               })()}
@@ -537,7 +550,9 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
         const linkedLedger = sortedLedger.find((l) => l.campaignId === pinModal.campaignId);
         const recordUrl = pinModal.recordToken ? buildSponsorRecordUrl(pinModal.recordToken) : '';
         const verifyUrl = buildCampaignVerifyUrl(pinModal.campaignId);
-        const merchantUrl = buildMerchantUrl(pinModal.recordToken || pinModal.campaignId);
+        const merchantUrl = buildMerchantUrl(
+          pinMerchantToken || pinModal.recordToken || pinModal.campaignId
+        );
         const ownerMsg = buildSponsorOwnerShareMessage({
           businessName: pinModal.businessName,
           packageName: linkedLedger?.packageName || 'Sponsorship',
@@ -670,6 +685,18 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
                 message={ownerMsg}
                 compact
                 onFeedback={(msg) => addToast('Share', msg, 'success')}
+                validateBeforeAction={async () => {
+                  const report = await testCampaignLinksClient(pinModal.campaignId);
+                  if (report.ok) return { ok: true };
+                  const broken: string[] = [];
+                  if (!report.links.record.ok) broken.push(`Record: ${report.links.record.message}`);
+                  if (!report.links.merchant.ok) broken.push(`Merchant: ${report.links.merchant.message}`);
+                  if (!report.links.verify.ok) broken.push(`Verify: ${report.links.verify.message}`);
+                  return {
+                    ok: false,
+                    errorMessage: `লিংক যাচাই ব্যর্থ — কপি/শেয়ার বন্ধ রাখা হয়েছে (${broken.join(' | ')})`
+                  };
+                }}
               />
 
               <div className="flex flex-wrap gap-2 pt-1">

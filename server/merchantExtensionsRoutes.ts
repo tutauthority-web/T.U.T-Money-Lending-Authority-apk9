@@ -13,6 +13,10 @@ import {
   isValidSafeImageUrl,
   resolveCampaignCreatives
 } from '../src/utils/creativeEngine';
+import {
+  createFirestoreTokenStore,
+  ensureTokensForCampaignWithStore
+} from './sponsorTokenService';
 import { isoToDhakaDateKey } from '../src/utils/merchantAnalytics';
 import type {
   CampaignCreativesBundle,
@@ -59,6 +63,7 @@ export interface MerchantExtensionsDeps {
     pinData: SponsorPinDoc
   ) => { ok: boolean; needsUpgrade: boolean };
   isSameOriginOrCustomHeader: (req: express.Request) => boolean;
+  encryptionSecret?: string;
 }
 
 class ExtApiError extends Error {
@@ -126,7 +131,8 @@ export function mountMerchantExtensionsRoutes({
   requireMerchantSession,
   resolveCampaignByTokenOrId,
   verifyOwnerPinHash,
-  isSameOriginOrCustomHeader
+  isSameOriginOrCustomHeader,
+  encryptionSecret = ''
 }: MerchantExtensionsDeps): void {
   async function requireFirebaseUser(req: express.Request): Promise<{
     uid: string;
@@ -221,10 +227,22 @@ export function mountMerchantExtensionsRoutes({
           }
           campaignId = session.campaignId;
           pinSessionRef = sessionRef;
-          const pinSnap = await adminDb.collection('sponsor_pins').doc(campaignId).get();
-          campaignToken = pinSnap.exists
-            ? String((pinSnap.data() as SponsorPinDoc)?.recordToken || campaignId)
-            : campaignId;
+          campaignToken = campaignId;
+        }
+
+        // Ensure canonical rec_ & mer_ tokens exist via unified server-side token service
+        if (encryptionSecret) {
+          try {
+            const ensured = await ensureTokensForCampaignWithStore({
+              store: createFirestoreTokenStore(adminDb),
+              campaignId,
+              encryptionSecret,
+              createdBy: `claim_owner:${user.uid}`
+            });
+            campaignToken = ensured.merchantToken;
+          } catch {
+            // Keep existing campaignToken if token service transiently unavailable
+          }
         }
 
         // Check if already claimed by another active owner UID

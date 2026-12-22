@@ -38,7 +38,6 @@ import {
   computeSponsorPaymentStatus,
   formatReceiptNumber,
   generateSponsorPin,
-  generateSponsorRecordToken,
   generateUniqueCouponCode,
   getDhakaDateKey,
   isBangladeshPhone,
@@ -49,6 +48,10 @@ import {
   resolveEffectivePackagePrice,
   sanitizeExternalUrl
 } from '../utils/sponsorshipEngine';
+import {
+  ensureCampaignTokensClient,
+  reissueCampaignTokensClient
+} from './sponsorTokenClient';
 
 export async function sha256HexClient(input: string): Promise<string> {
   if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
@@ -215,6 +218,7 @@ export async function approveSponsorApplication(params: {
   campaignId: string;
   pin: string;
   recordToken: string;
+  merchantToken: string;
   receiptNo: string;
   startDate: string;
   endDate: string;
@@ -235,7 +239,6 @@ export async function approveSponsorApplication(params: {
   const campaignId = `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   const receiptNo = formatReceiptNumber(campaignId, startDate);
   const pin = generateSponsorPin();
-  const recordToken = generateSponsorRecordToken();
   const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
 
   const expectedAmount = Math.max(0, Number(application.expectedAmount) || 0);
@@ -278,7 +281,8 @@ export async function approveSponsorApplication(params: {
     promotionText: application.offerHeadline,
     specialOffer: application.offerHeadline,
     offerTerms: application.offerTerms,
-    status: 'active',
+    // Start strictly as draft; ONLY flipped to active once server token service creates & validates rec_ + mer_ tokens
+    status: 'draft',
     impressions: 0,
     clicks: 0,
     claimsCount: 0,
@@ -336,23 +340,13 @@ export async function approveSponsorApplication(params: {
     businessName: application.businessName,
     pin,
     pinHash,
-    recordToken,
     createdAt: nowIso
-  };
-
-  const tokenDoc: SponsorRecordTokenDoc = {
-    token: recordToken,
-    campaignId,
-    active: true,
-    createdAt: nowIso,
-    createdBy: adminEmail
   };
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'sponsorships', campaignId), campaignPayload);
   batch.set(doc(db, 'sponsorship_ledger', ledgerEntry.id), ledgerEntry);
   batch.set(doc(db, 'sponsor_pins', campaignId), pinDoc);
-  batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
   batch.update(doc(db, 'sponsorship_applications', application.id), {
     status: 'approved',
     halalChecklist,
@@ -393,7 +387,30 @@ export async function approveSponsorApplication(params: {
   }
 
   await batch.commit();
-  return { campaignId, pin, recordToken, receiptNo, startDate, endDate };
+
+  // Issue & validate rec_ + mer_ tokens through the single server-side token service BEFORE activating
+  try {
+    const ensured = await ensureCampaignTokensClient(campaignId, true);
+    return {
+      campaignId,
+      pin,
+      recordToken: ensured.recordToken,
+      merchantToken: ensured.merchantToken,
+      receiptNo,
+      startDate,
+      endDate
+    };
+  } catch (tokenErr: any) {
+    // Keep campaign safely as draft with explicit admin error flag
+    await updateDoc(doc(db, 'sponsorships', campaignId), {
+      status: 'draft',
+      linksStatus: 'reissue_required',
+      linksUpdatedAt: new Date().toISOString()
+    }).catch(() => {});
+    throw new Error(
+      `ক্যাম্পেইনটি খসড়া (draft) হিসেবে সংরক্ষিত হয়েছে কারণ টোকেন তৈরি হয়নি: ${tokenErr?.message || 'সার্ভার ত্রুটি'}`
+    );
+  }
 }
 
 export async function rejectSponsorApplication(params: {
@@ -613,94 +630,68 @@ export async function ensureSponsorPinDoc(
   db: Firestore,
   campaignId: string,
   businessName: string,
-  adminEmail: string = ''
-): Promise<SponsorPinDoc> {
+  _adminEmail: string = ''
+): Promise<SponsorPinDoc & { merchantToken?: string }> {
   const ref = doc(db, 'sponsor_pins', campaignId);
   const snap = await getDoc(ref);
   const nowIso = new Date().toISOString();
 
+  let basePin: SponsorPinDoc;
   if (snap.exists()) {
-    const existing = snap.data() as SponsorPinDoc;
-    if (existing.recordToken && existing.recordToken.length >= 16) {
-      return existing;
-    }
-    // Backfill unguessable recordToken for pre-existing approved campaigns
-    const recordToken = generateSponsorRecordToken();
-    const tokenDoc: SponsorRecordTokenDoc = {
-      token: recordToken,
+    basePin = snap.data() as SponsorPinDoc;
+  } else {
+    const pin = generateSponsorPin();
+    const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
+    basePin = {
       campaignId,
-      active: true,
-      createdAt: nowIso,
-      createdBy: adminEmail
+      businessName,
+      pin,
+      pinHash,
+      createdAt: nowIso
     };
-    const batch = writeBatch(db);
-    batch.update(ref, { recordToken, updatedAt: nowIso });
-    batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
-    await batch.commit();
-    return { ...existing, recordToken, updatedAt: nowIso };
+    await setDoc(ref, basePin);
   }
 
-  const pin = generateSponsorPin();
-  const recordToken = generateSponsorRecordToken();
-  const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
-  const payload: SponsorPinDoc = {
-    campaignId,
-    businessName,
-    pin,
-    pinHash,
-    recordToken,
-    createdAt: nowIso
-  };
-  const tokenDoc: SponsorRecordTokenDoc = {
-    token: recordToken,
-    campaignId,
-    active: true,
-    createdAt: nowIso,
-    createdBy: adminEmail
-  };
-  const batch = writeBatch(db);
-  batch.set(ref, payload);
-  batch.set(doc(db, 'sponsor_record_tokens', recordToken), tokenDoc);
-  await batch.commit();
-  return payload;
+  // Always obtain validated tokens from the single server-side token service
+  try {
+    const ensured = await ensureCampaignTokensClient(campaignId, false);
+    return {
+      ...basePin,
+      recordToken: ensured.recordToken,
+      merchantToken: ensured.merchantToken
+    };
+  } catch {
+    return basePin;
+  }
 }
 
 export async function regenerateSponsorPin(
   db: Firestore,
   campaignId: string,
   businessName: string
-): Promise<SponsorPinDoc> {
+): Promise<SponsorPinDoc & { merchantToken?: string }> {
   const ref = doc(db, 'sponsor_pins', campaignId);
   const snap = await getDoc(ref);
   const existing = snap.exists() ? (snap.data() as SponsorPinDoc) : null;
   const pin = generateSponsorPin();
   const pinHash = await sha256HexClient(`${campaignId}:${pin}`);
   const nowIso = new Date().toISOString();
-  const recordToken = existing?.recordToken || generateSponsorRecordToken();
   const payload: SponsorPinDoc = {
     campaignId,
     businessName,
     pin,
     pinHash,
-    recordToken,
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso
   };
+  await setDoc(ref, payload, { merge: true });
 
-  if (!existing?.recordToken) {
-    const batch = writeBatch(db);
-    batch.set(ref, payload);
-    batch.set(doc(db, 'sponsor_record_tokens', recordToken), {
-      token: recordToken,
-      campaignId,
-      active: true,
-      createdAt: nowIso
-    } as SponsorRecordTokenDoc);
-    await batch.commit();
-  } else {
-    await setDoc(ref, payload);
+  try {
+    const ensured = await ensureCampaignTokensClient(campaignId, false);
+    return { ...payload, recordToken: ensured.recordToken, merchantToken: ensured.merchantToken };
+  } catch {
+    return payload;
   }
-  return payload;
 }
 
 export async function regenerateSponsorRecordToken(
@@ -708,42 +699,14 @@ export async function regenerateSponsorRecordToken(
   campaignId: string,
   businessName: string,
   adminEmail: string
-): Promise<SponsorPinDoc> {
-  const ensured = await ensureSponsorPinDoc(db, campaignId, businessName, adminEmail);
-  const oldToken = ensured.recordToken || '';
-  const newToken = generateSponsorRecordToken();
-  const nowIso = new Date().toISOString();
-
-  const batch = writeBatch(db);
-  if (oldToken) {
-    batch.set(
-      doc(db, 'sponsor_record_tokens', oldToken),
-      {
-        token: oldToken,
-        campaignId,
-        active: false,
-        revokedAt: nowIso
-      },
-      { merge: true }
-    );
-  }
-  batch.set(doc(db, 'sponsor_record_tokens', newToken), {
-    token: newToken,
-    campaignId,
-    active: true,
-    createdAt: nowIso,
-    createdBy: adminEmail
-  } as SponsorRecordTokenDoc);
-  batch.update(doc(db, 'sponsor_pins', campaignId), {
-    recordToken: newToken,
-    updatedAt: nowIso
-  });
-  await batch.commit();
-
+): Promise<SponsorPinDoc & { merchantToken?: string }> {
+  const basePin = await ensureSponsorPinDoc(db, campaignId, businessName, adminEmail);
+  const reissued = await reissueCampaignTokensClient(campaignId, 'record');
   return {
-    ...ensured,
-    recordToken: newToken,
-    updatedAt: nowIso
+    ...basePin,
+    recordToken: reissued.recordToken,
+    merchantToken: reissued.merchantToken,
+    updatedAt: new Date().toISOString()
   };
 }
 

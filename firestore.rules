@@ -1004,6 +1004,14 @@ service cloud.firestore {
       allow read, list, create, update, delete: if isAdmin();
     }
 
+    match /sponsor_tokens/{tokenHash} {
+      allow read, list, create, update, delete: if false;
+    }
+
+    match /sponsor_token_failures/{failureId} {
+      allow read, list, create, update, delete: if false;
+    }
+
     match /sponsorship_redemptions/{redemptionId} {
       allow read, list, create, update, delete: if isAdmin();
     }
