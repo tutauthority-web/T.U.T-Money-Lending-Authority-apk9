@@ -5,6 +5,7 @@ import { AppPreferencesProvider } from './contexts/AppPreferencesContext';
 import { AdvertisePage } from './components/sponsorship/AdvertisePage';
 import { VerifyCouponPage } from './components/sponsorship/VerifyCouponPage';
 import { SponsorRecordPage } from './components/sponsorship/SponsorRecordPage';
+import { MerchantModePage } from './components/sponsorship/MerchantModePage';
 import './index.css';
 
 const normalizedPath =
@@ -42,6 +43,18 @@ const renderApp = () => {
       <StrictMode>
         <ErrorBoundary>
           <SponsorRecordPage token={token} />
+        </ErrorBoundary>
+      </StrictMode>
+    );
+    return;
+  }
+
+  if (normalizedPath.startsWith('/merchant/')) {
+    const token = decodeURIComponent(normalizedPath.slice('/merchant/'.length)).split('/')[0];
+    createRoot(rootElement).render(
+      <StrictMode>
+        <ErrorBoundary>
+          <MerchantModePage campaignToken={token} />
         </ErrorBoundary>
       </StrictMode>
     );

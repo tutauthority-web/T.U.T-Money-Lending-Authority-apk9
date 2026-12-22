@@ -100,6 +100,8 @@ export const AdvertisePage: React.FC = () => {
     isFoundingPrice: boolean;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
+  const [renewFromCampaignId, setRenewFromCampaignId] = useState('');
+  const [renewBannerName, setRenewBannerName] = useState('');
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
@@ -113,6 +115,42 @@ export const AdvertisePage: React.FC = () => {
       })
       .finally(() => {
         if (mounted) setLoadingConfig(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const renewRef = (params.get('renew') || '').trim();
+    if (!renewRef) return;
+
+    let mounted = true;
+    fetch(`/api/sponsorship/renew-info?ref=${encodeURIComponent(renewRef)}`)
+      .then(async (resp) => {
+        const data = await resp.json().catch(() => ({}));
+        if (!mounted || !resp.ok || !data?.success || !data?.prefill) return;
+        const p = data.prefill;
+        setRenewFromCampaignId(String(p.previousCampaignId || ''));
+        setRenewBannerName(String(p.businessName || ''));
+        if (p.businessName) setBusinessName(String(p.businessName));
+        if (p.category && SPONSOR_CATEGORIES.includes(p.category as SponsorCategory)) {
+          setCategory(p.category as SponsorCategory);
+        }
+        if (p.offerHeadline) setOfferHeadline(String(p.offerHeadline));
+        if (p.offerTerms) setOfferTerms(String(p.offerTerms));
+        if (p.discountBadge) setDiscountBadge(String(p.discountBadge));
+        if (p.logoUrl) setLogoUrl(String(p.logoUrl));
+        if (p.imageUrl) setBannerUrl(String(p.imageUrl));
+        if (p.targetUrl) setTargetUrl(String(p.targetUrl));
+        if (p.packageId && SPONSOR_PACKAGE_ORDER.includes(p.packageId as SponsorPackageId)) {
+          setSelectedPackage(p.packageId as SponsorPackageId);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: user can still apply manually
       });
     return () => {
       mounted = false;
@@ -185,7 +223,8 @@ export const AdvertisePage: React.FC = () => {
         packageId: selectedPackage,
         paymentMethod,
         senderNumber,
-        trxId
+        trxId,
+        ...(renewFromCampaignId ? { renewFromCampaignId } : {})
       });
       setSubmittedResult(res);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -426,6 +465,20 @@ export const AdvertisePage: React.FC = () => {
               className="rounded-3xl bg-[#0B1430] border border-white/10 p-6 sm:p-8 space-y-6 shadow-2xl"
             >
               <h2 className="text-lg font-black text-white">বিজ্ঞাপনের তথ্য দিন</h2>
+
+              {renewFromCampaignId && (
+                <div className="rounded-2xl bg-amber-500/12 border border-amber-400/40 p-3.5 text-xs text-amber-200 flex items-start gap-2.5">
+                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-black text-amber-300">
+                      নবায়ন মোড চালু {renewBannerName ? `— ${renewBannerName}` : ''}
+                    </div>
+                    <p className="text-[11px] text-amber-100/90">
+                      আগের ক্যাম্পেইনের তথ্য স্বয়ংক্রিয়ভাবে বসানো হয়েছে। মালিকের নাম, WhatsApp নম্বর ও নতুন পেমেন্ট TrxID দিয়ে জমা দিন।
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="block space-y-1.5">

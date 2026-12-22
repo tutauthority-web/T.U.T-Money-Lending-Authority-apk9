@@ -2,6 +2,13 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.8.0] (Build 15) — 2026-12-22 · MINOR
+- Launched dedicated **Merchant Mode** (`/merchant/[campaignToken]`) with PIN-once 12-hour server-side `HttpOnly` device sessions (`merchant_sessions` storing SHA-256 token hashes only), `scrypt`-hashed Owner and Staff PINs (legacy Owner hashes auto-upgrade on login), Lock button, and 5-attempt / 15-minute rate-limit lockout with Bangla messages.
+- Enforced strict **Owner vs Staff RBAC** on both UI and API: Staff can only scan/redeem and view today's redemption list (zero revenue/package/settings access; `?tab=report` blocked). Owners can add/remove staff, see who redeemed each coupon, and remotely revoke all active device sessions.
+- Added **rotating 60-second HMAC-signed member coupon QR** (`TQ1.<payload>.<hmac>`) with live countdown ring and 6-char manual fallback code, plus a browser camera QR scanner (`jsQR` + torch toggle + Bangla permission guidance), two-step preview-before-redeem (member first name only), strict read-before-write confirm transaction, idempotent network retry, distinct Bangla success/failure screens, and Web Audio chime/vibration feedback.
+- Built the **Owner Business Dashboard** with real server KPIs and vs-previous-7-day deltas, clamped conversion funnel, 7-day views bar chart (`recharts`), live 12s polling, date-range report filter, coupon list filter, archive mode after expiry, and one-tap renewal (`/advertise?renew=[token]` prefilled via `/api/sponsorship/renew-info`).
+- Upgraded **Admin Ad Control** (Campaign Requests & Ledger) with live merchant session summaries (active device count, staff count, last scan time), Merchant Mode link in Owner share messages, server-backed scrypt `Reset Owner PIN`, and `Revoke All Sessions` with audit logging. Legacy `/verify-coupon` auto-upgrades into the 12-hour Merchant Mode session after one valid PIN.
+
 ## [1.7.0] (Build 14) — 2026-12-21 · MINOR
 - Fixed `/verify-coupon` Firestore transaction bug (`read-after-write`) by executing all `tx.get` reads (coupon, campaign, sponsor PIN) strictly before any in-memory validation or write, and audited all other `runTransaction` calls across the app (none had read-after-write).
 - Standardized friendly Bangla error messages for coupon verification (`PIN সঠিক নয়`, `এই কুপনটি আগেই ব্যবহার করা হয়েছে`, `কুপনটির মেয়াদ শেষ`, `কুপনটি পাওয়া যায়নি`, system failure fallback); failed PIN attempts never alter or consume coupons.

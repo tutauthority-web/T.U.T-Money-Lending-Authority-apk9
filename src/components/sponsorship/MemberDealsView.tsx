@@ -18,8 +18,10 @@ import {
   Tag,
   Ticket,
   Loader2,
-  ChevronRight
+  ChevronRight,
+  QrCode
 } from 'lucide-react';
+import { CouponQrModal } from './CouponQrModal';
 import type {
   LiveSponsoredCampaign,
   SponsorCategory,
@@ -77,6 +79,7 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
   const [heroIdx, setHeroIdx] = useState(0);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState('');
+  const [qrCoupon, setQrCoupon] = useState<SponsorCouponDoc | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -670,6 +673,17 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
                       </button>
                     </div>
 
+                    {coupon.status === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => setQrCoupon(coupon)}
+                        className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>{isBn ? 'লাইভ QR দেখান (স্ক্যানের জন্য)' : 'Show Live QR'}</span>
+                      </button>
+                    )}
+
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
                       <span>{coupon.discountBadge}</span>
                       <span>
@@ -711,6 +725,12 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
           <ChevronRight className="w-5 h-5 text-amber-300 shrink-0" />
         </div>
       </a>
+      {qrCoupon && (
+        <CouponQrModal
+          coupon={qrCoupon}
+          onClose={() => setQrCoupon(null)}
+        />
+      )}
     </div>
   );
 };

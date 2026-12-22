@@ -68,6 +68,7 @@ export interface SponsorshipApplicationDoc {
     termsClear: boolean;
   };
   approvedCampaignId?: string;
+  renewFromCampaignId?: string;
   reviewedBy?: string;
   reviewedAt?: string;
   createdAt: string;
@@ -91,6 +92,9 @@ export interface SponsorCouponDoc {
   claimedAt: string;
   redeemedAt?: string;
   redeemedBy?: string;
+  redeemedByRole?: 'owner' | 'staff' | 'admin';
+  redeemedByName?: string;
+  redeemedDevice?: string;
 }
 
 export interface SponsorLedgerEntryDoc {
@@ -118,8 +122,9 @@ export interface SponsorLedgerEntryDoc {
 export interface SponsorPinDoc {
   campaignId: string;
   businessName: string;
-  pin: string;
+  pin?: string;
   pinHash: string;
+  pinHashAlgo?: 'scrypt' | 'sha256';
   recordToken?: string;
   createdAt: string;
   updatedAt?: string;
@@ -142,8 +147,13 @@ export interface SponsorRedemptionLogDoc {
   businessName: string;
   offerHeadline?: string;
   discountBadge?: string;
+  memberFirstName?: string;
   redeemedAt: string;
-  redeemedVia: 'sponsor_pin' | 'admin';
+  redeemedVia: 'sponsor_pin' | 'merchant_qr' | 'merchant_manual' | 'admin';
+  verifiedByRole?: 'owner' | 'staff' | 'admin';
+  verifiedByName?: string;
+  verifiedByStaffId?: string;
+  deviceInfo?: string;
   status: 'redeemed';
 }
 
@@ -250,3 +260,188 @@ export interface EffectivePackagePrice {
   remainingFoundingSlots: number;
   durationDays: number;
 }
+
+export type MerchantRole = 'owner' | 'staff';
+
+export interface SponsorStaffDoc {
+  id: string;
+  campaignId: string;
+  name: string;
+  pinHash: string;
+  active: boolean;
+  createdAt: string;
+  createdBy: string;
+  removedAt?: string;
+}
+
+export interface MerchantSessionDoc {
+  id: string;
+  tokenHash: string;
+  campaignId: string;
+  role: MerchantRole;
+  staffId?: string;
+  actorName: string;
+  deviceInfo: string;
+  createdAt: string;
+  expiresAt: string;
+  lastScanAt?: string;
+  active: boolean;
+  revokedAt?: string;
+  revokedBy?: string;
+}
+
+export interface MerchantPinAttemptDoc {
+  key: string;
+  failedCount: number;
+  lockedUntil?: string | null;
+  updatedAt: string;
+}
+
+export interface MerchantPublicInfo {
+  campaignId: string;
+  campaignToken: string;
+  businessName: string;
+  category: string;
+  logoUrl: string;
+  offerHeadline: string;
+  discountBadge: string;
+  startDate: string;
+  endDate: string;
+  status: 'active' | 'paused' | 'completed' | 'expired';
+  isExpired: boolean;
+  isVerified: boolean;
+}
+
+export interface MerchantSessionView {
+  sessionId: string;
+  campaignId: string;
+  role: MerchantRole;
+  actorName: string;
+  deviceInfo: string;
+  expiresAt: string;
+  lastScanAt?: string | null;
+}
+
+export interface MerchantRecentRedemption {
+  id: string;
+  couponCode: string;
+  memberFirstName: string;
+  offerHeadline: string;
+  discountBadge: string;
+  redeemedAt: string;
+  verifiedByName: string;
+  verifiedByRole: 'owner' | 'staff' | 'admin';
+  deviceInfo: string;
+  via: string;
+}
+
+export interface MerchantDeltaStat {
+  current: number;
+  previous: number;
+  deltaPercent: number | null;
+}
+
+export interface MerchantHomeData {
+  campaign: MerchantPublicInfo;
+  session: MerchantSessionView;
+  todayDateKey: string;
+  todayRedeemed: MerchantDeltaStat;
+  todayClaims: MerchantDeltaStat;
+  recentVerifications: MerchantRecentRedemption[];
+  activeCouponsCount: number;
+}
+
+export interface MerchantDashboardData {
+  campaign: MerchantPublicInfo & {
+    packageId: SponsorPackageId;
+    packageName: string;
+    offerTerms: string;
+    imageUrl: string;
+    paidAmount: number;
+    dueAmount: number;
+    expectedAmount: number;
+    receiptNo: string;
+    recordToken?: string;
+    verifyPath: string;
+    merchantPath: string;
+  };
+  daysProgress: {
+    totalDays: number;
+    elapsedDays: number;
+    remainingDays: number;
+    progressPercent: number;
+    isExpired: boolean;
+  };
+  kpis: {
+    views: MerchantDeltaStat;
+    claims: MerchantDeltaStat;
+    redeemed: MerchantDeltaStat;
+  };
+  funnel: {
+    views: number;
+    claims: number;
+    redeemed: number;
+    claimRate: number;
+    visitRate: number;
+    overallRate: number;
+    claimsExceedViews: boolean;
+  };
+  chart7Days: Array<{
+    dateKey: string;
+    labelBn: string;
+    views: number;
+    claims: number;
+    redeemed: number;
+  }>;
+  dailyAverageViews: number;
+  recentRedemptions: MerchantRecentRedemption[];
+  staffList: Array<{
+    id: string;
+    name: string;
+    active: boolean;
+    createdAt: string;
+    redeemedCount: number;
+  }>;
+  activeSessions: Array<{
+    id: string;
+    role: MerchantRole;
+    actorName: string;
+    deviceInfo: string;
+    createdAt: string;
+    expiresAt: string;
+    lastScanAt?: string | null;
+    isCurrent: boolean;
+  }>;
+  coupons: Array<{
+    id: string;
+    code: string;
+    fallbackCode: string;
+    memberFirstName: string;
+    status: SponsorCouponStatus;
+    claimedAt: string;
+    redeemedAt?: string | null;
+    expiryDate: string;
+    verifiedByName?: string;
+    verifiedByRole?: string;
+  }>;
+}
+
+export interface MerchantScanPreview {
+  previewToken: string;
+  couponId: string;
+  code: string;
+  fallbackCode: string;
+  offerHeadline: string;
+  discountBadge: string;
+  memberFirstName: string;
+  expiryDate: string;
+  businessName: string;
+}
+
+export interface AdminMerchantCampaignSummary {
+  campaignId: string;
+  activeSessionCount: number;
+  lastScanAt: string | null;
+  staffCount: number;
+}
+

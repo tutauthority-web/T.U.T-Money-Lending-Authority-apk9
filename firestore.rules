@@ -1004,6 +1004,19 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /sponsor_staff/{staffId} {
+      allow read, list, create, update, delete: if isAdmin();
+    }
+
+    match /merchant_sessions/{sessionHash} {
+      allow read, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /merchant_pin_attempts/{attemptKey} {
+      allow read, list, create, update, delete: if false;
+    }
+
     match /system_controls/{documentId} {
       allow read, list: if true;
       allow create, update: if isAdmin() || (

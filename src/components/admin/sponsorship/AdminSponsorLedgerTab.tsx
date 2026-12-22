@@ -12,8 +12,11 @@ import {
   Loader2,
   ShieldCheck,
   ExternalLink,
+  QrCode,
+  ShieldOff,
   ShieldAlert
 } from 'lucide-react';
+import { auth } from '../../../firebase';
 import type {
   LiveSponsoredCampaign,
   SponsorCouponDoc,
@@ -29,6 +32,7 @@ import {
 } from '../../../services/sponsorshipService';
 import {
   buildCampaignVerifyUrl,
+  buildMerchantUrl,
   buildSponsorOwnerShareMessage,
   buildSponsorRecordShareMessage,
   buildSponsorRecordUrl
@@ -57,6 +61,7 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
   const [pinModal, setPinModal] = useState<SponsorPinDoc | null>(null);
   const [loadingPinId, setLoadingPinId] = useState<string | null>(null);
   const [regenTokenBusy, setRegenTokenBusy] = useState(false);
+  const [revokeSessionsBusy, setRevokeSessionsBusy] = useState(false);
   const [confirmRegenToken, setConfirmRegenToken] = useState(false);
 
   // Manual coupon lookup & redeem
@@ -111,6 +116,39 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
     if (!pinModal) return;
     setLoadingPinId(pinModal.campaignId);
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        const resp = await fetch('/api/sponsorship/admin/reset-owner-pin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            campaignId: pinModal.campaignId,
+            businessName: pinModal.businessName
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data?.success && data?.pin) {
+          setPinModal((prev) => (prev ? { ...prev, pin: String(data.pin) } : null));
+          await logAuditEvent(
+            'SPONSOR_OWNER_PIN_RESET',
+            `Reset Owner PIN (scrypt) for ${pinModal.businessName} (${pinModal.campaignId}) and revoked ${Number(data.revokedSessions || 0)} session(s)`,
+            'warning'
+          );
+          addToast(
+            'PIN Reset',
+            `New Owner PIN issued & ${Number(data.revokedSessions || 0)} device session(s) revoked.`,
+            'success'
+          );
+          return;
+        }
+        if (resp.status >= 400 && resp.status < 500) {
+          throw new Error(data?.message || 'Could not reset PIN.');
+        }
+      }
+
       const fresh = await regenerateSponsorPin(db, pinModal.campaignId, pinModal.businessName);
       setPinModal(fresh);
       await logAuditEvent(
@@ -123,6 +161,44 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
       addToast('Failed', err?.message || 'Could not regenerate PIN.', 'warning');
     } finally {
       setLoadingPinId(null);
+    }
+  };
+
+  const handleRevokeAllSessions = async () => {
+    if (!pinModal || revokeSessionsBusy) return;
+    setRevokeSessionsBusy(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Admin sign-in session missing.');
+      const resp = await fetch('/api/sponsorship/admin/revoke-sessions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          campaignId: pinModal.campaignId,
+          businessName: pinModal.businessName
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.message || 'Could not revoke sessions.');
+      }
+      await logAuditEvent(
+        'SPONSOR_MERCHANT_SESSIONS_REVOKED',
+        `Revoked ${Number(data.revokedSessions || 0)} merchant session(s) for ${pinModal.businessName} (${pinModal.campaignId})`,
+        'warning'
+      );
+      addToast(
+        'Sessions Revoked',
+        `${Number(data.revokedSessions || 0)} active device session(s) logged out.`,
+        'success'
+      );
+    } catch (err: any) {
+      addToast('Revoke Failed', err?.message || 'Could not revoke sessions.', 'warning');
+    } finally {
+      setRevokeSessionsBusy(false);
     }
   };
 
@@ -461,12 +537,14 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
         const linkedLedger = sortedLedger.find((l) => l.campaignId === pinModal.campaignId);
         const recordUrl = pinModal.recordToken ? buildSponsorRecordUrl(pinModal.recordToken) : '';
         const verifyUrl = buildCampaignVerifyUrl(pinModal.campaignId);
+        const merchantUrl = buildMerchantUrl(pinModal.recordToken || pinModal.campaignId);
         const ownerMsg = buildSponsorOwnerShareMessage({
           businessName: pinModal.businessName,
           packageName: linkedLedger?.packageName || 'Sponsorship',
           startDate: linkedLedger?.startDate || '-',
           endDate: linkedLedger?.endDate || '-',
           receiptNo: linkedLedger?.receiptNo,
+          merchantUrl,
           recordUrl: recordUrl || verifyUrl,
           verifyUrl,
           pin: pinModal.pin
@@ -494,6 +572,26 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
               <p className="text-[11px] text-slate-400 text-center">
                 গোপন PIN, কারো সঙ্গে শেয়ার করবেন না। PIN কখনো URL বা রেকর্ড পেজে থাকে না।
               </p>
+
+              {/* Merchant Mode Link */}
+              <div className="rounded-xl bg-[#070D19] border border-amber-500/30 p-3 space-y-1 text-left">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-amber-300 inline-flex items-center gap-1">
+                    <QrCode className="w-3 h-3" /> Merchant Mode Link
+                  </span>
+                  <a
+                    href={merchantUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-amber-300 hover:text-amber-200 font-bold inline-flex items-center gap-1"
+                  >
+                    Open <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="font-mono text-[10.5px] text-slate-300 break-all bg-black/30 rounded-lg px-2 py-1.5 border border-white/5">
+                  {merchantUrl}
+                </div>
+              </div>
 
               {/* Permanent Record Link */}
               <div className="rounded-xl bg-[#070D19] border border-white/10 p-3 space-y-2 text-left">
@@ -574,19 +672,27 @@ export const AdminSponsorLedgerTab: React.FC<AdminSponsorLedgerTabProps> = ({
                 onFeedback={(msg) => addToast('Share', msg, 'success')}
               />
 
-              <div className="flex gap-2 pt-1">
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleRegeneratePin}
                   disabled={loadingPinId === pinModal.campaignId}
                   className="flex-1 py-2 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Regenerate PIN
+                  <RefreshCw className="w-3.5 h-3.5" /> Reset PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRevokeAllSessions}
+                  disabled={revokeSessionsBusy}
+                  className="flex-1 py-2 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldOff className="w-3.5 h-3.5" /> Revoke Sessions
                 </button>
                 <button
                   type="button"
                   onClick={() => setPinModal(null)}
-                  className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                  className="w-full py-2 rounded-xl bg-slate-800 text-white text-xs font-bold cursor-pointer"
                 >
                   Close
                 </button>

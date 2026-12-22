@@ -104,6 +104,7 @@ export interface SubmitSponsorApplicationInput {
   paymentMethod: SponsorPaymentMethod;
   senderNumber: string;
   trxId: string;
+  renewFromCampaignId?: string;
 }
 
 export async function submitSponsorApplication(
@@ -156,6 +157,9 @@ export async function submitSponsorApplication(
     senderNumber,
     trxId,
     status: 'pending',
+    ...(input.renewFromCampaignId?.trim()
+      ? { renewFromCampaignId: input.renewFromCampaignId.trim() }
+      : {}),
     createdAt: new Date().toISOString()
   };
 

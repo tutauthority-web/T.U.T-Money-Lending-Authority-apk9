@@ -9,6 +9,7 @@ import {
   Loader2,
   MousePointerClick,
   Printer,
+  QrCode,
   Receipt,
   ShieldCheck,
   Ticket,
@@ -19,6 +20,7 @@ import type { SponsorPublicRecordResponse } from '../../types/sponsorship';
 import { formatReadableDateTime } from '../../utils/sponsorshipEngine';
 import {
   buildCampaignVerifyUrl,
+  buildMerchantUrl,
   buildSponsorRecordShareMessage
 } from '../../utils/sponsorshipShare';
 import { ShareActionsBar } from './ShareActionsBar';
@@ -223,14 +225,23 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
                     compact
                   />
 
-                  <a
-                    href={buildCampaignVerifyUrl(record.campaignId)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-black inline-flex items-center gap-1.5"
-                  >
-                    <Ticket className="w-3.5 h-3.5" />
-                    <span>কুপন যাচাই পেজ</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={buildMerchantUrl(token)}
+                      className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg shadow-amber-500/15"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Merchant Mode (স্ক্যান ও ড্যাশবোর্ড)</span>
+                    </a>
+                    <a
+                      href={buildCampaignVerifyUrl(record.campaignId)}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-xs font-black inline-flex items-center gap-1.5"
+                    >
+                      <Ticket className="w-3.5 h-3.5" />
+                      <span>কুপন যাচাই পেজ</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
               </div>
             </section>

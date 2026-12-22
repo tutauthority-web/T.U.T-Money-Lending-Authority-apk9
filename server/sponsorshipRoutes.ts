@@ -1,6 +1,7 @@
 import type express from 'express';
 import crypto from 'crypto';
 import { getPromoAdminFirestore } from './firebaseAdmin';
+import { mountMerchantRoutes, verifyPinScrypt } from './merchantRoutes';
 import {
   DEFAULT_SPONSORSHIP_CONFIG,
   computeCouponEffectiveStatus,
@@ -29,6 +30,13 @@ export interface SponsorshipRoutesDeps {
     firestoreDatabaseId?: string;
   };
   checkRateLimit?: (key: string, maxRequests: number, windowMs: number) => boolean;
+  verifyFirebaseIdToken?: (
+    idToken: string
+  ) => Promise<{ localId: string; email?: string; displayName?: string; emailVerified?: boolean } | null>;
+  verifyCallerIsAdmin?: (
+    req: express.Request
+  ) => Promise<{ uid: string; email?: string; name?: string } | null>;
+  signingSecret?: string;
 }
 
 function sha256Hex(input: string): string {
@@ -59,10 +67,22 @@ export function mountSponsorshipRoutes({
   app,
   safeAsync,
   firebaseConfig,
-  checkRateLimit
+  checkRateLimit,
+  verifyFirebaseIdToken,
+  verifyCallerIsAdmin,
+  signingSecret
 }: SponsorshipRoutesDeps): void {
   const getAdminDb = () =>
     getPromoAdminFirestore(firebaseConfig?.projectId, firebaseConfig?.firestoreDatabaseId);
+
+  mountMerchantRoutes({
+    app,
+    safeAsync,
+    getAdminDb,
+    verifyFirebaseIdToken,
+    verifyCallerIsAdmin,
+    signingSecret
+  });
 
   // Public package configuration (non-sensitive pricing/durations/receiving numbers only)
   app.get(
@@ -400,9 +420,14 @@ export function mountSponsorshipRoutes({
           }
 
           const pinData = pinSnap.data() as SponsorPinDoc;
-          const expectedHash = pinData.pinHash || sha256Hex(`${campaignId}:${pinData.pin}`);
-          const providedHash = sha256Hex(`${campaignId}:${pin}`);
-          if (!safeEqualHex(expectedHash, providedHash)) {
+          const pinOk =
+            pinData.pinHash && pinData.pinHash.startsWith('scrypt$')
+              ? verifyPinScrypt(pin, pinData.pinHash)
+              : safeEqualHex(
+                  pinData.pinHash || sha256Hex(`${campaignId}:${pinData.pin || ''}`),
+                  sha256Hex(`${campaignId}:${pin}`)
+                );
+          if (!pinOk) {
             // Failed PIN attempt leaves coupon untouched & Active
             throw new VerifyError(403, 'INVALID_PIN', 'PIN সঠিক নয়');
           }
@@ -465,6 +490,8 @@ export function mountSponsorshipRoutes({
 
           return {
             code: fresh.code,
+            campaignId,
+            merchantToken: pinData.recordToken || campaignId,
             businessName: fresh.businessName || campData.companyName || '',
             offerHeadline: fresh.offerHeadline || campData.specialOffer || '',
             discountBadge: fresh.discountBadge || campData.discountBadge || '',
@@ -476,7 +503,8 @@ export function mountSponsorshipRoutes({
         return res.json({
           success: true,
           message: 'কুপন সফলভাবে যাচাই ও রিডিম হয়েছে!',
-          coupon: result
+          coupon: result,
+          merchantToken: result.merchantToken
         });
       } catch (err: any) {
         if (err instanceof VerifyError) {

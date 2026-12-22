@@ -2495,7 +2495,23 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
     app,
     safeAsync,
     firebaseConfig: FIREBASE_PUBLIC_CONFIG,
-    checkRateLimit: (key, maxRequests) => checkGatewayRateLimit(key, maxRequests)
+    checkRateLimit: (key, maxRequests) => checkGatewayRateLimit(key, maxRequests),
+    verifyFirebaseIdToken,
+    verifyCallerIsAdmin: async (req) => {
+      const authHeader = String(req.headers.authorization || "").trim();
+      const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+      if (!idToken) return null;
+      const tokenUser = await verifyFirebaseIdToken(idToken);
+      if (!tokenUser?.localId) return null;
+      const isAdmin = await verifyCallerIsPushAdmin(tokenUser, idToken);
+      if (!isAdmin) return null;
+      return {
+        uid: tokenUser.localId,
+        email: tokenUser.email || undefined,
+        name: tokenUser.displayName || tokenUser.email || "Admin"
+      };
+    },
+    signingSecret: GATEWAY_SIGNING_SECRET
   });
 
   // Guard unmatched /api/* endpoints from returning SPA HTML

@@ -25,10 +25,19 @@ import {
 } from '../src/utils/sponsorshipEngine';
 import {
   buildCampaignVerifyUrl,
+  buildMerchantUrl,
   buildSponsorOwnerShareMessage,
   buildSponsorRecordShareMessage,
   buildSponsorRecordUrl
 } from '../src/utils/sponsorshipShare';
+import {
+  computeCampaignDaysProgress,
+  computeConversionFunnel,
+  computePercentDelta,
+  extractManualFallbackCode,
+  extractMemberFirstName
+} from '../src/utils/merchantAnalytics';
+import { hashPinScrypt, verifyPinScrypt } from '../server/merchantRoutes';
 
 // 1. Founding vs Regular pricing switch after 10 sponsors
 const cfgFounding = mergeSponsorshipConfig({ ...DEFAULT_SPONSORSHIP_CONFIG, foundingUsedCount: 0 });
@@ -207,4 +216,81 @@ const adminAdsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/adm
 assert.ok(adminAdsSrc.includes('Campaign Requests'));
 assert.ok(adminAdsSrc.includes('logDeletedSponsorRecord'));
 
-console.log('ALL SPONSORSHIP SYSTEM TESTS PASSED (100%)');
+// 13. Merchant analytics math: clamped funnel, percent deltas, manual fallback code, first name privacy
+const funnelClean = computeConversionFunnel(100, 25, 10);
+assert.equal(funnelClean.claimRate, 25);
+assert.equal(funnelClean.visitRate, 40);
+assert.equal(funnelClean.overallRate, 10);
+
+const funnelOver = computeConversionFunnel(10, 25, 50);
+assert.equal(funnelOver.claimRate, 100, 'Funnel claim rate must clamp at 100%');
+assert.equal(funnelOver.visitRate, 100, 'Funnel visit rate must clamp at 100%');
+assert.equal(funnelOver.overallRate, 100, 'Funnel overall rate must clamp at 100%');
+
+const funnelZero = computeConversionFunnel(0, 0, 0);
+assert.equal(funnelZero.claimRate, 0);
+assert.equal(funnelZero.visitRate, 0);
+assert.equal(funnelZero.overallRate, 0);
+
+assert.equal(computePercentDelta(10, 5), 100);
+assert.equal(computePercentDelta(5, 10), -50);
+assert.equal(computePercentDelta(5, 0), 100);
+assert.equal(computePercentDelta(0, 0), null);
+
+assert.equal(extractManualFallbackCode('TUT-BOOK-AB12CD'), 'AB12CD');
+assert.equal(extractManualFallbackCode('short'), 'SHORT');
+assert.equal(extractMemberFirstName('Rahim Uddin Ahmed'), 'Rahim');
+assert.equal(extractMemberFirstName(''), 'সদস্য');
+
+const progress = computeCampaignDaysProgress('2026-12-15', '2026-12-22', '2026-12-18');
+assert.ok(progress.totalDays >= 7);
+assert.ok(progress.remainingDays >= 0);
+assert.ok(progress.progressPercent >= 0 && progress.progressPercent <= 100);
+
+// 14. Merchant scrypt PIN hashing & verification (never plaintext equality)
+const hashedPin = hashPinScrypt('4829');
+assert.ok(hashedPin.startsWith('scrypt$'));
+assert.equal(hashedPin.includes('4829'), false);
+assert.equal(verifyPinScrypt('4829', hashedPin), true);
+assert.equal(verifyPinScrypt('9999', hashedPin), false);
+assert.equal(verifyPinScrypt('4829', 'invalid'), false);
+
+// 15. Merchant Mode URL & Owner share message hygiene (no PIN in URL)
+const merchantUrl = buildMerchantUrl(t1);
+assert.ok(merchantUrl.includes(`/merchant/${t1}`));
+assert.equal(merchantUrl.includes(pin), false);
+const ownerMsgWithMerchant = buildSponsorOwnerShareMessage({
+  businessName: 'Campus Book House',
+  packageName: 'Banner + Popup',
+  startDate: '2026-12-21',
+  endDate: '2026-12-28',
+  merchantUrl,
+  recordUrl,
+  verifyUrl,
+  pin
+});
+assert.ok(ownerMsgWithMerchant.includes(merchantUrl));
+assert.ok(ownerMsgWithMerchant.includes('Merchant Mode'));
+
+// 16. Merchant routes transaction read-before-write & required Bangla QR expired message
+const merchantRoutesSrc = fs.readFileSync(path.join(process.cwd(), 'server/merchantRoutes.ts'), 'utf8');
+const mTxStart = merchantRoutesSrc.indexOf('runTransaction(');
+assert.ok(mTxStart !== -1, 'Missing runTransaction in server/merchantRoutes.ts');
+const mTxBody = merchantRoutesSrc.slice(mTxStart, merchantRoutesSrc.indexOf('});', mTxStart) + 3);
+const mFirstWriteIdx = Math.min(
+  ...[mTxBody.indexOf('tx.update('), mTxBody.indexOf('tx.set('), mTxBody.indexOf('tx.delete(')].filter((n) => n >= 0)
+);
+const mLastReadIdx = mTxBody.lastIndexOf('tx.get(');
+assert.ok(mLastReadIdx >= 0 && mFirstWriteIdx > mLastReadIdx, 'Merchant redeem transaction must execute ALL reads before ANY write!');
+assert.ok(
+  merchantRoutesSrc.includes('এই QR-এর মেয়াদ শেষ, ক্রেতাকে নতুন QR দেখাতে বলুন'),
+  'Missing required Bangla QR expired error message'
+);
+
+// 17. Admin applications tab exposes Reset Owner PIN & Revoke All Sessions controls
+const adminAppsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/admin/sponsorship/AdminSponsorApplicationsTab.tsx'), 'utf8');
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/reset-owner-pin'));
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/revoke-sessions'));
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/merchant-summary'));
+
+console.log('ALL SPONSORSHIP & MERCHANT MODE TESTS PASSED (100%)');

@@ -15,6 +15,10 @@ export function buildCampaignVerifyUrl(campaignId: string): string {
   return `${getAppOrigin()}/verify-coupon?campaign=${encodeURIComponent(campaignId)}`;
 }
 
+export function buildMerchantUrl(campaignTokenOrId: string): string {
+  return `${getAppOrigin()}/merchant/${encodeURIComponent(campaignTokenOrId)}`;
+}
+
 export function buildAdvertiseUrl(): string {
   return `${getAppOrigin()}/advertise`;
 }
@@ -29,6 +33,7 @@ export function buildSponsorOwnerShareMessage(params: {
   startDate: string;
   endDate: string;
   receiptNo?: string;
+  merchantUrl?: string;
   recordUrl: string;
   verifyUrl: string;
   pin: string;
@@ -40,13 +45,16 @@ export function buildSponsorOwnerShareMessage(params: {
     `মেয়াদ: ${params.startDate} থেকে ${params.endDate}`,
     params.receiptNo ? `রসিদ নম্বর: ${params.receiptNo}` : '',
     ``,
+    params.merchantUrl ? `Merchant Mode (একবার PIN দিয়ে স্ক্যান ও ড্যাশবোর্ড):` : '',
+    params.merchantUrl || '',
+    params.merchantUrl ? `` : '',
     `স্থায়ী রেকর্ড ও রসিদ পেজ:`,
     params.recordUrl,
     ``,
-    `কুপন যাচাই লিংক:`,
+    `কুপন যাচাই লিংক (বিকল্প):`,
     params.verifyUrl,
     ``,
-    `গোপন PIN: ${params.pin}`,
+    `গোপন Owner PIN: ${params.pin}`,
     `(গোপন PIN, কারো সঙ্গে শেয়ার করবেন না)`
   ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
   return lines.join('\n');

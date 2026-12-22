@@ -5,10 +5,12 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
+  QrCode,
   Ticket,
   XCircle
 } from 'lucide-react';
 import { formatReadableDateTime } from '../../utils/sponsorshipEngine';
+import { buildMerchantUrl } from '../../utils/sponsorshipShare';
 
 interface VerifiedCouponInfo {
   code: string;
@@ -37,6 +39,7 @@ export const VerifyCouponPage: React.FC = () => {
   const [couponCode, setCouponCode] = useState('');
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
+  const [merchantRedirectUrl, setMerchantRedirectUrl] = useState('');
   const [result, setResult] = useState<{
     ok: boolean;
     message: string;
@@ -87,6 +90,36 @@ export const VerifyCouponPage: React.FC = () => {
           message: data.message || 'কুপন সফলভাবে যাচাই ও রিডিম হয়েছে!',
           coupon: data.coupon
         });
+
+        // Upgrade into a 12-hour Merchant Mode session using the verified PIN (never in URL)
+        const targetToken = String(
+          data?.merchantToken || data?.coupon?.campaignId || campaignId || ''
+        ).trim();
+        if (targetToken && typeof window !== 'undefined') {
+          try {
+            const loginResp = await fetch('/api/merchant/login', {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'tut-merchant'
+              },
+              body: JSON.stringify({
+                campaignToken: targetToken,
+                pin: pin.trim()
+              })
+            });
+            const loginData = await loginResp.json().catch(() => ({}));
+            if (loginResp.ok && loginData?.success && loginData?.redirectPath) {
+              setMerchantRedirectUrl(loginData.redirectPath);
+              window.setTimeout(() => {
+                window.location.href = loginData.redirectPath;
+              }, 1600);
+            }
+          } catch {
+            // Leave fallback success state visible if auto-upgrade fails
+          }
+        }
       } else {
         setResult({
           ok: false,
@@ -166,6 +199,13 @@ export const VerifyCouponPage: React.FC = () => {
                     {campaignInfo.startDate} → {campaignInfo.endDate}
                   </span>
                 </div>
+                <a
+                  href={buildMerchantUrl(campaignInfo.id)}
+                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-amber-300 text-[11px] font-bold"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Merchant Mode খুলুন (PIN একবারই দিন)</span>
+                </a>
               </div>
             </div>
           ) : (
@@ -286,6 +326,21 @@ export const VerifyCouponPage: React.FC = () => {
               {!result.ok && result.expiryDate && (
                 <div className="text-[11px] font-mono text-rose-200/80 pt-1">
                   মেয়াদ শেষের তারিখ: {result.expiryDate}
+                </div>
+              )}
+
+              {result.ok && merchantRedirectUrl && (
+                <div className="pt-2 border-t border-emerald-500/20 space-y-2">
+                  <p className="text-[11px] text-emerald-200">
+                    ১২ ঘণ্টার Merchant Mode সেশন চালু হয়েছে! সরাসরি স্ক্যান মোডে নেওয়া হচ্ছে...
+                  </p>
+                  <a
+                    href={merchantRedirectUrl}
+                    className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>এখনই Merchant Mode খুলুন</span>
+                  </a>
                 </div>
               )}
             </div>

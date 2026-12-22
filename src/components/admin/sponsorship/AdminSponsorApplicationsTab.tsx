@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Firestore } from 'firebase/firestore';
 import {
   CheckCircle2,
@@ -16,9 +16,15 @@ import {
   Share2,
   FileText,
   ShieldAlert,
+  QrCode,
+  Smartphone,
+  Users,
+  ShieldOff,
   X
 } from 'lucide-react';
+import { auth } from '../../../firebase';
 import type {
+  AdminMerchantCampaignSummary,
   LiveSponsoredCampaign,
   SponsorshipApplicationDoc
 } from '../../../types/sponsorship';
@@ -28,10 +34,12 @@ import {
   isCampaignExpiredByDate,
   normalizeBangladeshWhatsapp
 } from '../../../utils/sponsorshipEngine';
+import { formatBanglaTimeAgo } from '../../../utils/merchantAnalytics';
 import {
   buildAdvertiseShareMessage,
   buildAdvertiseUrl,
   buildCampaignVerifyUrl,
+  buildMerchantUrl,
   buildSponsorOwnerShareMessage,
   buildSponsorRecordUrl,
   copyTextSafely
@@ -94,9 +102,33 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
   const [loadingShareAppId, setLoadingShareAppId] = useState<string | null>(null);
   const [shareModal, setShareModal] = useState<SponsorShareModalState | null>(null);
   const [regenPinBusy, setRegenPinBusy] = useState(false);
+  const [revokeSessionsBusy, setRevokeSessionsBusy] = useState(false);
   const [regenTokenBusy, setRegenTokenBusy] = useState(false);
   const [confirmRegenToken, setConfirmRegenToken] = useState(false);
   const [copiedPin, setCopiedPin] = useState(false);
+  const [merchantSummaries, setMerchantSummaries] = useState<
+    Record<string, AdminMerchantCampaignSummary>
+  >({});
+
+  const loadMerchantSummaries = useCallback(async () => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) return;
+      const resp = await fetch('/api/sponsorship/admin/merchant-summary', {
+        headers: { Authorization: `Bearer ${idToken}` }
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.success && data?.summaries) {
+        setMerchantSummaries(data.summaries as Record<string, AdminMerchantCampaignSummary>);
+      }
+    } catch {
+      // Non-blocking enrichment
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMerchantSummaries();
+  }, [loadMerchantSummaries, applications.length]);
 
   const campaignById = useMemo(() => {
     const map = new Map<string, LiveSponsoredCampaign>();
@@ -275,6 +307,40 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
     if (!shareModal || regenPinBusy) return;
     setRegenPinBusy(true);
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        const resp = await fetch('/api/sponsorship/admin/reset-owner-pin', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({
+            campaignId: shareModal.campaignId,
+            businessName: shareModal.businessName
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data?.success && data?.pin) {
+          setShareModal((prev) => (prev ? { ...prev, pin: String(data.pin) } : null));
+          await logAuditEvent(
+            'SPONSOR_OWNER_PIN_RESET',
+            `Reset Owner PIN (scrypt) for ${shareModal.businessName} (${shareModal.campaignId}) and revoked ${Number(data.revokedSessions || 0)} active merchant session(s)`,
+            'warning'
+          );
+          addToast(
+            'Owner PIN Reset',
+            `New PIN issued & ${Number(data.revokedSessions || 0)} active device session(s) revoked.`,
+            'success'
+          );
+          void loadMerchantSummaries();
+          return;
+        }
+        if (resp.status >= 400 && resp.status < 500) {
+          throw new Error(data?.message || 'Could not reset Owner PIN.');
+        }
+      }
+
       const fresh = await regenerateSponsorPin(db, shareModal.campaignId, shareModal.businessName);
       setShareModal((prev) =>
         prev ? { ...prev, pin: fresh.pin, recordToken: fresh.recordToken || prev.recordToken } : null
@@ -289,6 +355,42 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
       addToast('PIN Failed', err?.message || 'Could not regenerate PIN.', 'warning');
     } finally {
       setRegenPinBusy(false);
+    }
+  };
+
+  const handleRevokeAllSessions = async (campaignId: string, businessName: string) => {
+    if (revokeSessionsBusy) return;
+    setRevokeSessionsBusy(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Admin sign-in session missing.');
+      const resp = await fetch('/api/sponsorship/admin/revoke-sessions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ campaignId, businessName })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        throw new Error(data?.message || 'Could not revoke merchant sessions.');
+      }
+      await logAuditEvent(
+        'SPONSOR_MERCHANT_SESSIONS_REVOKED',
+        `Revoked ${Number(data.revokedSessions || 0)} merchant session(s) for ${businessName} (${campaignId})`,
+        'warning'
+      );
+      addToast(
+        'Sessions Revoked',
+        `${Number(data.revokedSessions || 0)} active device session(s) logged out immediately.`,
+        'success'
+      );
+      void loadMerchantSummaries();
+    } catch (err: any) {
+      addToast('Revoke Failed', err?.message || 'Could not revoke sessions.', 'warning');
+    } finally {
+      setRevokeSessionsBusy(false);
     }
   };
 
@@ -335,6 +437,9 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
 
   const shareRecordUrl = shareModal?.recordToken ? buildSponsorRecordUrl(shareModal.recordToken) : '';
   const shareVerifyUrl = shareModal ? buildCampaignVerifyUrl(shareModal.campaignId) : '';
+  const shareMerchantUrl = shareModal
+    ? buildMerchantUrl(shareModal.recordToken || shareModal.campaignId)
+    : '';
   const ownerShareMessage = shareModal
     ? buildSponsorOwnerShareMessage({
         businessName: shareModal.businessName,
@@ -342,6 +447,7 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
         startDate: shareModal.startDate || '-',
         endDate: shareModal.endDate || '-',
         receiptNo: shareModal.receiptNo || undefined,
+        merchantUrl: shareMerchantUrl,
         recordUrl: shareRecordUrl || shareVerifyUrl,
         verifyUrl: shareVerifyUrl,
         pin: shareModal.pin
@@ -509,23 +615,74 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
                 </div>
 
                 {app.status === 'approved' && (
-                  <div className="grid grid-cols-4 gap-2 rounded-xl bg-[#070D19] border border-emerald-500/20 p-2.5 text-center">
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Views</div>
-                      <div className="text-xs font-mono font-black text-white">{views}</div>
+                  <>
+                    <div className="grid grid-cols-4 gap-2 rounded-xl bg-[#070D19] border border-emerald-500/20 p-2.5 text-center">
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Views</div>
+                        <div className="text-xs font-mono font-black text-white">{views}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Clicks</div>
+                        <div className="text-xs font-mono font-black text-sky-300">{clicks}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Claims</div>
+                        <div className="text-xs font-mono font-black text-amber-300">{claims}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 uppercase">Redeemed</div>
+                        <div className="text-xs font-mono font-black text-emerald-300">{redeemed}</div>
+                      </div>
                     </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Clicks</div>
-                      <div className="text-xs font-mono font-black text-sky-300">{clicks}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Claims</div>
-                      <div className="text-xs font-mono font-black text-amber-300">{claims}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500 uppercase">Redeemed</div>
-                      <div className="text-xs font-mono font-black text-emerald-300">{redeemed}</div>
-                    </div>
+
+                    {app.approvedCampaignId && (() => {
+                      const ms = merchantSummaries[app.approvedCampaignId];
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#070D19] border border-amber-500/20 px-3 py-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-3 text-slate-300">
+                            <span className="inline-flex items-center gap-1">
+                              <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                              <strong className="font-mono text-white">
+                                {ms?.activeSessionCount ?? 0}
+                              </strong>{' '}
+                              device
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5 text-amber-400" />
+                              <strong className="font-mono text-white">
+                                {ms?.staffCount ?? 0}
+                              </strong>{' '}
+                              staff
+                            </span>
+                            <span className="text-slate-400">
+                              Last scan:{' '}
+                              <span className="text-slate-200 font-semibold">
+                                {ms?.lastScanAt ? formatBanglaTimeAgo(ms.lastScanAt) : '—'}
+                              </span>
+                            </span>
+                          </div>
+                          {ms && ms.activeSessionCount > 0 && (
+                            <button
+                              type="button"
+                              disabled={revokeSessionsBusy}
+                              onClick={() =>
+                                handleRevokeAllSessions(app.approvedCampaignId!, app.businessName)
+                              }
+                              className="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <ShieldOff className="w-3 h-3" />
+                              <span>Revoke</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+
+                {app.renewFromCampaignId && (
+                  <div className="text-[10.5px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-1">
+                    Renewal of campaign: {app.renewFromCampaignId}
                   </div>
                 )}
 
@@ -747,9 +904,40 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
                   <span>{copiedPin ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400">
-                PIN কখনো URL বা রেকর্ড পেজে থাকে না। নতুন PIN জেনারেট করলে পুরনোটি সাথে সাথে বন্ধ হয়ে যাবে।
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span>PIN কখনো URL বা রেকর্ড পেজে থাকে না। রিসেট করলে সব সেশন বন্ধ হবে।</span>
+                <button
+                  type="button"
+                  disabled={revokeSessionsBusy}
+                  onClick={() =>
+                    handleRevokeAllSessions(shareModal.campaignId, shareModal.businessName)
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldOff className="w-3 h-3" />
+                  <span>Revoke All Sessions</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Merchant Mode Link (12h shift PIN + QR scanner + Owner dashboard) */}
+            <div className="rounded-xl bg-[#070D19] border border-amber-500/30 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-amber-300 inline-flex items-center gap-1.5">
+                  <QrCode className="w-3.5 h-3.5" /> Merchant Mode Link (No PIN in URL)
+                </span>
+                <a
+                  href={shareMerchantUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-amber-300 hover:text-amber-200 font-bold inline-flex items-center gap-1"
+                >
+                  Open <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="font-mono text-[11px] text-slate-300 break-all bg-black/30 rounded-lg px-2.5 py-2 border border-white/5">
+                {shareMerchantUrl}
+              </div>
             </div>
 
             {/* Permanent Record Link */}
