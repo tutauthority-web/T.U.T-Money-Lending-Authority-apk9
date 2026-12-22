@@ -19,11 +19,19 @@ import {
   Ticket,
   Loader2,
   ChevronRight,
-  QrCode
+  QrCode,
+  Store,
+  BarChart3,
+  UserPlus,
+  RefreshCw,
+  AlertTriangle
 } from 'lucide-react';
+import { auth } from '../../firebase';
 import { CouponQrModal } from './CouponQrModal';
 import type {
   LiveSponsoredCampaign,
+  MerchantInviteDoc,
+  MyBusinessSummary,
   SponsorCategory,
   SponsorCouponDoc,
   SponsorshipConfigDoc
@@ -38,6 +46,10 @@ import {
   normalizeSponsorCategory,
   sanitizeExternalUrl
 } from '../../utils/sponsorshipEngine';
+import {
+  focalPointToObjectPosition,
+  resolveCampaignCreatives
+} from '../../utils/creativeEngine';
 import {
   claimSponsorCoupon,
   loadSponsorshipConfig,
@@ -80,6 +92,11 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState('');
   const [qrCoupon, setQrCoupon] = useState<SponsorCouponDoc | null>(null);
+  const [myBusinesses, setMyBusinesses] = useState<MyBusinessSummary[]>([]);
+  const [selectedBizIdx, setSelectedBizIdx] = useState(0);
+  const [pendingInvites, setPendingInvites] = useState<MerchantInviteDoc[]>([]);
+  const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const [cardGalleryIdx, setCardGalleryIdx] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let mounted = true;
@@ -90,6 +107,58 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
       mounted = false;
     };
   }, [db]);
+
+  const loadMyBusinesses = async () => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setMyBusinesses([]);
+        setPendingInvites([]);
+        return;
+      }
+      const resp = await fetch('/api/merchant/my-businesses', {
+        headers: { Authorization: `Bearer ${idToken}` }
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setMyBusinesses(Array.isArray(out.businesses) ? out.businesses : []);
+        setPendingInvites(Array.isArray(out.pendingInvites) ? out.pendingInvites : []);
+      }
+    } catch {
+      // Non-blocking: normal member view stays clean
+    }
+  };
+
+  useEffect(() => {
+    if (!userId) return;
+    void loadMyBusinesses();
+  }, [userId]);
+
+  const handleAcceptInvite = async (invite: MerchantInviteDoc) => {
+    if (acceptingInviteId) return;
+    setAcceptingInviteId(invite.id);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('লগইন সেশন পাওয়া যায়নি।');
+      const resp = await fetch(`/api/merchant/invites/${encodeURIComponent(invite.id)}/accept`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'X-Requested-With': 'tut-merchant'
+        }
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (!resp.ok || !out?.success) {
+        throw new Error(out?.message || 'ইনভাইট গ্রহণ করা যায়নি।');
+      }
+      addToast?.('যুক্ত হয়েছে!', out.message || `${invite.businessName} এ স্টাফ হিসেবে যুক্ত হয়েছেন।`, 'success');
+      await loadMyBusinesses();
+    } catch (err: any) {
+      addToast?.('ব্যর্থ', err?.message || 'ইনভাইট গ্রহণ করা যায়নি।', 'warning');
+    } finally {
+      setAcceptingInviteId(null);
+    }
+  };
 
   // Listen to only this member's claimed coupons
   useEffect(() => {
@@ -292,17 +361,173 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
         </div>
       </div>
 
+      {/* Pending Staff Invite Accept Banner (only shown when Firebase emailVerified === true matches) */}
+      {pendingInvites.length > 0 && (
+        <div className="space-y-2">
+          {pendingInvites.map((inv) => (
+            <div
+              key={inv.id}
+              className="rounded-2xl bg-emerald-500/12 border border-emerald-400/40 p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+                  <UserPlus className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-emerald-200">
+                    স্টাফ ইনভাইট: {inv.businessName}
+                  </div>
+                  <div className="text-[11px] text-emerald-100/80">
+                    আপনাকে কুপন স্ক্যান করার জন্য স্টাফ হিসেবে আমন্ত্রণ জানানো হয়েছে।
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={acceptingInviteId === inv.id}
+                onClick={() => void handleAcceptInvite(inv)}
+                className="px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {acceptingInviteId === inv.id ? 'যুক্ত হচ্ছে...' : 'গ্রহণ করুন'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* "আমার ব্যবসা" Card — STRICTLY hidden if logged-in UID has NO active merchantMembers record */}
+      {myBusinesses.length > 0 && (() => {
+        const activeBiz = myBusinesses[selectedBizIdx % myBusinesses.length] || myBusinesses[0];
+        const isBizOwner = activeBiz.role === 'owner';
+        const bizUrlBase = `/merchant/${encodeURIComponent(activeBiz.campaignToken)}?auth=firebase`;
+        return (
+          <section className="rounded-3xl bg-gradient-to-br from-[#132556] via-[#0C1736] to-[#081026] border border-amber-400/40 p-4 sm:p-5 space-y-3.5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-black text-amber-300">
+                <Store className="w-4 h-4" />
+                <span>আমার ব্যবসা</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                    activeBiz.isExpired
+                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      : activeBiz.status === 'live'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  }`}
+                >
+                  {activeBiz.isExpired ? 'মেয়াদ শেষ' : activeBiz.status === 'live' ? 'LIVE' : 'বিরতি'}
+                </span>
+              </div>
+
+              {myBusinesses.length > 1 && (
+                <select
+                  value={selectedBizIdx % myBusinesses.length}
+                  onChange={(e) => setSelectedBizIdx(Number(e.target.value))}
+                  className="rounded-lg bg-slate-950/90 border border-amber-400/35 px-2.5 py-1 text-[11px] font-bold text-white"
+                >
+                  {myBusinesses.map((b, i) => (
+                    <option key={b.campaignId} value={i}>
+                      {b.businessName} ({b.role === 'owner' ? 'Owner' : 'Staff'})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3 min-w-0">
+                {activeBiz.logoImage ? (
+                  <img
+                    src={activeBiz.logoImage}
+                    alt={activeBiz.businessName}
+                    className="w-12 h-12 rounded-xl object-cover aspect-square bg-slate-950 border border-white/15 shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-xl bg-amber-400/20 border border-amber-400/35 flex items-center justify-center text-lg font-black text-amber-300 shrink-0">
+                    {activeBiz.businessName.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-base font-black text-white truncate">
+                    {activeBiz.businessName}
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    ভূমিকা: {isBizOwner ? 'মালিক (Owner)' : 'স্টাফ (Scan Only)'}
+                    {activeBiz.endDate ? ` · মেয়াদ: ${activeBiz.endDate}` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {isBizOwner && (
+                  <div className="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-1.5 text-center">
+                    <div className="text-[10px] text-slate-400">আজকের ক্লেইম</div>
+                    <div className="text-base font-mono font-black text-amber-300">
+                      {activeBiz.todayClaims ?? 0}
+                    </div>
+                  </div>
+                )}
+                <div className="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-1.5 text-center">
+                  <div className="text-[10px] text-slate-400">আজকের রিডিম</div>
+                  <div className="text-base font-mono font-black text-emerald-300">
+                    {activeBiz.todayRedeemed ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {activeBiz.isExpired && isBizOwner && (
+              <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+                <span className="inline-flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  ক্যাম্পেইনের মেয়াদ শেষ হয়েছে
+                </span>
+                <a
+                  href={`/advertise?renew=${encodeURIComponent(activeBiz.campaignToken)}`}
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>এখনই নবায়ন করুন</span>
+                </a>
+              </div>
+            )}
+
+            <div className={`grid gap-2.5 ${isBizOwner ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {isBizOwner && (
+                <a
+                  href={bizUrlBase}
+                  className="py-2.5 px-3 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-amber-400/35 text-amber-300 text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Merchant Dashboard</span>
+                </a>
+              )}
+              <a
+                href={`${bizUrlBase}&scan=1`}
+                className="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>কুপন স্ক্যান করুন</span>
+              </a>
+            </div>
+          </section>
+        );
+      })()}
+
       {viewMode === 'deals' ? (
         <>
           {/* One Rotating Sponsored Hero Banner */}
-          {activeBanner && (
+          {activeBanner && (() => {
+            const heroCreatives = resolveCampaignCreatives(activeBanner);
+            return (
             <div className="rounded-3xl bg-gradient-to-br from-[#12224E] via-[#0B1533] to-[#081026] border border-amber-500/35 overflow-hidden shadow-xl">
-              {activeBanner.imageUrl && (
-                <div className="w-full max-h-52 overflow-hidden bg-slate-950/60">
+              {heroCreatives.bannerImage && (
+                <div className="w-full aspect-[16/9] max-h-60 overflow-hidden bg-slate-950/60">
                   <img
-                    src={activeBanner.imageUrl}
+                    src={heroCreatives.bannerImage}
                     alt={activeBanner.companyName}
-                    className="w-full h-44 sm:h-52 object-cover"
+                    className="w-full h-full object-cover"
+                    style={{ objectPosition: focalPointToObjectPosition(heroCreatives.imageFocalPoints.banner) }}
                     referrerPolicy="no-referrer"
                   />
                 </div>
@@ -310,11 +535,12 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
               <div className="p-5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    {activeBanner.logoUrl ? (
+                    {heroCreatives.logoImage ? (
                       <img
-                        src={activeBanner.logoUrl}
+                        src={heroCreatives.logoImage}
                         alt={activeBanner.companyName}
-                        className="w-11 h-11 rounded-xl object-cover bg-slate-950 border border-white/10 shrink-0"
+                        className="w-11 h-11 rounded-xl object-cover aspect-square bg-slate-950 border border-white/10 shrink-0"
+                        style={{ objectPosition: focalPointToObjectPosition(heroCreatives.imageFocalPoints.logo) }}
                         referrerPolicy="no-referrer"
                       />
                     ) : (
@@ -397,7 +623,8 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* Category Filter Chips */}
           {liveCampaigns.length > 0 && (
@@ -425,19 +652,56 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
               {filteredCampaigns.map((camp) => {
                 const claimed = claimedByCampaignId.get(camp.id);
                 const safeUrl = sanitizeExternalUrl(camp.targetUrl);
+                const creatives = resolveCampaignCreatives(camp);
+                const slides = [
+                  ...(creatives.bannerImage ? [creatives.bannerImage] : []),
+                  ...creatives.galleryImages
+                ];
+                const curSlideIdx = (cardGalleryIdx[camp.id] || 0) % Math.max(1, slides.length);
                 return (
                   <article
                     key={camp.id}
-                    className="rounded-2xl bg-[#0B1430] border border-white/10 p-4 flex flex-col justify-between gap-3.5 hover:border-amber-500/35 transition-colors"
+                    className="rounded-2xl bg-[#0B1430] border border-white/10 overflow-hidden flex flex-col justify-between hover:border-amber-500/35 transition-colors"
                   >
+                    {slides.length > 0 && (
+                      <div className="relative aspect-[16/9] w-full bg-slate-950 overflow-hidden border-b border-white/10">
+                        <img
+                          src={slides[curSlideIdx]}
+                          alt={camp.companyName}
+                          className="w-full h-full object-cover"
+                          style={{ objectPosition: focalPointToObjectPosition(creatives.imageFocalPoints.banner) }}
+                          referrerPolicy="no-referrer"
+                        />
+                        {slides.length > 1 && (
+                          <div className="absolute bottom-2 inset-x-0 flex justify-center gap-1.5">
+                            {slides.map((_, sIdx) => (
+                              <button
+                                key={sIdx}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCardGalleryIdx((prev) => ({ ...prev, [camp.id]: sIdx }));
+                                }}
+                                aria-label={`Slide ${sIdx + 1}`}
+                                className={`h-1.5 rounded-full cursor-pointer transition-all ${
+                                  sIdx === curSlideIdx ? 'w-4 bg-amber-400' : 'w-1.5 bg-white/55'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="p-4 flex flex-col justify-between flex-1 gap-3.5">
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          {camp.logoUrl ? (
+                          {creatives.logoImage ? (
                             <img
-                              src={camp.logoUrl}
+                              src={creatives.logoImage}
                               alt={camp.companyName}
-                              className="w-10 h-10 rounded-xl object-cover bg-slate-950 border border-white/10 shrink-0"
+                              className="w-10 h-10 rounded-xl object-cover aspect-square bg-slate-950 border border-white/10 shrink-0"
+                              style={{ objectPosition: focalPointToObjectPosition(creatives.imageFocalPoints.logo) }}
                               referrerPolicy="no-referrer"
                             />
                           ) : (
@@ -527,6 +791,7 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
                           <span>{isBn ? 'কুপন ক্লেইম করুন' : 'Claim Coupon'}</span>
                         </button>
                       )}
+                    </div>
                     </div>
                   </article>
                 );

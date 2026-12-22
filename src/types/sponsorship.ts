@@ -50,7 +50,15 @@ export interface SponsorshipApplicationDoc {
   discountBadge: string;
   logoUrl: string;
   imageUrl?: string;
+  bannerImage?: string;
+  popupImage?: string;
+  logoImage?: string;
+  galleryImages?: string[];
+  videoUrl?: string;
+  imageFocalPoints?: CreativeFocalPoints;
   targetUrl?: string;
+  applicantUid?: string;
+  applicantEmail?: string;
   packageId: SponsorPackageId;
   packageName: string;
   durationDays: number;
@@ -235,6 +243,13 @@ export interface LiveSponsoredCampaign {
   endDate: string;
   logoUrl?: string;
   imageUrl?: string;
+  bannerImage?: string;
+  popupImage?: string;
+  logoImage?: string;
+  galleryImages?: string[];
+  videoUrl?: string;
+  imageFocalPoints?: CreativeFocalPoints;
+  hasPendingCreativeChange?: boolean;
   targetUrl?: string;
   placement?: 'all' | 'entrance_popup' | 'deals_hero' | 'featured_carousel' | 'partner_grid';
   targetAudience?: 'all' | 'standard' | 'bronze' | 'silver' | 'gold' | 'active_borrowers' | 'depositors';
@@ -445,3 +460,92 @@ export interface AdminMerchantCampaignSummary {
   staffCount: number;
 }
 
+export interface CreativeFocalPoint {
+  x: number; // 0-100 percent
+  y: number; // 0-100 percent
+}
+
+export interface CreativeFocalPoints {
+  banner?: CreativeFocalPoint;
+  popup?: CreativeFocalPoint;
+  logo?: CreativeFocalPoint;
+}
+
+export interface CampaignCreativesBundle {
+  bannerImage: string;
+  popupImage: string;
+  logoImage: string;
+  galleryImages: string[];
+  videoUrl: string;
+  imageFocalPoints: CreativeFocalPoints;
+}
+
+export type MerchantMemberStatus = 'active' | 'revoked';
+
+export interface MerchantMemberDoc {
+  id: string;
+  campaignId: string;
+  businessId: string;
+  uid: string;
+  role: MerchantRole;
+  status: MerchantMemberStatus;
+  invitedEmail?: string;
+  memberEmail?: string;
+  memberName?: string;
+  linkedAt: string;
+  linkedBy: string;
+  revokedAt?: string;
+  revokedBy?: string;
+}
+
+export interface MerchantInviteDoc {
+  id: string;
+  campaignId: string;
+  businessName: string;
+  invitedEmail: string;
+  role: 'staff';
+  status: 'pending' | 'accepted' | 'revoked';
+  createdByUid: string;
+  createdAt: string;
+  acceptedByUid?: string;
+  acceptedAt?: string;
+  revokedAt?: string;
+}
+
+export interface CreativeChangeRequestDoc {
+  id: string;
+  campaignId: string;
+  businessName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  submittedByUid: string;
+  submittedByRole: MerchantRole;
+  submittedAt: string;
+  beforeCreatives: CampaignCreativesBundle;
+  afterCreatives: CampaignCreativesBundle;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  rejectionReason?: string;
+}
+
+export interface PopupSeenStateDoc {
+  userId: string;
+  campaignId: string;
+  lastShownDateKey: string;
+  dismissedDateKey?: string | null;
+  permanentlyHidden: boolean;
+  permanentReason?: 'claimed' | null;
+  updatedAt: string;
+}
+
+export interface MyBusinessSummary {
+  campaignId: string;
+  campaignToken: string;
+  businessName: string;
+  logoImage: string;
+  role: MerchantRole;
+  status: 'live' | 'paused' | 'expired';
+  isExpired: boolean;
+  endDate: string;
+  todayClaims?: number; // undefined/omitted for staff
+  todayRedeemed: number;
+}

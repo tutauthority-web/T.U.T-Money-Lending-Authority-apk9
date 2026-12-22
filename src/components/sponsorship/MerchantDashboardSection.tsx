@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart,
   Bar,
@@ -16,7 +16,11 @@ import {
   Clock,
   Eye,
   ExternalLink,
+  Image as ImageIcon,
   Laptop,
+  Link2,
+  Loader2,
+  Mail,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -25,7 +29,13 @@ import {
   UserPlus,
   Users
 } from 'lucide-react';
-import type { MerchantDashboardData } from '../../types/sponsorship';
+import type {
+  CampaignCreativesBundle,
+  CreativeChangeRequestDoc,
+  MerchantDashboardData,
+  MerchantInviteDoc,
+  MerchantMemberDoc
+} from '../../types/sponsorship';
 import { formatBanglaTimeAgo } from '../../utils/merchantAnalytics';
 import { formatReadableDateTime } from '../../utils/sponsorshipEngine';
 import {
@@ -35,6 +45,7 @@ import {
   buildSponsorRecordUrl
 } from '../../utils/sponsorshipShare';
 import { ShareActionsBar } from './ShareActionsBar';
+import { CreativeManager } from './CreativeManager';
 
 interface DeltaPillProps {
   delta: number | null;
@@ -59,18 +70,20 @@ const DeltaPill: React.FC<DeltaPillProps> = ({ delta, label }) => {
 
 interface OwnerDashboardProps {
   data: MerchantDashboardData;
-  section: 'coupons' | 'report' | 'history' | 'profile';
+  section: 'coupons' | 'report' | 'history' | 'creatives' | 'profile';
   onRefresh: (dateFrom?: string, dateTo?: string) => Promise<void>;
   onOpenScan: () => void;
   onLock: () => Promise<void>;
   notify: (msg: string) => void;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
 }
 
 export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
   data,
   section,
   onRefresh,
-  notify
+  notify,
+  getAuthHeaders
 }) => {
   const [couponFilter, setCouponFilter] = useState<'all' | 'active' | 'used' | 'expired'>('all');
   const [dateFrom, setDateFrom] = useState('');
@@ -83,6 +96,90 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
   const [staffBusy, setStaffBusy] = useState(false);
   const [staffMsg, setStaffMsg] = useState('');
   const [revoking, setRevoking] = useState(false);
+
+  // Email staff invites & linked Firebase accounts state
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState('');
+  const [invites, setInvites] = useState<MerchantInviteDoc[]>([]);
+  const [linkedMembers, setLinkedMembers] = useState<MerchantMemberDoc[]>([]);
+  const [revokingMemberId, setRevokingMemberId] = useState('');
+
+  // Creatives Manager state
+  const [creativesLoading, setCreativesLoading] = useState(false);
+  const [creativesSaving, setCreativesSaving] = useState(false);
+  const [creativesIsLive, setCreativesIsLive] = useState(false);
+  const [creativesBundle, setCreativesBundle] = useState<CampaignCreativesBundle>({
+    bannerImage: '',
+    popupImage: '',
+    logoImage: '',
+    galleryImages: [],
+    videoUrl: '',
+    imageFocalPoints: { banner: { x: 50, y: 50 }, popup: { x: 50, y: 50 }, logo: { x: 50, y: 50 } }
+  });
+  const [pendingCreativeReq, setPendingCreativeReq] = useState<CreativeChangeRequestDoc | null>(null);
+  const [lastReviewedCreativeReq, setLastReviewedCreativeReq] = useState<CreativeChangeRequestDoc | null>(null);
+  const [creativeMeta, setCreativeMeta] = useState({
+    businessName: data.campaign.businessName,
+    category: 'Others',
+    offerHeadline: '',
+    offerTerms: '',
+    discountBadge: 'OFFER',
+    endDate: data.campaign.endDate
+  });
+  const [creativeFeedback, setCreativeFeedback] = useState('');
+
+  const buildHeaders = useCallback(
+    async (withJson = false): Promise<Record<string, string>> => {
+      const extra = getAuthHeaders ? await getAuthHeaders() : {};
+      return {
+        ...(withJson ? { 'Content-Type': 'application/json' } : {}),
+        'X-Requested-With': 'tut-merchant',
+        ...extra
+      };
+    },
+    [getAuthHeaders]
+  );
+
+  const loadInvitesAndMembers = useCallback(async () => {
+    try {
+      const headers = await buildHeaders(false);
+      const resp = await fetch('/api/merchant/invites', { credentials: 'include', headers });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setInvites(Array.isArray(out.invites) ? out.invites : []);
+        setLinkedMembers(Array.isArray(out.members) ? out.members : []);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, [buildHeaders]);
+
+  const loadCreatives = useCallback(async () => {
+    setCreativesLoading(true);
+    setCreativeFeedback('');
+    try {
+      const headers = await buildHeaders(false);
+      const resp = await fetch('/api/merchant/creatives', { credentials: 'include', headers });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setCreativesIsLive(Boolean(out.isLive));
+        if (out.creatives) setCreativesBundle(out.creatives as CampaignCreativesBundle);
+        setPendingCreativeReq(out.pendingRequest || null);
+        setLastReviewedCreativeReq(out.lastReviewedRequest || null);
+        if (out.campaignMeta) setCreativeMeta(out.campaignMeta);
+      }
+    } catch {
+      setCreativeFeedback('ক্রিয়েটিভ লোড করা যায়নি।');
+    } finally {
+      setCreativesLoading(false);
+    }
+  }, [buildHeaders]);
+
+  useEffect(() => {
+    if (section === 'profile') void loadInvitesAndMembers();
+    if (section === 'creatives') void loadCreatives();
+  }, [section, loadInvitesAndMembers, loadCreatives]);
 
   const filteredCoupons = useMemo(() => {
     if (couponFilter === 'all') return data.coupons;
@@ -110,13 +207,11 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
     setStaffMsg('');
     setStaffBusy(true);
     try {
+      const headers = await buildHeaders(true);
       const resp = await fetch('/api/merchant/staff', {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'tut-merchant'
-        },
+        headers,
         body: JSON.stringify({ name: staffName.trim(), pin: staffPin.trim() })
       });
       const out = await resp.json().catch(() => ({}));
@@ -139,10 +234,11 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
   const handleRemoveStaff = async (staffId: string) => {
     setStaffBusy(true);
     try {
+      const headers = await buildHeaders(false);
       const resp = await fetch(`/api/merchant/staff/${encodeURIComponent(staffId)}`, {
         method: 'DELETE',
         credentials: 'include',
-        headers: { 'X-Requested-With': 'tut-merchant' }
+        headers
       });
       const out = await resp.json().catch(() => ({}));
       if (resp.ok && out?.success) {
@@ -159,13 +255,11 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
   const handleRevokeAll = async (keepCurrent: boolean) => {
     setRevoking(true);
     try {
+      const headers = await buildHeaders(true);
       const resp = await fetch('/api/merchant/revoke-sessions', {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'tut-merchant'
-        },
+        headers,
         body: JSON.stringify({ keepCurrent })
       });
       const out = await resp.json().catch(() => ({}));
@@ -181,6 +275,83 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
       }
     } finally {
       setRevoking(false);
+    }
+  };
+
+  const handleSendEmailInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim() || inviteBusy) return;
+    setInviteBusy(true);
+    setInviteMsg('');
+    try {
+      const headers = await buildHeaders(true);
+      const resp = await fetch('/api/merchant/invites', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ email: inviteEmail.trim() })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setInviteEmail('');
+        setInviteMsg(out.message || 'ইনভাইট পাঠানো হয়েছে।');
+        notify(out.message || 'ইনভাইট পাঠানো হয়েছে।');
+        await loadInvitesAndMembers();
+      } else {
+        setInviteMsg(out?.message || 'ইনভাইট পাঠানো যায়নি।');
+      }
+    } catch {
+      setInviteMsg('নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleRevokeLinkedMember = async (memberId: string) => {
+    setRevokingMemberId(memberId);
+    try {
+      const headers = await buildHeaders(true);
+      const resp = await fetch(`/api/merchant/members/${encodeURIComponent(memberId)}/revoke`, {
+        method: 'POST',
+        credentials: 'include',
+        headers
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        notify(out.message || 'অ্যাক্সেস সাথে সাথে বাতিল হয়েছে।');
+        await loadInvitesAndMembers();
+      } else {
+        notify(out?.message || 'বাতিল করা যায়নি।');
+      }
+    } finally {
+      setRevokingMemberId('');
+    }
+  };
+
+  const handleSaveCreatives = async () => {
+    if (creativesSaving) return;
+    setCreativesSaving(true);
+    setCreativeFeedback('');
+    try {
+      const headers = await buildHeaders(true);
+      const resp = await fetch('/api/merchant/creatives', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ creatives: creativesBundle })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setCreativeFeedback(out.message || 'সংরক্ষণ হয়েছে।');
+        notify(out.message || 'সংরক্ষণ হয়েছে।');
+        await loadCreatives();
+      } else {
+        setCreativeFeedback(out?.message || 'সংরক্ষণ করা যায়নি।');
+      }
+    } catch {
+      setCreativeFeedback('নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।');
+    } finally {
+      setCreativesSaving(false);
     }
   };
 
@@ -330,6 +501,92 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
     );
   }
 
+  // CREATIVES TAB (Owner only — live edits go to admin approval queue!)
+  if (section === 'creatives') {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-black text-white flex items-center gap-2">
+            <ImageIcon className="w-4 h-4 text-amber-400" />
+            <span>ক্রিয়েটিভ ম্যানেজার</span>
+          </h2>
+          {creativesIsLive ? (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-[10.5px] font-bold text-amber-300">
+              লাইভ ক্যাম্পেইন — অনুমোদন সাপেক্ষে আপডেট
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-[10.5px] font-bold text-emerald-300">
+              সরাসরি সংরক্ষণ হবে
+            </span>
+          )}
+        </div>
+
+        {pendingCreativeReq && (
+          <div className="rounded-2xl bg-amber-500/15 border border-amber-400/40 p-3.5 text-xs text-amber-100 flex items-start gap-2.5">
+            <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-black text-amber-300">আপনার নতুন ছবির পরিবর্তন অ্যাডমিন অনুমোদনের অপেক্ষায় আছে</div>
+              <p className="text-[11px] text-amber-100/80 mt-0.5">
+                অনুমোদন না হওয়া পর্যন্ত পুরনো ছবিই সদস্যদের কাছে লাইভ দেখানো হচ্ছে।
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!pendingCreativeReq && lastReviewedCreativeReq?.status === 'rejected' && (
+          <div className="rounded-2xl bg-rose-500/15 border border-rose-500/40 p-3.5 text-xs text-rose-100 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-black text-rose-300">আগের ছবির পরিবর্তনটি অনুমোদিত হয়নি</div>
+              <p className="text-[11px] text-rose-100/85 mt-0.5">
+                কারণ: {lastReviewedCreativeReq.rejectionReason || 'উল্লেখ করা হয়নি'}। পুরনো ছবি চালু আছে।
+              </p>
+            </div>
+          </div>
+        )}
+
+        {creativesLoading ? (
+          <div className="rounded-2xl bg-[#0B1430] border border-white/10 p-10 text-center space-y-2">
+            <Loader2 className="w-6 h-6 animate-spin text-amber-400 mx-auto" />
+            <div className="text-xs text-slate-400">ক্রিয়েটিভ লোড হচ্ছে...</div>
+          </div>
+        ) : (
+          <div className="rounded-3xl bg-[#0B1430] border border-white/10 p-4 space-y-4">
+            <CreativeManager
+              value={creativesBundle}
+              onChange={setCreativesBundle}
+              previewMeta={creativeMeta}
+              compact
+            />
+
+            {creativeFeedback && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-200">
+                {creativeFeedback}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={creativesSaving}
+              onClick={() => void handleSaveCreatives()}
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-sm disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+            >
+              {creativesSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> সংরক্ষণ হচ্ছে...
+                </>
+              ) : creativesIsLive ? (
+                'অনুমোদনের জন্য পাঠান'
+              ) : (
+                'ক্রিয়েটিভ সংরক্ষণ করুন'
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // PROFILE & STAFF SETTINGS TAB (Owner only)
   if (section === 'profile') {
     const ownerShareMsg = buildSponsorOwnerShareMessage({
@@ -447,6 +704,104 @@ export const MerchantOwnerSections: React.FC<OwnerDashboardProps> = ({
               ))}
             </div>
           )}
+        </section>
+
+        {/* Email Staff Invite & Linked Google Accounts */}
+        <section className="rounded-3xl bg-[#0B1430] border border-white/10 p-4 space-y-4">
+          <div className="flex items-center gap-2 text-sm font-black text-white">
+            <Link2 className="w-4 h-4 text-amber-400" />
+            <span>যুক্ত অ্যাকাউন্ট ও ইমেইল ইনভাইট</span>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            স্টাফের Google ইমেইল দিয়ে ইনভাইট পাঠান। সে ভেরিফাইড ইমেইলে লগইন করলে Deals পেজে ইনভাইট গ্রহণ করে PIN ছাড়াই স্ক্যান করতে পারবে।
+          </p>
+
+          <form onSubmit={handleSendEmailInvite} className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="staff@gmail.com"
+                className="w-full rounded-xl bg-slate-950 border border-white/15 pl-8 pr-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={inviteBusy || !inviteEmail.includes('@')}
+              className="rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-4 py-2.5 cursor-pointer disabled:opacity-45 shrink-0"
+            >
+              {inviteBusy ? 'পাঠানো হচ্ছে...' : 'ইনভাইট পাঠান'}
+            </button>
+          </form>
+          {inviteMsg && <div className="text-xs text-amber-300">{inviteMsg}</div>}
+
+          {/* Pending invites */}
+          {invites.filter((i) => i.status === 'pending').length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-400">অপেক্ষমাণ ইনভাইট</div>
+              {invites
+                .filter((i) => i.status === 'pending')
+                .map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-mono text-amber-200 truncate">{inv.invitedEmail}</span>
+                    <span className="text-[10px] font-bold text-amber-300 shrink-0">পেন্ডিং স্টাফ</span>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {/* Active linked accounts */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold text-slate-400">
+              সক্রিয় যুক্ত অ্যাকাউন্ট ({linkedMembers.length})
+            </div>
+            {linkedMembers.length === 0 ? (
+              <div className="text-xs text-slate-500 text-center py-1">
+                এখনো কোনো Google অ্যাকাউন্ট যুক্ত করা হয়নি।
+              </div>
+            ) : (
+              linkedMembers.map((m) => (
+                <div
+                  key={m.id}
+                  className="rounded-xl bg-slate-950/70 border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-white flex items-center gap-1.5">
+                      <span className="truncate">{m.memberName || m.memberEmail || 'Account'}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase ${
+                          m.role === 'owner'
+                            ? 'bg-amber-400/20 text-amber-300'
+                            : 'bg-sky-500/20 text-sky-300'
+                        }`}
+                      >
+                        {m.role === 'owner' ? 'মালিক' : 'স্টাফ'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate">
+                      {m.memberEmail || m.uid}
+                    </div>
+                  </div>
+                  {m.role !== 'owner' && (
+                    <button
+                      type="button"
+                      disabled={revokingMemberId === m.id}
+                      onClick={() => void handleRevokeLinkedMember(m.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      {revokingMemberId === m.id ? '...' : 'বাতিল'}
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
         </section>
 
         {/* Active Devices / Lost Phone Revoke */}

@@ -79,16 +79,29 @@ import { reportMemberAppVersionIfNeeded } from './utils/memberVersionTracker';
 import { useAppPreferences } from './contexts/AppPreferencesContext';
 import { AppSettingsPage } from './components/AppSettingsPage';
 import {
+  buildMemberCouponDocId,
   getDhakaDateKey,
   isCampaignLiveNow,
   isPopupEligibleCampaign,
   shouldShowEntrancePopupNow
 } from './utils/sponsorshipEngine';
 import {
+  buildPopupSeenDocId,
+  focalPointToObjectPosition,
+  resolveCampaignCreatives,
+  shouldShowPopupForCampaignState
+} from './utils/creativeEngine';
+import {
+  claimSponsorCoupon,
   recordHonestCampaignClick,
   recordHonestDailyImpression
 } from './services/sponsorshipService';
-import type { SponsorPackageId, SponsorPaymentStatus } from './types/sponsorship';
+import type {
+  CreativeFocalPoints,
+  PopupSeenStateDoc,
+  SponsorPackageId,
+  SponsorPaymentStatus
+} from './types/sponsorship';
 
 const CARD_PAYMENT_SYSTEM_ENABLED = false;
 import {
@@ -947,6 +960,12 @@ export interface SponsorshipCampaign {
   endDate: string;
   logoUrl?: string;
   imageUrl?: string;
+  bannerImage?: string;
+  popupImage?: string;
+  logoImage?: string;
+  galleryImages?: string[];
+  imageFocalPoints?: CreativeFocalPoints;
+  hasPendingCreativeChange?: boolean;
   videoUrl?: string;
   targetUrl?: string;
   specialOffer?: string;
@@ -4624,9 +4643,26 @@ export default function App() {
 
   // Entrance Dashboard Advertisement Popup — STRICT rules:
   // 1) Only Banner + Popup package (or explicit entrance_popup placement)
-  // 2) Maximum once per Dhaka calendar day per member (min 24h cooldown)
-  // 3) Never shown during payment/checkout flows
-  // 4) Respects entrancePopupEnabled toggle & records honest daily impression once
+  // 2) Maximum once per member per campaign per Dhaka day (server-side popup_seen_state)
+  // 3) Dismissing hides for that Dhaka day; claiming hides PERMANENTLY for that campaign
+  // 4) Never shown during payment/checkout flows
+  const postPopupState = useCallback(async (campaignId: string, action: 'shown' | 'dismissed' | 'claimed') => {
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) return;
+      await fetch('/api/sponsorship/popup-state', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ campaignId, action })
+      });
+    } catch {
+      // Non-blocking fallback handled locally
+    }
+  }, []);
+
   useEffect(() => {
     if (!profile || profile.status !== 'approved' || hasAdBeenShown || activeSponsorships.length === 0) return;
 
@@ -4641,7 +4677,7 @@ export default function App() {
       lastTsMs = Number(localStorage.getItem(lastTsStorageKey) || '0');
     } catch {}
 
-    const canShow = shouldShowEntrancePopupNow({
+    const baseCanShow = shouldShowEntrancePopupNow({
       enabled: adSettings.entrancePopupEnabled,
       isPaymentOrCheckoutOpen: Boolean(activeTransactionView || tutCheckoutRequest),
       lastShownDateKey: lastDateKey,
@@ -4649,42 +4685,75 @@ export default function App() {
       cooldownHours: adSettings.globalCooldownHours ?? 24,
       todayDateKey: todayKey
     });
-    if (!canShow) return;
+    if (!baseCanShow) return;
 
     const memberTier = (profile.subscriptionTier || 'standard').toLowerCase();
     const hasDebt = (profile.remainingDebt || 0) > 0;
     const hasDeposit = (profile.totalDeposit || 0) > 0;
 
-    const eligibleList = activeSponsorships.filter(s => {
-      if (!isPopupEligibleCampaign(s, todayKey)) return false;
-
-      const audience = s.targetAudience || 'all';
-      if (audience === 'all') return true;
-      if (audience === 'active_borrowers') return hasDebt;
-      if (audience === 'depositors') return hasDeposit;
-      return audience === memberTier;
-    });
-
-    if (eligibleList.length > 0) {
-      const sorted = [...eligibleList].sort((a, b) => {
+    const eligibleList = activeSponsorships
+      .filter(s => {
+        if (!isPopupEligibleCampaign(s, todayKey)) return false;
+        const audience = s.targetAudience || 'all';
+        if (audience === 'all') return true;
+        if (audience === 'active_borrowers') return hasDebt;
+        if (audience === 'depositors') return hasDeposit;
+        return audience === memberTier;
+      })
+      .sort((a, b) => {
         if (Boolean(b.isPinned) !== Boolean(a.isPinned)) return b.isPinned ? 1 : -1;
         return (b.priority || 0) - (a.priority || 0);
       });
-      const chosenCampaign = sorted[0];
-      setActiveEntranceAd(chosenCampaign);
-      setHasAdBeenShown(true);
-      try {
-        localStorage.setItem(lastDateStorageKey, todayKey);
-        localStorage.setItem(lastTsStorageKey, String(Date.now()));
-      } catch {}
 
-      void recordHonestDailyImpression({
-        db,
-        campaign: chosenCampaign,
-        userId: uid
-      });
-    }
-  }, [profile, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest]);
+    if (eligibleList.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const candidate of eligibleList) {
+        let seenState: Partial<PopupSeenStateDoc> | null = null;
+        let alreadyClaimed = false;
+        try {
+          const [seenSnap, couponSnap] = await Promise.all([
+            getDoc(doc(db, 'popup_seen_state', buildPopupSeenDocId(uid, candidate.id))),
+            getDoc(doc(db, 'sponsorship_coupons', buildMemberCouponDocId(candidate.id, uid)))
+          ]);
+          if (seenSnap.exists()) seenState = seenSnap.data() as Partial<PopupSeenStateDoc>;
+          alreadyClaimed = couponSnap.exists();
+        } catch {
+          // If Firestore lookup fails, still obey localStorage cap
+        }
+        if (cancelled) return;
+
+        const allowCampaign = shouldShowPopupForCampaignState({
+          enabled: adSettings.entrancePopupEnabled,
+          isCheckoutOpen: Boolean(activeTransactionView || tutCheckoutRequest),
+          alreadyClaimed,
+          state: seenState,
+          todayDateKey: todayKey
+        });
+        if (!allowCampaign) continue;
+
+        setActiveEntranceAd(candidate);
+        setHasAdBeenShown(true);
+        try {
+          localStorage.setItem(lastDateStorageKey, todayKey);
+          localStorage.setItem(lastTsStorageKey, String(Date.now()));
+        } catch {}
+
+        void postPopupState(candidate.id, 'shown');
+        void recordHonestDailyImpression({
+          db,
+          campaign: candidate,
+          userId: uid
+        });
+        return;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest, postPopupState]);
 
   // Real-time Authority Capital Listener
   useEffect(() => {
@@ -11335,122 +11404,169 @@ export default function App() {
         </AnimatePresence>
       </div>
 
-      {/* Entrance Interstitial Poster Ad Popup */}
+      {/* Entrance Interstitial Poster Ad Popup (4:5 smart center crop, dismiss hides today, claim hides permanently) */}
       <AnimatePresence>
-        {activeEntranceAd && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md"
-          >
-            {/* Backdrop Area tap-to-close */}
-            <div className="absolute inset-0" onClick={() => setActiveEntranceAd(null)} />
-            
-            {/* Ad Content Container - Exclusively the Poster */}
-            <motion.div
-              initial={{ scale: 0.95, y: 15, opacity: 0 }}
-              animate={{ scale: 1, y: 0, opacity: 1 }}
-              exit={{ scale: 0.95, y: 15, opacity: 0 }}
-              transition={{ type: "spring", duration: 0.4 }}
-              className="relative w-full max-w-2xl rounded-3xl overflow-hidden z-10 flex flex-col items-center justify-center group"
-            >
-              {/* Floating Semi-Transparent Cross/Close Button in Top-Right Corner */}
-              <button
-                onClick={() => setActiveEntranceAd(null)}
-                className="absolute top-4 right-4 z-20 p-2.5 rounded-full bg-slate-950/80 hover:bg-slate-950 border border-white/10 text-white/80 hover:text-white transition-all duration-200 shadow-lg scale-100 hover:scale-105 active:scale-95 cursor-pointer"
-                title="Close Ad"
-              >
-                <X className="w-5 h-5" />
-              </button>
+        {activeEntranceAd && (() => {
+          const creatives = resolveCampaignCreatives(activeEntranceAd);
+          const popupFocal = creatives.popupUsesFallback
+            ? creatives.imageFocalPoints?.banner
+            : creatives.imageFocalPoints?.popup;
+          const dismissAd = () => {
+            void postPopupState(activeEntranceAd.id, 'dismissed');
+            setActiveEntranceAd(null);
+          };
+          const handleClaimFromPopup = async () => {
+            if (!profile?.uid) return;
+            try {
+              const res = await claimSponsorCoupon({
+                db,
+                campaign: activeEntranceAd,
+                userId: profile.uid,
+                memberName: profile.name || user?.displayName || '',
+                memberId: profile.memberId || ''
+              });
+              void postPopupState(activeEntranceAd.id, 'claimed');
+              addToast(
+                res.alreadyClaimed ? 'কুপন আগেই নেওয়া হয়েছে' : 'কুপন সংগ্রহ সফল!',
+                res.alreadyClaimed
+                  ? `আপনার কুপন কোড: ${res.coupon.code}`
+                  : `${activeEntranceAd.companyName} কুপন (${res.coupon.code}) আপনার Deals পেজে সংরক্ষিত হয়েছে।`,
+                'success'
+              );
+              setActiveEntranceAd(null);
+            } catch (err: any) {
+              addToast('কুপন নেওয়া যায়নি', err?.message || 'একটু পরে আবার চেষ্টা করুন।', 'warning');
+            }
+          };
 
-              {/* Seamless Click-through Poster Image */}
-              {activeEntranceAd.imageUrl ? (
-                activeEntranceAd.targetUrl ? (
-                  <a
-                    href={activeEntranceAd.targetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      handleAdClick(activeEntranceAd.id);
-                      setActiveEntranceAd(null); // auto-dismiss on click through
-                    }}
-                    className="w-full relative shadow-2xl border border-white/10 rounded-3xl overflow-hidden block"
-                  >
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md"
+            >
+              {/* Backdrop Area tap-to-dismiss for today */}
+              <div className="absolute inset-0" onClick={dismissAd} />
+
+              <motion.div
+                initial={{ scale: 0.95, y: 15, opacity: 0 }}
+                animate={{ scale: 1, y: 0, opacity: 1 }}
+                exit={{ scale: 0.95, y: 15, opacity: 0 }}
+                transition={{ type: "spring", duration: 0.4 }}
+                className="relative w-full max-w-sm rounded-3xl overflow-hidden z-10 bg-[#0B132B] border border-amber-500/30 shadow-2xl"
+              >
+                <button
+                  type="button"
+                  onClick={dismissAd}
+                  className="absolute top-3 right-3 z-20 p-2 rounded-full bg-slate-950/80 hover:bg-slate-950 border border-white/15 text-white/85 hover:text-white transition-all shadow-lg cursor-pointer"
+                  title="আজকের জন্য বন্ধ করুন"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                {creatives.effectivePopupImage ? (
+                  <div className="relative w-full aspect-[4/5] bg-slate-950 overflow-hidden">
                     <img
-                      src={activeEntranceAd.imageUrl}
-                      alt={`${activeEntranceAd.companyName} Campaign Poster`}
-                      className="w-full h-auto max-h-[82vh] object-contain block hover:scale-[1.01] transition-transform duration-500 rounded-3xl"
+                      src={creatives.effectivePopupImage}
+                      alt={`${activeEntranceAd.companyName} Offer`}
+                      className="w-full h-full object-cover block"
+                      style={{ objectPosition: focalPointToObjectPosition(popupFocal) }}
                       referrerPolicy="no-referrer"
                     />
-                    <div className="absolute inset-0 bg-white/0 hover:bg-white/5 transition-colors duration-300 pointer-events-none" />
-                  </a>
-                ) : (
-                  <div className="w-full relative shadow-2xl border border-white/10 rounded-3xl overflow-hidden block">
-                    <img
-                      src={activeEntranceAd.imageUrl}
-                      alt={`${activeEntranceAd.companyName} Campaign Poster`}
-                      className="w-full h-auto max-h-[82vh] object-contain block rounded-3xl"
-                      referrerPolicy="no-referrer"
-                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060C1D] via-[#060C1D]/90 to-transparent p-4 pt-12 space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        {creatives.logoImage ? (
+                          <img
+                            src={creatives.logoImage}
+                            alt={activeEntranceAd.companyName}
+                            className="w-9 h-9 rounded-xl aspect-square object-cover bg-slate-950 border border-white/15 shrink-0"
+                            style={{ objectPosition: focalPointToObjectPosition(creatives.imageFocalPoints?.logo) }}
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center font-black text-amber-300 shrink-0">
+                            {activeEntranceAd.companyName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-black text-white truncate">{activeEntranceAd.companyName}</div>
+                          <div className="text-[11px] text-amber-300 font-bold truncate">
+                            {activeEntranceAd.discountBadge || 'SPECIAL OFFER'}
+                          </div>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-200 line-clamp-2 leading-snug">
+                        {activeEntranceAd.specialOffer || activeEntranceAd.promotionText}
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleClaimFromPopup()}
+                          className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer shadow-lg"
+                        >
+                          {activeEntranceAd.ctaLabel || 'কুপন ক্লেইম করুন'}
+                        </button>
+                        {activeEntranceAd.targetUrl && (
+                          <a
+                            href={activeEntranceAd.targetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              handleAdClick(activeEntranceAd.id);
+                              dismissAd();
+                            }}
+                            className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold flex items-center justify-center"
+                          >
+                            বিস্তারিত
+                          </a>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                )
-              ) : (
-                /* Fallback for text-only sponsorship if no poster image is provided */
-                <div className="w-full max-w-md bg-[#0B132B] border border-white/15 p-7 rounded-2xl text-center space-y-4 shadow-2xl relative overflow-hidden">
-                  <div
-                    className="h-1.5 w-full absolute top-0 left-0"
-                    style={{ backgroundColor: activeEntranceAd.accentColor || '#D97706' }}
-                  />
-                  {activeEntranceAd.logoUrl && (
-                    <img 
-                      src={activeEntranceAd.logoUrl} 
-                      alt="" 
-                      className="w-16 h-16 mx-auto object-contain rounded-xl bg-slate-950 p-2 border border-white/10"
-                      referrerPolicy="no-referrer"
+                ) : (
+                  <div className="p-6 text-center space-y-4 relative overflow-hidden">
+                    <div
+                      className="h-1.5 w-full absolute top-0 left-0"
+                      style={{ backgroundColor: activeEntranceAd.accentColor || '#D97706' }}
                     />
-                  )}
-                  <div className="flex items-center justify-center gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      {activeEntranceAd.campaignType}
-                    </span>
+                    {creatives.logoImage ? (
+                      <img
+                        src={creatives.logoImage}
+                        alt=""
+                        className="w-16 h-16 mx-auto aspect-square object-cover rounded-2xl bg-slate-950 border border-white/10"
+                        style={{ objectPosition: focalPointToObjectPosition(creatives.imageFocalPoints?.logo) }}
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-2xl font-black text-amber-300">
+                        {activeEntranceAd.companyName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
                     {activeEntranceAd.discountBadge && (
                       <span
-                        className="px-2 py-0.5 rounded text-[10px] font-black uppercase text-slate-950"
+                        className="inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase text-slate-950"
                         style={{ backgroundColor: activeEntranceAd.accentColor || '#FBBF24' }}
                       >
                         {activeEntranceAd.discountBadge}
                       </span>
                     )}
-                  </div>
-                  <h3 className="text-xl font-black text-white">{activeEntranceAd.companyName}</h3>
-                  <p className="text-sm text-slate-300 leading-relaxed">{activeEntranceAd.promotionText}</p>
-                  {activeEntranceAd.specialOffer && (
-                    <div className="px-3 py-2 rounded-lg bg-slate-950 border border-white/10 font-mono text-xs text-amber-300 font-bold tracking-wider">
-                      Promo Code: {activeEntranceAd.specialOffer}
-                    </div>
-                  )}
-                  {activeEntranceAd.targetUrl && (
-                    <a
-                      href={activeEntranceAd.targetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => {
-                        handleAdClick(activeEntranceAd.id);
-                        setActiveEntranceAd(null);
-                      }}
-                      className="block pt-1"
+                    <h3 className="text-xl font-black text-white">{activeEntranceAd.companyName}</h3>
+                    <p className="text-sm text-slate-300 leading-relaxed">{activeEntranceAd.promotionText}</p>
+                    <button
+                      type="button"
+                      onClick={() => void handleClaimFromPopup()}
+                      className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer"
                     >
-                      <Button variant="primary" className="w-full py-3 text-xs uppercase tracking-widest font-black">
-                        {activeEntranceAd.ctaLabel || 'Visit Partner Portal'}
-                      </Button>
-                    </a>
-                  )}
-                </div>
-              )}
+                      {activeEntranceAd.ctaLabel || 'কুপন ক্লেইম করুন'}
+                    </button>
+                  </div>
+                )}
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
+          );
+        })()}
       </AnimatePresence>
 
       {/* T.U.T Digital Workforce Support Desk */}

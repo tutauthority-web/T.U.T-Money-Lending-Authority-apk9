@@ -6,6 +6,8 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  KeyRound,
+  Link2,
   Loader2,
   MousePointerClick,
   Printer,
@@ -16,6 +18,8 @@ import {
   X,
   XCircle
 } from 'lucide-react';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { auth } from '../../firebase';
 import type { SponsorPublicRecordResponse } from '../../types/sponsorship';
 import { formatReadableDateTime } from '../../utils/sponsorshipEngine';
 import {
@@ -34,6 +38,53 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
   const [errorMsg, setErrorMsg] = useState('');
   const [record, setRecord] = useState<SponsorPublicRecordResponse | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [claimPin, setClaimPin] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMsg, setClaimMsg] = useState('');
+  const [claimSuccess, setClaimSuccess] = useState(false);
+
+  const handleClaimOwnership = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (claimPin.length !== 4 || claimBusy) return;
+    setClaimBusy(true);
+    setClaimMsg('');
+    setClaimSuccess(false);
+    try {
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        const cred = await signInWithPopup(auth, new GoogleAuthProvider());
+        currentUser = cred.user;
+      }
+      const idToken = await currentUser.getIdToken();
+      const resp = await fetch('/api/merchant/claim-owner', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'tut-merchant',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ campaignToken: token, pin: claimPin })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        setClaimSuccess(true);
+        setClaimPin('');
+        setClaimMsg(out.message || 'অভিনন্দন! আপনার ব্যবসা সফলভাবে অ্যাকাউন্টে যুক্ত হয়েছে।');
+      } else {
+        setClaimMsg(out?.message || 'ব্যবসা যুক্ত করা যায়নি।');
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-closed-by-user') {
+        setClaimMsg('Google লগইন বাতিল করা হয়েছে।');
+      } else {
+        setClaimMsg('Google লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।');
+      }
+    } finally {
+      setClaimBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -226,6 +277,19 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
                   />
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClaimOpen(true);
+                        setClaimMsg('');
+                        setClaimSuccess(false);
+                        setClaimPin('');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>আমার অ্যাকাউন্টে যুক্ত করুন</span>
+                    </button>
                     <a
                       href={buildMerchantUrl(token)}
                       className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg shadow-amber-500/15"
@@ -501,6 +565,73 @@ export const SponsorRecordPage: React.FC<SponsorRecordPageProps> = ({ token }) =
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Claim Business Ownership Modal */}
+      {claimOpen && record && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0B1430] border border-amber-500/35 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  <span>আমার অ্যাকাউন্টে যুক্ত করুন</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">{record.businessName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClaimOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              মালিকের ৪-ডিজিট PIN দিয়ে নিশ্চিত করুন। Google লগইন না থাকলে পরের ধাপে লগইন চাইবে।
+            </p>
+
+            <form onSubmit={handleClaimOwnership} className="space-y-3">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={claimPin}
+                onChange={(e) => setClaimPin(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
+                placeholder="••••"
+                autoComplete="off"
+                className="w-full rounded-2xl bg-slate-950 border border-amber-500/35 py-3 text-center text-2xl font-mono tracking-[0.45em] text-amber-300 focus:outline-none focus:border-amber-400"
+              />
+
+              {claimMsg && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                    claimSuccess
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                  }`}
+                >
+                  {claimMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={claimPin.length !== 4 || claimBusy}
+                className="w-full py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs disabled:opacity-45 cursor-pointer flex items-center justify-center gap-2"
+              >
+                {claimBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> যাচাই হচ্ছে...
+                  </>
+                ) : (
+                  'Google দিয়ে যাচাই ও যুক্ত করুন'
+                )}
+              </button>
+            </form>
           </div>
         </div>
       )}

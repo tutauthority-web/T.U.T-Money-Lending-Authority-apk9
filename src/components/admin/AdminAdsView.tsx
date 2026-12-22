@@ -46,6 +46,7 @@ import {
   AdCategory
 } from './types';
 import type {
+  CampaignCreativesBundle,
   SponsorshipApplicationDoc,
   SponsorLedgerEntryDoc,
   SponsorshipConfigDoc
@@ -56,10 +57,16 @@ import {
   mergeSponsorshipConfig,
   normalizeSponsorCategory
 } from '../../utils/sponsorshipEngine';
+import {
+  extractCreativesPayloadForSave,
+  resolveCampaignCreatives
+} from '../../utils/creativeEngine';
 import { logDeletedSponsorRecord, resetCampaignStatsToZero } from '../../services/sponsorshipService';
 import { AdminSponsorApplicationsTab } from './sponsorship/AdminSponsorApplicationsTab';
 import { AdminSponsorLedgerTab } from './sponsorship/AdminSponsorLedgerTab';
 import { AdminSponsorPackagesTab } from './sponsorship/AdminSponsorPackagesTab';
+import { AdminCreativeApprovalsTab } from './sponsorship/AdminCreativeApprovalsTab';
+import { CreativeManager } from '../sponsorship/CreativeManager';
 
 interface AdminAdsViewProps {
   db: Firestore;
@@ -162,7 +169,8 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const [previewMode, setPreviewMode] = useState<'card' | 'popup'>('popup');
 
   // Sub-tabs for upgraded Sponsorship & Deals Control
-  const [activeSubTab, setActiveSubTab] = useState<'campaigns' | 'applications' | 'ledger' | 'packages'>('campaigns');
+  const [activeSubTab, setActiveSubTab] = useState<'campaigns' | 'applications' | 'creative_approvals' | 'ledger' | 'packages'>('campaigns');
+  const [pendingCreativeCount, setPendingCreativeCount] = useState(0);
   const [applications, setApplications] = useState<SponsorshipApplicationDoc[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<SponsorLedgerEntryDoc[]>([]);
   const [sponsorConfig, setSponsorConfig] = useState<SponsorshipConfigDoc>(DEFAULT_SPONSORSHIP_CONFIG);
@@ -247,9 +255,18 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const [imageUrl, setImageUrl] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
-
-  const logoInputRef = useRef<HTMLInputElement>(null);
-  const bannerInputRef = useRef<HTMLInputElement>(null);
+  const [creativesBundle, setCreativesBundle] = useState<CampaignCreativesBundle>({
+    bannerImage: '',
+    popupImage: '',
+    logoImage: '',
+    galleryImages: [],
+    videoUrl: '',
+    imageFocalPoints: {
+      banner: { x: 50, y: 50 },
+      popup: { x: 50, y: 50 },
+      logo: { x: 50, y: 50 }
+    }
+  });
 
   // Compute global KPIs
   const metrics = useMemo(() => {
@@ -344,6 +361,18 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
     setImageUrl('');
     setVideoUrl('');
     setTargetUrl('');
+    setCreativesBundle({
+      bannerImage: '',
+      popupImage: '',
+      logoImage: '',
+      galleryImages: [],
+      videoUrl: '',
+      imageFocalPoints: {
+        banner: { x: 50, y: 50 },
+        popup: { x: 50, y: 50 },
+        logo: { x: 50, y: 50 }
+      }
+    });
     setPreviewTab('card');
     setStudioOpen(true);
   };
@@ -368,9 +397,18 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
     setEndDate(c.endDate || format(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), 'yyyy-MM-dd'));
     setMaxImpressions(String(c.maxImpressions ?? 0));
     setFrequencyCapHours(String(Math.max(24, Number(c.frequencyCapHours) || 24)));
-    setLogoUrl(c.logoUrl || '');
-    setImageUrl(c.imageUrl || '');
-    setVideoUrl(c.videoUrl || '');
+    const resolved = resolveCampaignCreatives(c);
+    setLogoUrl(resolved.logoImage);
+    setImageUrl(resolved.bannerImage);
+    setVideoUrl(resolved.videoUrl);
+    setCreativesBundle({
+      bannerImage: resolved.bannerImage,
+      popupImage: resolved.popupImage,
+      logoImage: resolved.logoImage,
+      galleryImages: resolved.galleryImages,
+      videoUrl: resolved.videoUrl,
+      imageFocalPoints: resolved.imageFocalPoints
+    });
     setTargetUrl(c.targetUrl || '');
     setPreviewTab(c.placement === 'entrance_popup' ? 'popup' : 'card');
     setStudioOpen(true);
@@ -412,9 +450,8 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         createdBy: existing?.createdBy || adminEmail
       };
 
-      if (logoUrl.trim()) docPayload.logoUrl = logoUrl.trim();
-      if (imageUrl.trim()) docPayload.imageUrl = imageUrl.trim();
-      if (videoUrl.trim()) docPayload.videoUrl = videoUrl.trim();
+      const creativeFields = extractCreativesPayloadForSave(creativesBundle);
+      Object.assign(docPayload, creativeFields);
       if (targetUrl.trim()) docPayload.targetUrl = targetUrl.trim();
       if (specialOffer.trim()) docPayload.specialOffer = specialOffer.trim();
 
@@ -726,6 +763,29 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('creative_approvals')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+            activeSubTab === 'creative_approvals'
+              ? 'bg-amber-400 text-slate-950 border-amber-400'
+              : 'bg-[#0B1326] text-slate-300 border-white/10 hover:border-amber-500/40'
+          }`}
+        >
+          <span>Creative Approvals</span>
+          {pendingCreativeCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                activeSubTab === 'creative_approvals'
+                  ? 'bg-slate-950/85 text-amber-300'
+                  : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {pendingCreativeCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab('ledger')}
           className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
             activeSubTab === 'ledger'
@@ -757,6 +817,14 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
           adminEmail={adminEmail}
           logAuditEvent={logAuditEvent}
           addToast={addToast}
+        />
+      )}
+
+      {activeSubTab === 'creative_approvals' && (
+        <AdminCreativeApprovalsTab
+          logAuditEvent={logAuditEvent}
+          addToast={addToast}
+          onPendingCountChange={setPendingCreativeCount}
         />
       )}
 
@@ -1402,215 +1470,48 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Media & Links */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-white/[0.06]">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Logo Image URL or Upload</label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={logoUrl}
-                        onChange={(e) => setLogoUrl(e.target.value)}
-                        placeholder="https://... or upload"
-                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070D19] border border-white/10 text-white text-[11px]"
-                      />
-                      <input
-                        ref={logoInputRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            const url = await compressImageToDataUrl(file, 200);
-                            setLogoUrl(url);
-                          } catch {}
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => logoInputRef.current?.click()}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#132247] text-amber-300 border border-[#1E3A7B] cursor-pointer"
-                        title="Upload Logo"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Poster / Banner Image URL or Upload</label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={imageUrl}
-                        onChange={(e) => setImageUrl(e.target.value)}
-                        placeholder="https://... or upload"
-                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#070D19] border border-white/10 text-white text-[11px]"
-                      />
-                      <input
-                        ref={bannerInputRef}
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            const url = await compressImageToDataUrl(file, 800);
-                            setImageUrl(url);
-                          } catch {}
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => bannerInputRef.current?.click()}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#132247] text-amber-300 border border-[#1E3A7B] cursor-pointer"
-                        title="Upload Banner"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Destination Link URL</label>
-                    <input
-                      type="text"
-                      value={targetUrl}
-                      onChange={(e) => setTargetUrl(e.target.value)}
-                      placeholder="https://partner.example.com"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#070D19] border border-white/10 text-white text-[11px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Promo Video URL (Optional)</label>
-                    <input
-                      type="text"
-                      value={videoUrl}
-                      onChange={(e) => setVideoUrl(e.target.value)}
-                      placeholder="https://youtube.com/..."
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#070D19] border border-white/10 text-white text-[11px]"
-                    />
-                  </div>
+                {/* Destination Link URL */}
+                <div className="pt-1 border-t border-white/[0.06]">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Destination Link URL</label>
+                  <input
+                    type="text"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="https://partner.example.com"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#070D19] border border-white/10 text-white text-[11px]"
+                  />
                 </div>
               </div>
 
-              {/* RIGHT: LIVE MEMBER PREVIEW (5 cols) */}
+              {/* RIGHT: CREATIVE MANAGER + LIVE 3-CHANNEL PREVIEW (5 cols) */}
               <div className="lg:col-span-5 p-4 sm:p-5 bg-[#070D19] flex flex-col justify-between gap-4">
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Live Member Preview</span>
-                    <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0B1326] border border-white/10">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewTab('card')}
-                        className={`px-2.5 py-1 rounded text-[10px] font-semibold cursor-pointer ${
-                          previewTab === 'card' ? 'bg-[#132247] text-amber-300' : 'text-slate-400'
-                        }`}
-                      >
-                        Deals Card
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewTab('popup')}
-                        className={`px-2.5 py-1 rounded text-[10px] font-semibold cursor-pointer ${
-                          previewTab === 'popup' ? 'bg-[#132247] text-amber-300' : 'text-slate-400'
-                        }`}
-                      >
-                        Entrance Popup
-                      </button>
-                    </div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    Placement Creatives & Live Preview
                   </div>
-
-                  {previewTab === 'card' ? (
-                    <div className="rounded-2xl border border-white/10 bg-[#0B1222] p-4 relative overflow-hidden shadow-xl space-y-3">
-                      <div
-                        className="absolute -top-12 -right-12 w-32 h-32 rounded-full blur-2xl opacity-25 pointer-events-none"
-                        style={{ backgroundColor: accentColor }}
-                      />
-                      <div className="flex items-start justify-between gap-2 relative z-10">
-                        <div className="flex items-center gap-2.5">
-                          {logoUrl ? (
-                            <img src={logoUrl} alt="" className="w-8 h-8 rounded-lg object-contain bg-slate-950 p-1 border border-white/10" />
-                          ) : (
-                            <div
-                              className="w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs text-white"
-                              style={{ backgroundColor: accentColor }}
-                            >
-                              {(companyName || 'T').charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <div>
-                            <div className="text-xs font-bold text-white flex items-center gap-1">
-                              <span>{companyName || 'Partner Brand'}</span>
-                              <CheckCircle2 className="w-3 h-3 text-sky-400" />
-                            </div>
-                            <div className="text-[10px] text-slate-400">{category} • {campaignType}</div>
-                          </div>
-                        </div>
-                        <span
-                          className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-amber-400 text-slate-950"
-                        >
-                          {discountBadge || 'EXCLUSIVE'}
-                        </span>
-                      </div>
-
-                      {imageUrl && (
-                        <div className="rounded-xl overflow-hidden border border-white/10 max-h-32 bg-black/40">
-                          <img src={imageUrl} alt="" className="w-full h-32 object-cover" />
-                        </div>
-                      )}
-
-                      <p className="text-xs text-slate-200 leading-relaxed relative z-10">
-                        {promotionText || 'Your promotional headline copy will appear right here for verified members.'}
-                      </p>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] relative z-10">
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {specialOffer ? `Code: ${specialOffer}` : `Valid till ${endDate}`}
-                        </span>
-                        <span
-                          className="px-3 py-1 rounded-lg text-[10px] font-bold uppercase text-slate-950 bg-amber-400"
-                        >
-                          {ctaLabel || 'Claim Offer'}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="rounded-2xl border border-white/15 bg-slate-950/95 p-4 relative overflow-hidden shadow-2xl space-y-3 text-center">
-                      <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-slate-800 border border-white/10 flex items-center justify-center text-slate-400">
-                        <X className="w-3 h-3" />
-                      </span>
-                      {imageUrl ? (
-                        <div className="rounded-xl overflow-hidden border border-white/10 bg-black/50">
-                          <img src={imageUrl} alt="" className="w-full max-h-52 object-contain mx-auto" />
-                        </div>
-                      ) : (
-                        <div className="py-5 space-y-2.5">
-                          {logoUrl && <img src={logoUrl} alt="" className="w-12 h-12 mx-auto object-contain rounded-xl bg-slate-900 p-1.5 border border-white/10" />}
-                          <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
-                            {discountBadge || 'Partner Spotlight'}
-                          </div>
-                          <div className="text-base font-black text-white">{companyName || 'Partner Brand'}</div>
-                          <p className="text-xs text-slate-300 px-2">
-                            {promotionText || 'Entrance popup creative preview for verified members upon login.'}
-                          </p>
-                          <div className="pt-1">
-                            <span className="inline-block px-4 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
-                              {ctaLabel || 'Visit Partner Portal'}
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                      <div className="text-[10px] text-slate-500">
-                        Target: {AUDIENCE_LABELS[targetAudience]} • Cooldown: {frequencyCapHours || adSettings.globalCooldownHours}h
-                      </div>
-                    </div>
-                  )}
+                  <CreativeManager
+                    value={creativesBundle}
+                    onChange={(next) => {
+                      setCreativesBundle(next);
+                      setLogoUrl(next.logoImage);
+                      setImageUrl(next.bannerImage);
+                      setVideoUrl(next.videoUrl);
+                    }}
+                    previewMeta={{
+                      businessName: companyName || 'Partner Brand',
+                      category,
+                      offerHeadline: promotionText || 'Your promotional headline appears here.',
+                      offerTerms: specialOffer ? `Code: ${specialOffer}` : '',
+                      discountBadge: discountBadge || 'OFFER',
+                      endDate,
+                      ctaLabel: ctaLabel || 'Claim Coupon'
+                    }}
+                    showUrlInputs
+                    compact
+                  />
+                  <div className="text-[10px] text-slate-500">
+                    Target: {AUDIENCE_LABELS[targetAudience]} • Popup Cap: {frequencyCapHours || adSettings.globalCooldownHours}h
+                  </div>
                 </div>
 
                 {/* Submit Bar */}

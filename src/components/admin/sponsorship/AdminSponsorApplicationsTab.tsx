@@ -20,12 +20,15 @@ import {
   Smartphone,
   Users,
   ShieldOff,
+  Link2,
+  UserMinus,
   X
 } from 'lucide-react';
 import { auth } from '../../../firebase';
 import type {
   AdminMerchantCampaignSummary,
   LiveSponsoredCampaign,
+  MerchantMemberDoc,
   SponsorshipApplicationDoc
 } from '../../../types/sponsorship';
 import {
@@ -109,22 +112,100 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
   const [merchantSummaries, setMerchantSummaries] = useState<
     Record<string, AdminMerchantCampaignSummary>
   >({});
+  const [linkedByCampaign, setLinkedByCampaign] = useState<
+    Record<string, MerchantMemberDoc[]>
+  >({});
+  const [relinkCampaignId, setRelinkCampaignId] = useState('');
+  const [relinkInput, setRelinkInput] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
 
   const loadMerchantSummaries = useCallback(async () => {
     try {
       const idToken = await auth.currentUser?.getIdToken();
       if (!idToken) return;
-      const resp = await fetch('/api/sponsorship/admin/merchant-summary', {
-        headers: { Authorization: `Bearer ${idToken}` }
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (resp.ok && data?.success && data?.summaries) {
-        setMerchantSummaries(data.summaries as Record<string, AdminMerchantCampaignSummary>);
+      const [sumResp, linkResp] = await Promise.all([
+        fetch('/api/sponsorship/admin/merchant-summary', {
+          headers: { Authorization: `Bearer ${idToken}` }
+        }),
+        fetch('/api/sponsorship/admin/linked-members', {
+          headers: { Authorization: `Bearer ${idToken}` }
+        })
+      ]);
+      const sumData = await sumResp.json().catch(() => ({}));
+      if (sumResp.ok && sumData?.success && sumData?.summaries) {
+        setMerchantSummaries(sumData.summaries as Record<string, AdminMerchantCampaignSummary>);
+      }
+      const linkData = await linkResp.json().catch(() => ({}));
+      if (linkResp.ok && linkData?.success && linkData?.byCampaign) {
+        setLinkedByCampaign(linkData.byCampaign as Record<string, MerchantMemberDoc[]>);
       }
     } catch {
       // Non-blocking enrichment
     }
   }, []);
+
+  const handleUnlinkMember = async (member: MerchantMemberDoc, businessName: string) => {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Admin sign-in missing.');
+      const resp = await fetch('/api/sponsorship/admin/unlink-member', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ memberId: member.id })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (!resp.ok || !out?.success) throw new Error(out?.message || 'Unlink failed.');
+      await logAuditEvent(
+        'ADMIN_MERCHANT_UNLINKED',
+        `Unlinked ${member.role} (${member.memberEmail || member.uid}) from ${businessName} (${member.campaignId}).`,
+        'warning'
+      );
+      addToast('Account Unlinked', `${member.memberEmail || member.uid} unlinked & sessions revoked.`, 'success');
+      await loadMerchantSummaries();
+    } catch (err: any) {
+      addToast('Unlink Failed', err?.message || 'Could not unlink account.', 'warning');
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const handleRelinkOwner = async (campaignId: string, businessName: string) => {
+    const emailOrUid = relinkInput.trim();
+    if (!emailOrUid || linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error('Admin sign-in missing.');
+      const resp = await fetch('/api/sponsorship/admin/relink-owner', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ campaignId, emailOrUid })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (!resp.ok || !out?.success) throw new Error(out?.message || 'Relink failed.');
+      await logAuditEvent(
+        'ADMIN_MERCHANT_RELINKED',
+        `Relinked owner of ${businessName} (${campaignId}) to ${emailOrUid}.`,
+        'warning'
+      );
+      addToast('Owner Relinked', `Owner updated for ${businessName}.`, 'success');
+      setRelinkCampaignId('');
+      setRelinkInput('');
+      await loadMerchantSummaries();
+    } catch (err: any) {
+      addToast('Relink Failed', err?.message || 'Could not relink owner.', 'warning');
+    } finally {
+      setLinkBusy(false);
+    }
+  };
 
   useEffect(() => {
     loadMerchantSummaries();
@@ -637,43 +718,126 @@ export const AdminSponsorApplicationsTab: React.FC<AdminSponsorApplicationsTabPr
 
                     {app.approvedCampaignId && (() => {
                       const ms = merchantSummaries[app.approvedCampaignId];
+                      const linkedList = linkedByCampaign[app.approvedCampaignId] || [];
+                      const isRelinking = relinkCampaignId === app.approvedCampaignId;
                       return (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#070D19] border border-amber-500/20 px-3 py-2 text-[11px]">
-                          <div className="flex flex-wrap items-center gap-3 text-slate-300">
-                            <span className="inline-flex items-center gap-1">
-                              <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-                              <strong className="font-mono text-white">
-                                {ms?.activeSessionCount ?? 0}
-                              </strong>{' '}
-                              device
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <Users className="w-3.5 h-3.5 text-amber-400" />
-                              <strong className="font-mono text-white">
-                                {ms?.staffCount ?? 0}
-                              </strong>{' '}
-                              staff
-                            </span>
-                            <span className="text-slate-400">
-                              Last scan:{' '}
-                              <span className="text-slate-200 font-semibold">
-                                {ms?.lastScanAt ? formatBanglaTimeAgo(ms.lastScanAt) : '—'}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#070D19] border border-amber-500/20 px-3 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-3 text-slate-300">
+                              <span className="inline-flex items-center gap-1">
+                                <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                                <strong className="font-mono text-white">
+                                  {ms?.activeSessionCount ?? 0}
+                                </strong>{' '}
+                                device
                               </span>
-                            </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Users className="w-3.5 h-3.5 text-amber-400" />
+                                <strong className="font-mono text-white">
+                                  {ms?.staffCount ?? 0}
+                                </strong>{' '}
+                                staff
+                              </span>
+                              <span className="text-slate-400">
+                                Last scan:{' '}
+                                <span className="text-slate-200 font-semibold">
+                                  {ms?.lastScanAt ? formatBanglaTimeAgo(ms.lastScanAt) : '—'}
+                                </span>
+                              </span>
+                            </div>
+                            {ms && ms.activeSessionCount > 0 && (
+                              <button
+                                type="button"
+                                disabled={revokeSessionsBusy}
+                                onClick={() =>
+                                  handleRevokeAllSessions(app.approvedCampaignId!, app.businessName)
+                                }
+                                className="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <ShieldOff className="w-3 h-3" />
+                                <span>Revoke</span>
+                              </button>
+                            )}
                           </div>
-                          {ms && ms.activeSessionCount > 0 && (
-                            <button
-                              type="button"
-                              disabled={revokeSessionsBusy}
-                              onClick={() =>
-                                handleRevokeAllSessions(app.approvedCampaignId!, app.businessName)
-                              }
-                              className="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <ShieldOff className="w-3 h-3" />
-                              <span>Revoke</span>
-                            </button>
-                          )}
+
+                          {/* Linked Google Accounts (Unlink / Relink Owner) */}
+                          <div className="rounded-xl bg-[#070D19] border border-white/10 p-2.5 space-y-2 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-300 inline-flex items-center gap-1.5">
+                                <Link2 className="w-3.5 h-3.5 text-amber-400" />
+                                Linked Accounts ({linkedList.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRelinkCampaignId(isRelinking ? '' : app.approvedCampaignId!);
+                                  setRelinkInput('');
+                                }}
+                                className="text-[10px] font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                              >
+                                {isRelinking ? 'Cancel' : 'Relink Owner'}
+                              </button>
+                            </div>
+
+                            {linkedList.length > 0 ? (
+                              <div className="space-y-1">
+                                {linkedList.map((lm) => (
+                                  <div
+                                    key={lm.id}
+                                    className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-slate-950/70 border border-white/5"
+                                  >
+                                    <div className="min-w-0 flex items-center gap-1.5">
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                          lm.role === 'owner'
+                                            ? 'bg-amber-400/20 text-amber-300'
+                                            : 'bg-sky-500/20 text-sky-300'
+                                        }`}
+                                      >
+                                        {lm.role}
+                                      </span>
+                                      <span className="font-mono text-slate-200 truncate">
+                                        {lm.memberEmail || lm.uid}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={linkBusy}
+                                      onClick={() => void handleUnlinkMember(lm, app.businessName)}
+                                      className="text-rose-300 hover:text-rose-200 font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer disabled:opacity-50"
+                                      title="Unlink account"
+                                    >
+                                      <UserMinus className="w-3 h-3" />
+                                      <span>Unlink</span>
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[10.5px] text-slate-500">
+                                No Google account linked yet.
+                              </div>
+                            )}
+
+                            {isRelinking && (
+                              <div className="flex gap-1.5 pt-1">
+                                <input
+                                  value={relinkInput}
+                                  onChange={(e) => setRelinkInput(e.target.value)}
+                                  placeholder="Owner email or Firebase UID"
+                                  className="flex-1 min-w-0 rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={linkBusy || !relinkInput.trim()}
+                                  onClick={() => void handleRelinkOwner(app.approvedCampaignId!, app.businessName)}
+                                  className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[10.5px] cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
                     })()}

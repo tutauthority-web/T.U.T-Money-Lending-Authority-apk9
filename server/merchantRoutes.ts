@@ -34,8 +34,13 @@ import type {
   SponsorLedgerEntryDoc,
   SponsorPackageId,
   SponsorPinDoc,
-  SponsorStaffDoc
+  SponsorStaffDoc,
+  MerchantMemberDoc
 } from '../src/types/sponsorship';
+import {
+  buildMerchantMemberDocId,
+  mountMerchantExtensionsRoutes
+} from './merchantExtensionsRoutes';
 
 export interface MerchantRoutesDeps {
   app: express.Express;
@@ -323,11 +328,69 @@ export function mountMerchantRoutes({
     adminDb: Firestore,
     req: express.Request,
     opts?: { ownerOnly?: boolean; requireSameOrigin?: boolean }
-  ): Promise<{ sessionRef: FirebaseFirestore.DocumentReference; session: MerchantSessionDoc }> {
+  ): Promise<{
+    sessionRef: FirebaseFirestore.DocumentReference | null;
+    session: MerchantSessionDoc & { authType?: 'pin' | 'firebase'; uid?: string };
+  }> {
     if (opts?.requireSameOrigin && !isSameOriginOrCustomHeader(req)) {
       throw new MerchantApiError(403, 'ORIGIN_DENIED', 'অনুরোধটি অনুমোদিত নয়।');
     }
 
+    // Option A: Linked Firebase Auth ID token (owner/staff account opening from Deals card)
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const requestedCampaignRef = String(
+      req.headers['x-campaign-id'] || req.query?.campaign || req.params?.campaignToken || req.body?.campaignId || ''
+    ).trim();
+
+    if (bearer && bearer.includes('.') && verifyFirebaseIdToken && requestedCampaignRef) {
+      const decoded = await verifyFirebaseIdToken(bearer);
+      if (decoded?.localId) {
+        const resolved = await resolveCampaignByTokenOrId(adminDb, requestedCampaignRef);
+        if (!resolved) {
+          throw new MerchantApiError(404, 'CAMPAIGN_NOT_FOUND', 'ক্যাম্পেইনটি পাওয়া যায়নি।');
+        }
+        const memberDocId = buildMerchantMemberDocId(resolved.campaignId, decoded.localId);
+        const memberSnap = await adminDb.collection('merchantMembers').doc(memberDocId).get();
+        if (memberSnap.exists) {
+          const member = memberSnap.data() as MerchantMemberDoc;
+          if (member.status === 'active') {
+            if (opts?.ownerOnly && member.role !== 'owner') {
+              throw new MerchantApiError(
+                403,
+                'OWNER_ONLY',
+                'এই পেজটি দেখার অনুমতি শুধু মালিকের (Owner) আছে।'
+              );
+            }
+            const nowIso = new Date().toISOString();
+            const fakeExp = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+            return {
+              sessionRef: null,
+              session: {
+                id: `fb-${decoded.localId.slice(0, 10)}`,
+                tokenHash: '',
+                campaignId: resolved.campaignId,
+                role: member.role,
+                actorName: member.memberName || decoded.displayName || decoded.email || (member.role === 'owner' ? 'Owner' : 'Staff'),
+                deviceInfo: summarizeDeviceUserAgent(req.headers['user-agent']),
+                createdAt: member.linkedAt || nowIso,
+                expiresAt: fakeExp,
+                active: true,
+                authType: 'firebase',
+                uid: decoded.localId
+              }
+            };
+          }
+        }
+        throw new MerchantApiError(
+          403,
+          'ACCESS_REVOKED',
+          'এই ব্যবসায় আপনার অ্যাক্সেস নেই অথবা বাতিল করা হয়েছে।'
+        );
+      }
+    }
+
+    // Option B: Existing 12-hour PIN session cookie
     const rawToken = extractMerchantRawToken(req);
     if (!rawToken) {
       throw new MerchantApiError(401, 'SESSION_REQUIRED', 'দয়া করে আপনার PIN দিয়ে Merchant Mode চালু করুন।');
@@ -356,7 +419,7 @@ export function mountMerchantRoutes({
       );
     }
 
-    return { sessionRef, session };
+    return { sessionRef, session: { ...session, authType: 'pin' } };
   }
 
   async function revokeCampaignSessions(
@@ -1143,21 +1206,38 @@ export function mountMerchantRoutes({
         const todayKey = getDhakaDateKey();
         const via = verified.payload.via === 'merchant_manual' ? 'merchant_manual' : 'merchant_qr';
 
+        const memberRef =
+          session.authType === 'firebase' && session.uid
+            ? adminDb.collection('merchantMembers').doc(buildMerchantMemberDocId(session.campaignId, session.uid))
+            : null;
+
         const result = await adminDb.runTransaction(async (tx) => {
           // ── PHASE 1: ALL READS FIRST (ZERO WRITES BEFORE THIS COMPLETES) ──
-          const [couponSnap, campSnap, freshSessionSnap] = await Promise.all([
+          const [couponSnap, campSnap, freshSessionSnap, freshMemberSnap] = await Promise.all([
             tx.get(couponRef),
             tx.get(campRef),
-            tx.get(sessionRef)
+            sessionRef ? tx.get(sessionRef) : Promise.resolve(null),
+            memberRef ? tx.get(memberRef) : Promise.resolve(null)
           ]);
 
           // ── PHASE 2: VALIDATE EVERYTHING IN MEMORY ──
-          if (!freshSessionSnap.exists) {
-            throw new MerchantApiError(401, 'SESSION_REVOKED', 'সেশনটি বাতিল করা হয়েছে। আবার PIN দিন।');
-          }
-          const freshSession = freshSessionSnap.data() as MerchantSessionDoc;
-          if (!freshSession.active || new Date(freshSession.expiresAt).getTime() <= Date.now()) {
-            throw new MerchantApiError(401, 'SESSION_EXPIRED', 'সেশনটি শেষ হয়ে গেছে। আবার PIN দিন।');
+          let freshSession: MerchantSessionDoc = session;
+          if (sessionRef) {
+            if (!freshSessionSnap || !freshSessionSnap.exists) {
+              throw new MerchantApiError(401, 'SESSION_REVOKED', 'সেশনটি বাতিল করা হয়েছে। আবার PIN দিন।');
+            }
+            freshSession = freshSessionSnap.data() as MerchantSessionDoc;
+            if (!freshSession.active || new Date(freshSession.expiresAt).getTime() <= Date.now()) {
+              throw new MerchantApiError(401, 'SESSION_EXPIRED', 'সেশনটি শেষ হয়ে গেছে। আবার PIN দিন।');
+            }
+          } else if (memberRef) {
+            if (!freshMemberSnap || !freshMemberSnap.exists) {
+              throw new MerchantApiError(403, 'ACCESS_REVOKED', 'এই ব্যবসায় আপনার অ্যাক্সেস বাতিল করা হয়েছে।');
+            }
+            const m = freshMemberSnap.data() as MerchantMemberDoc;
+            if (m.status !== 'active') {
+              throw new MerchantApiError(403, 'ACCESS_REVOKED', 'এই ব্যবসায় আপনার অ্যাক্সেস বাতিল করা হয়েছে।');
+            }
           }
 
           if (!couponSnap.exists) {
@@ -1240,9 +1320,11 @@ export function mountMerchantRoutes({
             redeemedCount: prevRedeemed + 1
           });
 
-          tx.update(sessionRef, {
-            lastScanAt: nowIso
-          });
+          if (sessionRef) {
+            tx.update(sessionRef, {
+              lastScanAt: nowIso
+            });
+          }
 
           tx.set(redemptionLogRef, {
             id: redemptionLogRef.id,
@@ -1719,7 +1801,7 @@ export function mountMerchantRoutes({
           adminDb,
           session.campaignId,
           'owner_revoke',
-          keepCurrent ? sessionRef.id : undefined
+          keepCurrent && sessionRef ? sessionRef.id : undefined
         );
         if (!keepCurrent) {
           clearMerchantCookie(req, res);
@@ -1906,4 +1988,17 @@ export function mountMerchantRoutes({
       }
     })
   );
+
+  // Mount Ad Creatives Approval + Merchant Account Linking + Staff Invite + Popup State routes
+  mountMerchantExtensionsRoutes({
+    app,
+    safeAsync,
+    getAdminDb,
+    verifyFirebaseIdToken,
+    verifyAdminRequest,
+    requireMerchantSession,
+    resolveCampaignByTokenOrId,
+    verifyOwnerPinHash,
+    isSameOriginOrCustomHeader
+  });
 }

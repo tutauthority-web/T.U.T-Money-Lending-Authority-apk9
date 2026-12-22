@@ -499,9 +499,12 @@ export async function showForegroundSystemNotification(
     options?.actions && options.actions.length > 0
       ? options.actions.slice(0, 2)
       : getNotificationActions(cleanTitle, cleanBody, targetUrl);
+  const rawImg = String(options?.image || "").trim();
   const safeImage =
-    options?.image && options.image.startsWith("/") && !options.image.startsWith("//")
-      ? options.image
+    rawImg &&
+    ((rawImg.startsWith("/") && !rawImg.startsWith("//")) ||
+      rawImg.startsWith("https://"))
+      ? rawImg
       : undefined;
   const swOptions: NotificationOptions & {
     data?: Record<string, string | undefined>;
@@ -512,7 +515,7 @@ export async function showForegroundSystemNotification(
     actions?: Array<{ action: string; title: string }>;
   } = {
     body: cleanBody,
-    icon: "/icon-192.png",
+    icon: safeImage || "/icon-192.png",
     badge: "/tut-notification-badge-v2.png",
     ...(safeImage ? { image: safeImage } : {}),
     tag: resolvedTag,

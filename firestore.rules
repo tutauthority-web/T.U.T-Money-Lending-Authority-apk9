@@ -227,6 +227,12 @@ service cloud.firestore {
              (!('clicks' in data) || isNumeric(data.clicks)) &&
              (!('logoUrl' in data) || data.logoUrl is string) &&
              (!('imageUrl' in data) || data.imageUrl is string) &&
+             (!('bannerImage' in data) || data.bannerImage is string) &&
+             (!('popupImage' in data) || data.popupImage is string) &&
+             (!('logoImage' in data) || data.logoImage is string) &&
+             (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 3)) &&
+             (!('imageFocalPoints' in data) || data.imageFocalPoints is map) &&
+             (!('hasPendingCreativeChange' in data) || data.hasPendingCreativeChange is bool) &&
              (!('videoUrl' in data) || data.videoUrl is string) &&
              (!('targetUrl' in data) || data.targetUrl is string) &&
              (!('specialOffer' in data) || data.specialOffer is string) &&
@@ -952,6 +958,9 @@ service cloud.firestore {
                        request.resource.data.discountBadge is string && request.resource.data.discountBadge.size() <= 40 &&
                        request.resource.data.senderNumber is string && request.resource.data.senderNumber.size() <= 30 &&
                        request.resource.data.trxId is string && request.resource.data.trxId.size() >= 4 && request.resource.data.trxId.size() <= 40 &&
+                       (!('applicantUid' in request.resource.data) || (isAuthenticated() && request.resource.data.applicantUid == request.auth.uid)) &&
+                       (!('applicantEmail' in request.resource.data) || (isAuthenticated() && request.resource.data.applicantEmail is string && request.resource.data.applicantEmail.size() <= 200)) &&
+                       (!('galleryImages' in request.resource.data) || (request.resource.data.galleryImages is list && request.resource.data.galleryImages.size() <= 3)) &&
                        !('approvedCampaignId' in request.resource.data) &&
                        !('reviewedBy' in request.resource.data);
       allow read, list, update, delete: if isAdmin();
@@ -1015,6 +1024,63 @@ service cloud.firestore {
 
     match /merchant_pin_attempts/{attemptKey} {
       allow read, list, create, update, delete: if false;
+    }
+
+    match /merchantMembers/{memberDocId} {
+      allow get: if isAdmin() || (
+        isAuthenticated() && (
+          resource == null ||
+          resource.data.uid == request.auth.uid ||
+          (
+            exists(/databases/$(database)/documents/merchantMembers/$(resource.data.campaignId + '__' + request.auth.uid)) &&
+            get(/databases/$(database)/documents/merchantMembers/$(resource.data.campaignId + '__' + request.auth.uid)).data.role == 'owner' &&
+            get(/databases/$(database)/documents/merchantMembers/$(resource.data.campaignId + '__' + request.auth.uid)).data.status == 'active'
+          )
+        )
+      );
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /merchant_invites/{inviteId} {
+      allow get: if isAdmin() || (
+        isAuthenticated() && (
+          resource == null ||
+          resource.data.invitedByUid == request.auth.uid ||
+          (
+            request.auth.token.email != null &&
+            request.auth.token.email_verified == true &&
+            resource.data.emailLower == request.auth.token.email.lower()
+          )
+        )
+      );
+      allow list: if isAdmin() || (
+        isAuthenticated() && (
+          resource.data.invitedByUid == request.auth.uid ||
+          (
+            request.auth.token.email != null &&
+            request.auth.token.email_verified == true &&
+            resource.data.emailLower == request.auth.token.email.lower()
+          )
+        )
+      );
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /creative_change_requests/{reqId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.submittedByUid == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.submittedByUid == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /popup_seen_state/{stateId} {
+      allow get: if isAdmin() || (isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create, update: if isAuthenticated() &&
+                               request.resource.data.userId == request.auth.uid &&
+                               request.resource.data.campaignId is string &&
+                               stateId == request.auth.uid + '__' + request.resource.data.campaignId;
+      allow delete: if isAdmin();
     }
 
     match /system_controls/{documentId} {

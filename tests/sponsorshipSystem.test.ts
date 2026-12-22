@@ -37,7 +37,17 @@ import {
   extractManualFallbackCode,
   extractMemberFirstName
 } from '../src/utils/merchantAnalytics';
+import {
+  buildPopupSeenDocId,
+  focalPointToObjectPosition,
+  isValidSafeImageUrl,
+  resolveCampaignCreatives,
+  sanitizeFocalPoint,
+  shouldShowPopupForCampaignState,
+  validateCreativeFile
+} from '../src/utils/creativeEngine';
 import { hashPinScrypt, verifyPinScrypt } from '../server/merchantRoutes';
+import { buildMerchantMemberDocId } from '../server/merchantExtensionsRoutes';
 
 // 1. Founding vs Regular pricing switch after 10 sponsors
 const cfgFounding = mergeSponsorshipConfig({ ...DEFAULT_SPONSORSHIP_CONFIG, foundingUsedCount: 0 });
@@ -293,4 +303,106 @@ assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/reset-owner-pin'));
 assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/revoke-sessions'));
 assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/merchant-summary'));
 
-console.log('ALL SPONSORSHIP & MERCHANT MODE TESTS PASSED (100%)');
+// 18. Creative validation: MIME & max size with Bangla errors
+assert.equal(validateCreativeFile({ type: 'image/jpeg', size: 1024 * 1024, name: 'a.jpg' }, 'banner').ok, true);
+assert.equal(validateCreativeFile({ type: 'image/webp', size: 1500 * 1024, name: 'logo.webp' }, 'logo').ok, true);
+const badMime = validateCreativeFile({ type: 'image/gif', size: 1000, name: 'anim.gif' }, 'banner');
+assert.equal(badMime.ok, false);
+if (!badMime.ok) assert.ok(badMime.messageBn.includes('JPG'));
+const tooBigLogo = validateCreativeFile({ type: 'image/png', size: 3 * 1024 * 1024, name: 'big.png' }, 'logo');
+assert.equal(tooBigLogo.ok, false);
+if (!tooBigLogo.ok) assert.ok(tooBigLogo.messageBn.includes('2MB'));
+const tooBigBanner = validateCreativeFile({ type: 'image/jpeg', size: 6 * 1024 * 1024, name: 'big.jpg' }, 'banner');
+assert.equal(tooBigBanner.ok, false);
+if (!tooBigBanner.ok) assert.ok(tooBigBanner.messageBn.includes('5MB'));
+
+// 19. Creative migration & popup fallback (old live campaign unchanged; no popup -> banner fallback)
+const legacyResolved = resolveCampaignCreatives({
+  imageUrl: 'https://cdn.example.com/old-banner.jpg',
+  logoUrl: 'https://cdn.example.com/old-logo.png'
+});
+assert.equal(legacyResolved.bannerImage, 'https://cdn.example.com/old-banner.jpg');
+assert.equal(legacyResolved.effectivePopupImage, 'https://cdn.example.com/old-banner.jpg');
+assert.equal(legacyResolved.popupUsesFallback, true);
+assert.equal(legacyResolved.logoImage, 'https://cdn.example.com/old-logo.png');
+assert.equal(legacyResolved.notificationThumbnail, 'https://cdn.example.com/old-logo.png');
+
+const separateResolved = resolveCampaignCreatives({
+  bannerImage: 'https://cdn.example.com/banner.jpg',
+  popupImage: 'https://cdn.example.com/popup.jpg',
+  logoImage: 'https://cdn.example.com/logo.png',
+  galleryImages: ['g1', 'g2', 'g3', 'g4']
+});
+assert.equal(separateResolved.effectivePopupImage, 'https://cdn.example.com/popup.jpg');
+assert.equal(separateResolved.popupUsesFallback, false);
+assert.equal(separateResolved.galleryImages.length, 3, 'Gallery images must cap at 3');
+
+// 20. Focal point clamping & safe image URL check
+assert.deepEqual(sanitizeFocalPoint({ x: -10, y: 150 }), { x: 0, y: 100 });
+assert.equal(focalPointToObjectPosition({ x: 30, y: 70 }), '30% 70%');
+assert.equal(isValidSafeImageUrl('https://example.com/a.jpg'), true);
+assert.equal(isValidSafeImageUrl('javascript:alert(1)'), false);
+
+// 21. Server-side popup frequency rules: once/day, dismiss hides day, claim hides permanently
+assert.equal(buildPopupSeenDocId('uid-1', 'sp-1'), 'uid-1__sp-1');
+assert.equal(
+  shouldShowPopupForCampaignState({
+    enabled: true,
+    isCheckoutOpen: false,
+    alreadyClaimed: false,
+    state: null,
+    todayDateKey: '2026-12-22'
+  }),
+  true
+);
+assert.equal(
+  shouldShowPopupForCampaignState({
+    enabled: true,
+    isCheckoutOpen: false,
+    alreadyClaimed: false,
+    state: { dismissedDateKey: '2026-12-22' },
+    todayDateKey: '2026-12-22'
+  }),
+  false
+);
+assert.equal(
+  shouldShowPopupForCampaignState({
+    enabled: true,
+    isCheckoutOpen: false,
+    alreadyClaimed: false,
+    state: { dismissedDateKey: '2026-12-21' },
+    todayDateKey: '2026-12-22'
+  }),
+  true
+);
+assert.equal(
+  shouldShowPopupForCampaignState({
+    enabled: true,
+    isCheckoutOpen: false,
+    alreadyClaimed: true,
+    state: { dismissedDateKey: '2026-12-20' },
+    todayDateKey: '2026-12-22'
+  }),
+  false
+);
+assert.equal(
+  shouldShowPopupForCampaignState({
+    enabled: true,
+    isCheckoutOpen: false,
+    alreadyClaimed: false,
+    state: { permanentlyHidden: true },
+    todayDateKey: '2026-12-22'
+  }),
+  false
+);
+
+// 22. Deterministic merchant member doc ID & UI/security wiring audit
+assert.equal(buildMerchantMemberDocId('sp-abc', 'uid-xyz'), 'sp-abc__uid-xyz');
+const merchantExtSrc = fs.readFileSync(path.join(process.cwd(), 'server/merchantExtensionsRoutes.ts'), 'utf8');
+assert.ok(merchantExtSrc.includes('user.emailVerified'), 'Invite acceptance must check emailVerified');
+assert.ok(merchantExtSrc.includes('ALREADY_LINKED'), 'Must block second account claiming linked business');
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/linked-members'));
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/unlink-member'));
+assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/relink-owner'));
+
+console.log('ALL SPONSORSHIP, MERCHANT MODE, CREATIVES & LINKING TESTS PASSED (100%)');

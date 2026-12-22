@@ -31,6 +31,7 @@ interface MerchantScannerOverlayProps {
   isCampaignExpired: boolean;
   onRedeemed: () => void;
   onClose: () => void;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
 }
 
 type OverlayPhase = 'scan' | 'manual' | 'checking' | 'preview' | 'confirming' | 'success' | 'failure';
@@ -117,7 +118,8 @@ export const MerchantScannerOverlay: React.FC<MerchantScannerOverlayProps> = ({
   businessName,
   isCampaignExpired,
   onRedeemed,
-  onClose
+  onClose,
+  getAuthHeaders
 }) => {
   const [phase, setPhase] = useState<OverlayPhase>(isCampaignExpired ? 'failure' : initialMode);
   const [manualCode, setManualCode] = useState('');
@@ -163,12 +165,14 @@ export const MerchantScannerOverlay: React.FC<MerchantScannerOverlayProps> = ({
       stopCamera();
       setPhase('checking');
       try {
+        const extraHeaders = getAuthHeaders ? await getAuthHeaders() : {};
         const resp = await fetch('/api/merchant/scan-preview', {
           method: 'POST',
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'X-Requested-With': 'tut-merchant'
+            'X-Requested-With': 'tut-merchant',
+            ...extraHeaders
           },
           body: JSON.stringify(payload)
         });
@@ -188,7 +192,7 @@ export const MerchantScannerOverlay: React.FC<MerchantScannerOverlayProps> = ({
         setPhase('failure');
       }
     },
-    [stopCamera]
+    [stopCamera, getAuthHeaders]
   );
 
   // Start device camera + jsQR scan loop while in 'scan' phase
@@ -299,12 +303,14 @@ export const MerchantScannerOverlay: React.FC<MerchantScannerOverlayProps> = ({
     if (!tok) return;
     setPhase('confirming');
     try {
+      const extraHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const resp = await fetch('/api/merchant/confirm-redeem', {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'tut-merchant'
+          'X-Requested-With': 'tut-merchant',
+          ...extraHeaders
         },
         body: JSON.stringify({ previewToken: tok })
       });

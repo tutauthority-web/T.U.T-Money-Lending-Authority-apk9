@@ -6,8 +6,10 @@ import {
   Clock,
   History,
   Home,
+  Image as ImageIcon,
   KeyRound,
   Keyboard,
+  Link2,
   Loader2,
   Lock,
   QrCode,
@@ -16,6 +18,8 @@ import {
   User,
   XCircle
 } from 'lucide-react';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
+import { auth } from '../../firebase';
 import type {
   MerchantDashboardData,
   MerchantHomeData,
@@ -30,7 +34,7 @@ interface MerchantModePageProps {
   campaignToken: string;
 }
 
-type MerchantTab = 'home' | 'coupons' | 'report' | 'history' | 'profile';
+type MerchantTab = 'home' | 'coupons' | 'report' | 'history' | 'creatives' | 'profile';
 
 export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToken }) => {
   const [loading, setLoading] = useState(true);
@@ -42,10 +46,18 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
   const [tab, setTab] = useState<MerchantTab>(() => {
     if (typeof window !== 'undefined') {
       const t = new URLSearchParams(window.location.search).get('tab');
-      if (t === 'coupons' || t === 'report' || t === 'history' || t === 'profile') return t;
+      if (t === 'coupons' || t === 'report' || t === 'history' || t === 'creatives' || t === 'profile') {
+        return t;
+      }
     }
     return 'home';
   });
+
+  // Firebase Auth user tracking (for zero-PIN linked account access & Claim Owner)
+  const [fbReady, setFbReady] = useState(false);
+  const [fbUserEmail, setFbUserEmail] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMsg, setClaimMsg] = useState('');
 
   // Shift login state
   const [pin, setPin] = useState('');
@@ -54,7 +66,13 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
   const [lockedUntilMs, setLockedUntilMs] = useState(0);
 
   // Scanner overlay state
-  const [scannerMode, setScannerMode] = useState<'scan' | 'manual' | null>(null);
+  const [scannerMode, setScannerMode] = useState<'scan' | 'manual' | null>(() => {
+    if (typeof window !== 'undefined') {
+      const s = new URLSearchParams(window.location.search).get('scan');
+      if (s === '1') return 'scan';
+    }
+    return null;
+  });
   const [toastMsg, setToastMsg] = useState('');
 
   const notify = useCallback((msg: string) => {
@@ -62,13 +80,35 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
     setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   }, []);
 
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setFbUserEmail(u?.email || '');
+      setFbReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const out: Record<string, string> = { 'X-Campaign-Id': campaignToken };
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        out.Authorization = `Bearer ${idToken}`;
+      }
+    } catch {
+      // Fall back to PIN session cookie if present
+    }
+    return out;
+  }, [campaignToken]);
+
   const fetchHome = useCallback(async () => {
+    const authHeaders = await getAuthHeaders();
     const resp = await fetch('/api/merchant/home', {
       credentials: 'include',
-      headers: { 'X-Requested-With': 'tut-merchant' }
+      headers: { 'X-Requested-With': 'tut-merchant', ...authHeaders }
     });
     const out = await resp.json().catch(() => ({}));
-    if (resp.status === 401) {
+    if (resp.status === 401 || resp.status === 403) {
       setSession(null);
       setHomeData(null);
       setDashboardData(null);
@@ -79,22 +119,23 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
       setHomeData(h);
       setCampaign(h.campaign);
       setSession(h.session);
-      // Enforce staff tab restriction even on direct URL (?tab=report)
-      if (h.session.role === 'staff' && (tab === 'report' || tab === 'history')) {
+      // Enforce staff tab restriction even on direct URL (?tab=report, ?tab=history, ?tab=creatives)
+      if (h.session.role === 'staff' && (tab === 'report' || tab === 'history' || tab === 'creatives')) {
         setTab('home');
       }
       return true;
     }
     return false;
-  }, [tab]);
+  }, [tab, getAuthHeaders]);
 
   const fetchOwnerDashboard = useCallback(async (from?: string, to?: string) => {
     const qs = new URLSearchParams();
     if (from) qs.set('from', from);
     if (to) qs.set('to', to);
+    const authHeaders = await getAuthHeaders();
     const resp = await fetch(`/api/merchant/dashboard${qs.toString() ? `?${qs.toString()}` : ''}`, {
       credentials: 'include',
-      headers: { 'X-Requested-With': 'tut-merchant' }
+      headers: { 'X-Requested-With': 'tut-merchant', ...authHeaders }
     });
     const out = await resp.json().catch(() => ({}));
     if (resp.ok && out?.success && out?.data) {
@@ -103,19 +144,23 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
       setDashboardData(null);
       setTab('home');
     }
-  }, []);
+  }, [getAuthHeaders]);
 
-  // Initial context check — auto-opens Merchant Mode if 12h cookie is valid!
+  // Initial context check — auto-opens Merchant Mode via 12h PIN cookie OR linked Firebase Auth UID!
   useEffect(() => {
+    if (!fbReady) return;
     let active = true;
     document.title = 'T.U.T. Merchant Mode';
     setLoading(true);
     setFatalError('');
 
-    fetch(`/api/merchant/context/${encodeURIComponent(campaignToken)}`, {
-      credentials: 'include'
-    })
-      .then(async (resp) => {
+    (async () => {
+      try {
+        const authHeaders = await getAuthHeaders();
+        const resp = await fetch(`/api/merchant/context/${encodeURIComponent(campaignToken)}`, {
+          credentials: 'include',
+          headers: authHeaders
+        });
         const out = await resp.json().catch(() => ({}));
         if (!active) return;
         if (!resp.ok || !out?.success || !out?.campaign) {
@@ -130,21 +175,22 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
           if (out.session.role === 'owner') {
             await fetchOwnerDashboard();
           } else {
-            setTab((prev) => (prev === 'report' || prev === 'history' ? 'home' : prev));
+            setTab((prev) =>
+              prev === 'report' || prev === 'history' || prev === 'creatives' ? 'home' : prev
+            );
           }
         }
-      })
-      .catch(() => {
+      } catch {
         if (active) setFatalError('এই মুহূর্তে সংযোগ করা যাচ্ছে না, একটু পরে আবার চেষ্টা করুন।');
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    })();
 
     return () => {
       active = false;
     };
-  }, [campaignToken, fetchHome, fetchOwnerDashboard]);
+  }, [campaignToken, fbReady, getAuthHeaders, fetchHome, fetchOwnerDashboard]);
 
   // Live refresh every 12 seconds when tab visible (no page reload!)
   useEffect(() => {
@@ -217,8 +263,50 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
     }
   };
 
+  const handleClaimOwnerAccount = async () => {
+    if (claimBusy) return;
+    setClaimBusy(true);
+    setClaimMsg('');
+    try {
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        const provider = new GoogleAuthProvider();
+        const cred = await signInWithPopup(auth, provider);
+        currentUser = cred.user;
+        setFbUserEmail(currentUser.email || '');
+      }
+      const idToken = await currentUser.getIdToken();
+      const resp = await fetch('/api/merchant/claim-owner', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'tut-merchant',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ campaignToken })
+      });
+      const out = await resp.json().catch(() => ({}));
+      if (resp.ok && out?.success) {
+        const msg = out.message || 'আপনার ব্যবসা সফলভাবে অ্যাকাউন্টে যুক্ত হয়েছে!';
+        setClaimMsg(msg);
+        notify(msg);
+      } else {
+        setClaimMsg(out?.message || 'ব্যবসা যুক্ত করা যায়নি।');
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/popup-closed-by-user') {
+        setClaimMsg('লগইন বাতিল করা হয়েছে।');
+      } else {
+        setClaimMsg('Google লগইন সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।');
+      }
+    } finally {
+      setClaimBusy(false);
+    }
+  };
+
   const switchTab = (next: MerchantTab) => {
-    if (session?.role === 'staff' && (next === 'report' || next === 'history')) {
+    if (session?.role === 'staff' && (next === 'report' || next === 'history' || next === 'creatives')) {
       notify('এই পেজটি দেখার অনুমতি শুধু মালিকের আছে।');
       return;
     }
@@ -355,6 +443,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
         { id: 'home', label: 'হোম', icon: Home },
         { id: 'coupons', label: 'কুপন', icon: Ticket },
         { id: 'report', label: 'রিপোর্ট', icon: BarChart3 },
+        { id: 'creatives', label: 'ক্রিয়েটিভ', icon: ImageIcon },
         { id: 'history', label: 'হিস্ট্রি', icon: History },
         { id: 'profile', label: 'প্রোফাইল', icon: User }
       ]
@@ -416,6 +505,36 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
       <main className="max-w-lg mx-auto px-4 py-5 space-y-5">
         {tab === 'home' && (
           <>
+            {/* Owner claim-to-Google-account CTA */}
+            {isOwner && (
+              <div className="rounded-2xl bg-[#0B1430] border border-amber-500/30 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-amber-300 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>অ্যাকাউন্ট লিংক</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {fbUserEmail
+                        ? `লগইন: ${fbUserEmail}`
+                        : 'Google অ্যাকাউন্টে যুক্ত করলে ভবিষ্যতে PIN ছাড়াই Deals থেকে খুলতে পারবেন।'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={claimBusy}
+                    onClick={() => void handleClaimOwnerAccount()}
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-black cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    {claimBusy ? 'যুক্ত হচ্ছে...' : 'আমার অ্যাকাউন্টে যুক্ত করুন'}
+                  </button>
+                </div>
+                {claimMsg && (
+                  <div className="text-[11px] text-emerald-300 font-semibold">{claimMsg}</div>
+                )}
+              </div>
+            )}
+
             {/* Expiry warning */}
             {campaign.isExpired && (
               <div className="rounded-2xl bg-amber-500/15 border border-amber-400/45 p-3.5 text-xs text-amber-200 flex items-center justify-between gap-3">
@@ -567,7 +686,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
           </section>
         )}
 
-        {/* OWNER full dashboard / coupons / report / history / profile */}
+        {/* OWNER full dashboard / coupons / report / creatives / history / profile */}
         {isOwner && tab !== 'home' && (
           dashboardData ? (
             <MerchantOwnerSections
@@ -577,6 +696,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
               onOpenScan={() => setScannerMode('scan')}
               onLock={handleLock}
               notify={notify}
+              getAuthHeaders={getAuthHeaders}
             />
           ) : (
             <div className="rounded-2xl bg-[#0B1430] border border-white/10 p-10 text-center space-y-2">
@@ -589,7 +709,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
 
       {/* Bottom Navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-[#070E24]/95 backdrop-blur-md border-t border-white/10">
-        <div className="max-w-lg mx-auto px-2 py-2 flex items-center justify-around">
+        <div className="max-w-lg mx-auto px-1 py-2 flex items-center justify-around overflow-x-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -598,7 +718,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-bold cursor-pointer transition-colors ${
+                className={`flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-bold cursor-pointer transition-colors shrink-0 ${
                   active ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -618,6 +738,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
           isCampaignExpired={campaign.isExpired}
           onRedeemed={handleAfterRedeem}
           onClose={() => setScannerMode(null)}
+          getAuthHeaders={getAuthHeaders}
         />
       )}
     </div>

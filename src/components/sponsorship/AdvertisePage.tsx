@@ -1,19 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   CheckCircle2,
   Copy,
+  Link2,
   Megaphone,
   MessageCircle,
   ShieldCheck,
   Sparkles,
-  Upload,
   Users,
   AlertCircle,
   Loader2
 } from 'lucide-react';
-import { db } from '../../firebase';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
+import { auth, db } from '../../firebase';
 import {
   loadSponsorshipConfig,
   submitSponsorApplication
@@ -26,7 +27,9 @@ import {
   normalizeBangladeshWhatsapp,
   resolveEffectivePackagePrice
 } from '../../utils/sponsorshipEngine';
+import { resolveCampaignCreatives } from '../../utils/creativeEngine';
 import type {
+  CampaignCreativesBundle,
   SponsorCategory,
   SponsorPackageId,
   SponsorPaymentMethod,
@@ -37,40 +40,20 @@ import {
   buildAdvertiseUrl
 } from '../../utils/sponsorshipShare';
 import { ShareActionsBar } from './ShareActionsBar';
+import { CreativeManager } from './CreativeManager';
 
-async function compressLogoToDataUrl(file: File, maxDim: number = 320): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let w = img.width;
-        let h = img.height;
-        if (w > h && w > maxDim) {
-          h = Math.round((h * maxDim) / w);
-          w = maxDim;
-        } else if (h >= w && h > maxDim) {
-          w = Math.round((w * maxDim) / h);
-          h = maxDim;
-        }
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Image processing unavailable'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.82));
-      };
-      img.onerror = () => reject(new Error('ছবিটি পড়া যায়নি'));
-      img.src = String(ev.target?.result || '');
-    };
-    reader.onerror = () => reject(new Error('ফাইলটি পড়া যায়নি'));
-    reader.readAsDataURL(file);
-  });
-}
+const EMPTY_CREATIVES: CampaignCreativesBundle = {
+  bannerImage: '',
+  popupImage: '',
+  logoImage: '',
+  galleryImages: [],
+  videoUrl: '',
+  imageFocalPoints: {
+    banner: { x: 50, y: 50 },
+    popup: { x: 50, y: 50 },
+    logo: { x: 50, y: 50 }
+  }
+};
 
 export const AdvertisePage: React.FC = () => {
   const [config, setConfig] = useState<SponsorshipConfigDoc>(DEFAULT_SPONSORSHIP_CONFIG);
@@ -85,8 +68,10 @@ export const AdvertisePage: React.FC = () => {
   const [offerTerms, setOfferTerms] = useState('');
   const [discountBadge, setDiscountBadge] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [bannerUrl, setBannerUrl] = useState('');
+  const [creatives, setCreatives] = useState<CampaignCreativesBundle>(EMPTY_CREATIVES);
+  const [applicantUid, setApplicantUid] = useState('');
+  const [applicantEmail, setApplicantEmail] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
 
   const [paymentMethod, setPaymentMethod] = useState<SponsorPaymentMethod>('bKash');
   const [senderNumber, setSenderNumber] = useState('');
@@ -103,8 +88,13 @@ export const AdvertisePage: React.FC = () => {
   const [renewFromCampaignId, setRenewFromCampaignId] = useState('');
   const [renewBannerName, setRenewBannerName] = useState('');
 
-  const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const bannerInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setApplicantUid(u?.uid || '');
+      setApplicantEmail(u?.email || '');
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     document.title = 'T.U.T. স্পনসরশিপ ও বিজ্ঞাপন | Advertise With Us';
@@ -142,8 +132,17 @@ export const AdvertisePage: React.FC = () => {
         if (p.offerHeadline) setOfferHeadline(String(p.offerHeadline));
         if (p.offerTerms) setOfferTerms(String(p.offerTerms));
         if (p.discountBadge) setDiscountBadge(String(p.discountBadge));
-        if (p.logoUrl) setLogoUrl(String(p.logoUrl));
-        if (p.imageUrl) setBannerUrl(String(p.imageUrl));
+        if (p.logoUrl || p.imageUrl || p.bannerImage || p.popupImage || p.logoImage) {
+          const resolved = resolveCampaignCreatives(p);
+          setCreatives({
+            bannerImage: resolved.bannerImage,
+            popupImage: resolved.popupImage,
+            logoImage: resolved.logoImage,
+            galleryImages: resolved.galleryImages,
+            videoUrl: resolved.videoUrl,
+            imageFocalPoints: resolved.imageFocalPoints
+          });
+        }
         if (p.targetUrl) setTargetUrl(String(p.targetUrl));
         if (p.packageId && SPONSOR_PACKAGE_ORDER.includes(p.packageId as SponsorPackageId)) {
           setSelectedPackage(p.packageId as SponsorPackageId);
@@ -180,27 +179,17 @@ export const AdvertisePage: React.FC = () => {
     }
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
+  const handleGoogleSignIn = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
     try {
-      const dataUrl = await compressLogoToDataUrl(file, 260);
-      setLogoUrl(dataUrl);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'লোগো আপলোড করা যায়নি।');
-    }
-  };
-
-  const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setErrorMsg('');
-    try {
-      const dataUrl = await compressLogoToDataUrl(file, 960);
-      setBannerUrl(dataUrl);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'ব্যানার ছবি আপলোড করা যায়নি।');
+      const cred = await signInWithPopup(auth, new GoogleAuthProvider());
+      setApplicantUid(cred.user.uid);
+      setApplicantEmail(cred.user.email || '');
+    } catch {
+      // User dismissed popup
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -217,8 +206,15 @@ export const AdvertisePage: React.FC = () => {
         offerHeadline,
         offerTerms,
         discountBadge,
-        logoUrl,
-        imageUrl: bannerUrl,
+        logoUrl: creatives.logoImage,
+        imageUrl: creatives.bannerImage,
+        bannerImage: creatives.bannerImage,
+        popupImage: creatives.popupImage,
+        logoImage: creatives.logoImage,
+        galleryImages: creatives.galleryImages,
+        videoUrl: creatives.videoUrl,
+        imageFocalPoints: creatives.imageFocalPoints,
+        ...(applicantUid ? { applicantUid, applicantEmail } : {}),
         targetUrl,
         packageId: selectedPackage,
         paymentMethod,
@@ -309,8 +305,7 @@ export const AdvertisePage: React.FC = () => {
                   setDiscountBadge('');
                   setTrxId('');
                   setSenderNumber('');
-                  setLogoUrl('');
-                  setBannerUrl('');
+                  setCreatives(EMPTY_CREATIVES);
                 }}
                 className="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs hover:bg-amber-400 cursor-pointer"
               >
@@ -464,7 +459,25 @@ export const AdvertisePage: React.FC = () => {
               onSubmit={handleSubmit}
               className="rounded-3xl bg-[#0B1430] border border-white/10 p-6 sm:p-8 space-y-6 shadow-2xl"
             >
-              <h2 className="text-lg font-black text-white">বিজ্ঞাপনের তথ্য দিন</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-black text-white">বিজ্ঞাপনের তথ্য দিন</h2>
+                {applicantUid ? (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>অনুমোদনে অটো-লিংক: {applicantEmail || 'যুক্ত অ্যাকাউন্ট'}</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-[11px] font-bold text-amber-300 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>{signingIn ? 'লগইন হচ্ছে...' : 'Google লগইন (ঐচ্ছিক অটো-লিংক)'}</span>
+                  </button>
+                )}
+              </div>
 
               {renewFromCampaignId && (
                 <div className="rounded-2xl bg-amber-500/12 border border-amber-400/40 p-3.5 text-xs text-amber-200 flex items-start gap-2.5">
@@ -574,61 +587,26 @@ export const AdvertisePage: React.FC = () => {
                 </label>
               </div>
 
-              {/* Logo & optional Banner Upload */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-4 flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
-                    ) : (
-                      <Upload className="w-5 h-5 text-slate-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-bold text-white">লোগো ছবি (ঐচ্ছিক)</div>
-                    <input
-                      ref={logoInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleLogoUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => logoInputRef.current?.click()}
-                      className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 cursor-pointer"
-                    >
-                      {logoUrl ? 'লোগো পরিবর্তন করুন' : 'লোগো আপলোড'}
-                    </button>
-                  </div>
+              {/* Creative Manager (Banner 16:9, Popup 4:5, Logo 1:1, Gallery up to 3 + Live Preview) */}
+              <div className="rounded-2xl bg-[#071029] border border-white/10 p-4 sm:p-5 space-y-3">
+                <div>
+                  <h3 className="text-sm font-black text-amber-300">বিজ্ঞাপনের ছবি ও প্রিভিউ</h3>
+                  <p className="text-[11px] text-slate-400">
+                    প্রতিটি জায়গার জন্য আলাদা ছবি দিন — যেমন সদস্যরা দেখবে ঠিক সেভাবেই নিচে প্রিভিউ দেখুন।
+                  </p>
                 </div>
-
-                <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-4 flex items-center gap-4">
-                  <div className="w-20 h-14 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
-                    {bannerUrl ? (
-                      <img src={bannerUrl} alt="Banner" className="w-full h-full object-cover" />
-                    ) : (
-                      <Upload className="w-5 h-5 text-slate-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-bold text-white">ব্যানার/পোস্টার ছবি (ঐচ্ছিক)</div>
-                    <input
-                      ref={bannerInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleBannerUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => bannerInputRef.current?.click()}
-                      className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-amber-300 cursor-pointer"
-                    >
-                      {bannerUrl ? 'ব্যানার পরিবর্তন করুন' : 'ব্যানার আপলোড'}
-                    </button>
-                  </div>
-                </div>
+                <CreativeManager
+                  value={creatives}
+                  onChange={setCreatives}
+                  previewMeta={{
+                    businessName: businessName || 'আপনার ব্যবসা',
+                    category,
+                    offerHeadline: offerHeadline || 'আপনার অফারের শিরোনাম',
+                    offerTerms,
+                    discountBadge: discountBadge || 'OFFER',
+                    ctaLabel: 'কুপন ক্লেইম করুন'
+                  }}
+                />
               </div>
 
               {/* Payment Step */}

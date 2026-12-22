@@ -24,8 +24,11 @@ import type {
   SponsorRecordTokenDoc,
   SponsorRedemptionLogDoc,
   SponsorDeletedLogDoc,
-  SponsorshipConfigDoc
+  SponsorshipConfigDoc,
+  CreativeFocalPoints,
+  MerchantMemberDoc
 } from '../types/sponsorship';
+import { extractCreativesPayloadForSave, resolveCampaignCreatives } from '../utils/creativeEngine';
 import {
   DEFAULT_SPONSORSHIP_CONFIG,
   addDaysToDateKey,
@@ -99,7 +102,15 @@ export interface SubmitSponsorApplicationInput {
   discountBadge: string;
   logoUrl: string;
   imageUrl?: string;
+  bannerImage?: string;
+  popupImage?: string;
+  logoImage?: string;
+  galleryImages?: string[];
+  videoUrl?: string;
+  imageFocalPoints?: CreativeFocalPoints;
   targetUrl?: string;
+  applicantUid?: string;
+  applicantEmail?: string;
   packageId: SponsorPackageId;
   paymentMethod: SponsorPaymentMethod;
   senderNumber: string;
@@ -136,6 +147,16 @@ export async function submitSponsorApplication(
   const appId = `spa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const safeTargetUrl = sanitizeExternalUrl(input.targetUrl);
 
+  const resolvedCreatives = resolveCampaignCreatives({
+    bannerImage: input.bannerImage || input.imageUrl || '',
+    popupImage: input.popupImage || '',
+    logoImage: input.logoImage || input.logoUrl || '',
+    galleryImages: input.galleryImages || [],
+    videoUrl: input.videoUrl || '',
+    imageFocalPoints: input.imageFocalPoints
+  });
+  const creativesSave = extractCreativesPayloadForSave(resolvedCreatives);
+
   const payload: SponsorshipApplicationDoc = {
     id: appId,
     businessName,
@@ -145,9 +166,17 @@ export async function submitSponsorApplication(
     offerHeadline,
     offerTerms,
     discountBadge,
-    logoUrl: input.logoUrl || '',
-    imageUrl: input.imageUrl || '',
+    logoUrl: creativesSave.logoUrl || '',
+    imageUrl: creativesSave.imageUrl || '',
+    bannerImage: creativesSave.bannerImage || '',
+    popupImage: creativesSave.popupImage || '',
+    logoImage: creativesSave.logoImage || '',
+    galleryImages: creativesSave.galleryImages || [],
+    ...(creativesSave.videoUrl ? { videoUrl: creativesSave.videoUrl } : {}),
+    imageFocalPoints: creativesSave.imageFocalPoints,
     targetUrl: safeTargetUrl,
+    ...(input.applicantUid ? { applicantUid: input.applicantUid } : {}),
+    ...(input.applicantEmail ? { applicantEmail: input.applicantEmail } : {}),
     packageId: input.packageId,
     packageName: pkg.nameEn,
     durationDays: effective.durationDays,
@@ -223,6 +252,16 @@ export async function approveSponsorApplication(params: {
 
   const nowIso = new Date().toISOString();
 
+  const resolvedAppCreatives = resolveCampaignCreatives({
+    bannerImage: application.bannerImage || application.imageUrl || '',
+    popupImage: application.popupImage || '',
+    logoImage: application.logoImage || application.logoUrl || '',
+    galleryImages: application.galleryImages || [],
+    videoUrl: application.videoUrl || '',
+    imageFocalPoints: application.imageFocalPoints
+  });
+  const savedAppCreatives = extractCreativesPayloadForSave(resolvedAppCreatives);
+
   const campaignPayload: Omit<LiveSponsoredCampaign, 'id'> = {
     companyName: application.businessName,
     dealValue: expectedAmount,
@@ -246,8 +285,14 @@ export async function approveSponsorApplication(params: {
     redeemedCount: 0,
     startDate,
     endDate,
-    logoUrl: application.logoUrl || '',
-    imageUrl: application.imageUrl || '',
+    logoUrl: savedAppCreatives.logoUrl || '',
+    imageUrl: savedAppCreatives.imageUrl || '',
+    bannerImage: savedAppCreatives.bannerImage || '',
+    popupImage: savedAppCreatives.popupImage || '',
+    logoImage: savedAppCreatives.logoImage || '',
+    galleryImages: savedAppCreatives.galleryImages || [],
+    ...(savedAppCreatives.videoUrl ? { videoUrl: savedAppCreatives.videoUrl } : {}),
+    imageFocalPoints: savedAppCreatives.imageFocalPoints,
     targetUrl: sanitizeExternalUrl(application.targetUrl),
     placement,
     targetAudience: 'all',
@@ -315,6 +360,25 @@ export async function approveSponsorApplication(params: {
     reviewedBy: adminEmail,
     reviewedAt: nowIso
   });
+
+  // Automatically link logged-in applicant as verified owner in merchantMembers
+  if (application.applicantUid && application.applicantUid.trim().length > 0) {
+    const ownerUid = application.applicantUid.trim();
+    const memberDocId = `${campaignId}__${ownerUid}`;
+    const ownerMember: MerchantMemberDoc = {
+      id: memberDocId,
+      campaignId,
+      businessId: campaignId,
+      uid: ownerUid,
+      role: 'owner',
+      status: 'active',
+      memberEmail: application.applicantEmail || '',
+      memberName: application.ownerName || application.businessName,
+      linkedAt: nowIso,
+      linkedBy: `approval:${adminEmail}`
+    };
+    batch.set(doc(db, 'merchantMembers', memberDocId), ownerMember);
+  }
 
   if (application.isFoundingPrice) {
     batch.set(

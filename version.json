@@ -1,7 +1,7 @@
 {
-  "version": "1.8.0",
-  "build": 15,
+  "version": "1.9.0",
+  "build": 16,
   "bumpType": "MINOR",
   "minSupportedBuild": 0,
-  "whatsNew": "Launched Merchant Mode (/merchant/[token]) with 12-hour HttpOnly device sessions, scrypt-hashed Owner & Staff PINs (5-attempt 15-min lockout), live camera QR scanner with rotating 60-second signed member QR codes, two-step preview-before-redeem with Bangla success/error screens, dense Owner Business Dashboard with 7-day chart and clamped conversion funnel, one-tap campaign renewal (/advertise?renew=[token]), and Admin session monitoring, PIN reset, and remote revoke controls."
+  "whatsNew": "Upgraded Ad Creatives with separate placement slots (Banner 16:9, Popup 4:5, Logo 1:1, up to 3 gallery images, focal-point crop preview, live 3-channel preview), backward-compatible fallback, server-side popup frequency rules (once/day, dismiss hides today, claim hides permanently), admin approval queue for live creative edits, and full Merchant Account Linking (Google auto-link on approval, PIN claim flow, Deals 'আমার ব্যবসা' card, email staff invites with verified-email acceptance, instant revocation, and admin unlink/relink controls)."
 }
