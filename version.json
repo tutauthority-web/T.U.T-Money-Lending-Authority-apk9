@@ -1,7 +1,7 @@
 {
-  "version": "1.9.0",
-  "build": 16,
-  "bumpType": "MINOR",
+  "version": "1.9.1",
+  "build": 17,
+  "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Upgraded Ad Creatives with separate placement slots (Banner 16:9, Popup 4:5, Logo 1:1, up to 3 gallery images, focal-point crop preview, live 3-channel preview), backward-compatible fallback, server-side popup frequency rules (once/day, dismiss hides today, claim hides permanently), admin approval queue for live creative edits, and full Merchant Account Linking (Google auto-link on approval, PIN claim flow, Deals 'আমার ব্যবসা' card, email staff invites with verified-email acceptance, instant revocation, and admin unlink/relink controls)."
+  "whatsNew": "Hardened logged-out token-authenticated sponsor-record, merchant, and verify-coupon links: prevented secret recordToken leakage on public campaignId lookup, hid internal admin ledger notes on public sponsor records, fixed PIN session cookie fallback when an unrelated Google account is signed in, and added a fast auth-init fallback so /merchant/[token] never hangs when logged out."
 }

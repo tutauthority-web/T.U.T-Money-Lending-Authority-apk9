@@ -81,11 +81,18 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
   }, []);
 
   useEffect(() => {
+    const fallbackTimer = window.setTimeout(() => {
+      setFbReady(true);
+    }, 1500);
     const unsub = onAuthStateChanged(auth, (u) => {
+      window.clearTimeout(fallbackTimer);
       setFbUserEmail(u?.email || '');
       setFbReady(true);
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, []);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {

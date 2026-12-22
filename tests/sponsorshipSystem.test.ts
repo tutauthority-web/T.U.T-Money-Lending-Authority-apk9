@@ -405,4 +405,15 @@ assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/linked-members'));
 assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/unlink-member'));
 assert.ok(adminAppsSrc.includes('/api/sponsorship/admin/relink-owner'));
 
+// 23. Logged-out token endpoints & safe field guarantees
+const sponsorRoutesSrc = fs.readFileSync(path.join(process.cwd(), 'server/sponsorshipRoutes.ts'), 'utf8');
+const merchantRoutesSrc2 = fs.readFileSync(path.join(process.cwd(), 'server/merchantRoutes.ts'), 'utf8');
+assert.ok(sponsorRoutesSrc.includes("'/api/sponsorship/record/:token'"));
+assert.ok(sponsorRoutesSrc.includes("notes: ''"), 'Public sponsor record must not expose internal admin notes');
+assert.ok(sponsorRoutesSrc.includes("'/api/sponsorship/verify-campaign-info'"));
+assert.ok(sponsorRoutesSrc.includes("'/api/sponsorship/verify-coupon'"));
+assert.ok(merchantRoutesSrc2.includes("'/api/merchant/context/:campaignToken'"));
+assert.ok(merchantRoutesSrc2.includes('matchedBySecretToken: false'), 'Public campaignId fallback must never leak secret recordToken');
+assert.ok(merchantRoutesSrc2.includes('const fallbackCookieToken = extractMerchantRawToken(req);'), 'Unlinked Firebase account must not block a valid PIN cookie session');
+
 console.log('ALL SPONSORSHIP, MERCHANT MODE, CREATIVES & LINKING TESTS PASSED (100%)');

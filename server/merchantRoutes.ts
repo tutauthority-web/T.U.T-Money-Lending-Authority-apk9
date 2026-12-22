@@ -289,13 +289,18 @@ export function mountMerchantRoutes({
   async function resolveCampaignByTokenOrId(
     adminDb: Firestore,
     tokenOrId: string
-  ): Promise<{ campaignId: string; campaignToken: string; camp: LiveSponsoredCampaign } | null> {
+  ): Promise<{
+    campaignId: string;
+    campaignToken: string;
+    camp: LiveSponsoredCampaign;
+    matchedBySecretToken: boolean;
+  } | null> {
     const clean = String(tokenOrId || '').trim();
     if (!clean || clean.length < 4 || clean.length > 140 || !/^[A-Za-z0-9_-]+$/.test(clean)) {
       return null;
     }
 
-    // Try record token first (unguessable permanent token)
+    // Try record token first (unguessable permanent secret token)
     const tokenSnap = await adminDb.collection('sponsor_record_tokens').doc(clean).get();
     if (tokenSnap.exists) {
       const tokenData = tokenSnap.data() as { campaignId?: string; active?: boolean };
@@ -305,22 +310,21 @@ export function mountMerchantRoutes({
       return {
         campaignId: campSnap.id,
         campaignToken: clean,
-        camp: campSnap.data() as LiveSponsoredCampaign
+        camp: campSnap.data() as LiveSponsoredCampaign,
+        matchedBySecretToken: true
       };
     }
 
-    // Fallback: direct campaign ID (used when migrating from /verify-coupon?campaign=[id])
+    // Fallback: direct campaign ID (used from /verify-coupon?campaign=[id]).
+    // SECURITY: NEVER read or leak sponsor_pins.recordToken on unauthenticated campaignId lookup.
     const campSnap = await adminDb.collection('sponsorships').doc(clean).get();
     if (!campSnap.exists) return null;
-    const pinSnap = await adminDb.collection('sponsor_pins').doc(campSnap.id).get();
-    const recordToken = pinSnap.exists
-      ? String((pinSnap.data() as SponsorPinDoc)?.recordToken || campSnap.id)
-      : campSnap.id;
 
     return {
       campaignId: campSnap.id,
-      campaignToken: recordToken,
-      camp: campSnap.data() as LiveSponsoredCampaign
+      campaignToken: campSnap.id,
+      camp: campSnap.data() as LiveSponsoredCampaign,
+      matchedBySecretToken: false
     };
   }
 
@@ -382,11 +386,16 @@ export function mountMerchantRoutes({
             };
           }
         }
-        throw new MerchantApiError(
-          403,
-          'ACCESS_REVOKED',
-          'এই ব্যবসায় আপনার অ্যাক্সেস নেই অথবা বাতিল করা হয়েছে।'
-        );
+        // If the browser happens to be signed into a different/unlinked Google account
+        // while holding a valid 12-hour PIN session cookie, fall through to Option B below.
+        const fallbackCookieToken = extractMerchantRawToken(req);
+        if (!fallbackCookieToken) {
+          throw new MerchantApiError(
+            403,
+            'ACCESS_REVOKED',
+            'এই ব্যবসায় আপনার অ্যাক্সেস নেই অথবা বাতিল করা হয়েছে।'
+          );
+        }
       }
     }
 
@@ -694,7 +703,7 @@ export function mountMerchantRoutes({
           });
         }
 
-        const { campaignId, campaignToken: canonicalToken, camp } = resolved;
+        const { campaignId, camp } = resolved;
         const clientIp = getClientIp(req);
         const attemptKey = sha256Hex(`${campaignId}:${clientIp}`).slice(0, 32);
         const attemptRef = adminDb.collection('merchant_pin_attempts').doc(attemptKey);
@@ -823,6 +832,13 @@ export function mountMerchantRoutes({
           });
         }
         await batch.commit();
+
+        // PIN is now verified: safe to resolve canonical secret recordToken for redirectPath
+        const pinDataAfterAuth = pinSnap.exists ? (pinSnap.data() as SponsorPinDoc) : null;
+        const canonicalToken =
+          resolved.matchedBySecretToken
+            ? resolved.campaignToken
+            : String(pinDataAfterAuth?.recordToken || campaignId);
 
         setMerchantCookie(req, res, rawSessionToken);
 

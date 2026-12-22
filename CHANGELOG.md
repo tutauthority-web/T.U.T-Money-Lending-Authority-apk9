@@ -2,6 +2,12 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.9.1] (Build 17) — 2026-12-22 · PATCH
+- Verified logged-out token access for `/api/sponsorship/record/:token`, `/api/merchant/context/:campaignToken`, `/api/sponsorship/verify-campaign-info`, and `/api/sponsorship/verify-coupon` (all validated server-side with safe fields only; all other merchant, member, and admin endpoints remain authenticated).
+- Fixed a leak where looking up `/api/merchant/context/:campaignId` by a public campaign ID returned the secret `recordToken` from `sponsor_pins`; `recordToken` is now returned only after secret-token match or valid PIN verification.
+- Removed internal admin `payment.notes` from the public `/api/sponsorship/record/:token` response payload.
+- Fixed `requireMerchantSession` so a valid 12-hour PIN session cookie is honored even if the browser happens to be signed into an unrelated Google account, and added a 1.5s fallback in `MerchantModePage` so logged-out merchants never hang waiting for Firebase Auth initialization.
+
 ## [1.9.0] (Build 16) — 2026-12-22 · MINOR
 - **Separate Ad Creatives per Placement**: Added `bannerImage` (16:9 Deals card), `popupImage` (4:5 Entrance Popup), `logoImage` (1:1 business avatar & notification thumbnail), `galleryImages` (up to 3 optional), `videoUrl` (link-only), and `imageFocalPoints` with full backward-compatible migration/fallback (existing `imageUrl` -> `bannerImage`, popup falls back to banner with smart `object-cover` crop, logo falls back to initial letter).
 - **Reusable Creative Manager & Live Preview**: Built `CreativeManager` (Bangla JPG/PNG/WebP & size validation, aspect-accurate focal-point crop preview modal, and live unsaved `Deals Card` / `Entrance Popup` / `Notification` previews) and integrated it across `/advertise`, Admin Campaign Studio, and the Merchant Dashboard `ক্রিয়েটিভ` tab.

@@ -47,7 +47,12 @@ export interface MerchantExtensionsDeps {
   resolveCampaignByTokenOrId: (
     adminDb: Firestore,
     tokenOrId: string
-  ) => Promise<{ campaignId: string; campaignToken: string; camp: LiveSponsoredCampaign } | null>;
+  ) => Promise<{
+    campaignId: string;
+    campaignToken: string;
+    camp: LiveSponsoredCampaign;
+    matchedBySecretToken?: boolean;
+  } | null>;
   verifyOwnerPinHash: (
     pin: string,
     campaignId: string,

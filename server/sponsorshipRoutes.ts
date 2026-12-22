@@ -283,7 +283,7 @@ export function mountSponsorshipRoutes({
             paymentMethod: String(ledgerDoc?.paymentMethod || camp.paymentMethod || 'Manual'),
             trxId: String(ledgerDoc?.trxId || camp.trxId || ''),
             recordedAt: ledgerDoc?.recordedAt || camp.updatedAt || '',
-            notes: ledgerDoc?.notes || ''
+            notes: ''
           },
           coupons,
           verifyPath: `/verify-coupon?campaign=${encodeURIComponent(campaignId)}`
