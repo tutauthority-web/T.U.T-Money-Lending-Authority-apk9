@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   collection,
+  limit,
   onSnapshot,
   query,
   where,
@@ -163,7 +164,7 @@ export const MemberDealsView: React.FC<MemberDealsViewProps> = ({
   // Listen to only this member's claimed coupons
   useEffect(() => {
     if (!userId) return;
-    const q = query(collection(db, 'sponsorship_coupons'), where('userId', '==', userId));
+    const q = query(collection(db, 'sponsorship_coupons'), where('userId', '==', userId), limit(20));
     const unsub = onSnapshot(
       q,
       (snap) => {

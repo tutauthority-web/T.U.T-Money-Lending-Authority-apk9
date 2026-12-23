@@ -290,7 +290,7 @@ export const WorkforceSupportWidget: React.FC<WorkforceSupportWidgetProps> = ({ 
 
   // Listen to verified officer records in Firestore
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'employees'), (snapshot) => {
+    const unsub = onSnapshot(query(collection(db, 'employees'), limit(10)), (snapshot) => {
       let maleAgent: Employee = { ...TWO_CORE_AI_AGENTS[0] };
       let femaleAgent: Employee = { ...TWO_CORE_AI_AGENTS[1] };
       let foundMale = false;

@@ -6,7 +6,9 @@ import {
   onSnapshot,
   setDoc,
   updateDoc,
-  deleteDoc
+  deleteDoc,
+  query,
+  limit
 } from 'firebase/firestore';
 import {
   CreditCard,
@@ -104,7 +106,7 @@ export const AdminPaymentGatewayView: React.FC<AdminPaymentGatewayViewProps> = (
 
   useEffect(() => {
     const unsub = onSnapshot(
-      collection(db, 'merchant_apps'),
+      query(collection(db, 'merchant_apps'), limit(25)),
       (snap) => {
         const list = snap.docs.map((d) => ({
           ...(d.data() as MerchantAppRecord),

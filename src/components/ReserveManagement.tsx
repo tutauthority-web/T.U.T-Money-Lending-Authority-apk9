@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Firestore, doc, setDoc, onSnapshot, collection, query, limit } from 'firebase/firestore';
+import { Firestore, doc, setDoc, onSnapshot, collection, query, limit, getDocs } from 'firebase/firestore';
+import { recordApproxReads } from '../utils/quotaCacheAndStats';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Building2, 
@@ -157,25 +158,33 @@ export const ReserveManagement: React.FC<ReserveManagementProps> = ({
     return () => unsub();
   }, [db, reserveFund]);
 
-  // Real-time Subscription Fee Reserve Records Listener
+  // One-time bounded Subscription Fee Reserve Records fetch (limit 25)
   const [subscriptionFunds, setSubscriptionFunds] = useState<SubscriptionFundRecord[]>([]);
   const [subSearchQuery, setSubSearchQuery] = useState('');
   const [subTierFilter, setSubTierFilter] = useState<'all' | 'gold' | 'silver' | 'bronze'>('all');
 
   useEffect(() => {
-    const unsubSubFunds = onSnapshot(query(collection(db, 'subscription_funds'), limit(300)), (snap) => {
-      const records = snap.docs.map(d => ({ id: d.id, ...d.data() } as SubscriptionFundRecord));
-      records.sort((a, b) => {
-        const timeA = a.timestamp?.toMillis ? a.timestamp.toMillis() : new Date(a.createdAt || 0).getTime();
-        const timeB = b.timestamp?.toMillis ? b.timestamp.toMillis() : new Date(b.createdAt || 0).getTime();
-        return timeB - timeA;
-      });
-      setSubscriptionFunds(records);
-    }, (err) => {
-      console.warn("Could not listen to subscription_funds:", err);
-    });
-
-    return () => unsubSubFunds();
+    let active = true;
+    const loadSubscriptionFunds = async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'subscription_funds'), limit(25)));
+        recordApproxReads(Math.max(1, snap.size));
+        if (!active) return;
+        const records = snap.docs.map(d => ({ id: d.id, ...d.data() } as SubscriptionFundRecord));
+        records.sort((a, b) => {
+          const timeA = a.timestamp?.toMillis ? a.timestamp.toMillis() : new Date(a.createdAt || 0).getTime();
+          const timeB = b.timestamp?.toMillis ? b.timestamp.toMillis() : new Date(b.createdAt || 0).getTime();
+          return timeB - timeA;
+        });
+        setSubscriptionFunds(records);
+      } catch (err) {
+        console.warn("Could not load subscription_funds:", err);
+      }
+    };
+    void loadSubscriptionFunds();
+    return () => {
+      active = false;
+    };
   }, [db]);
 
   // Aggregate subscription fee money

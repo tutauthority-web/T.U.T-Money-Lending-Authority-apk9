@@ -16,6 +16,20 @@ import { SecureTransactionPortal } from './components/SecureTransactionPortal';
 import { BkashLogo, NagadLogo } from './components/PaymentBrandLogos';
 import { LoginPage } from './components/Login';
 import { AdminPortalV4 } from './components/AdminPortalV4';
+import { QuotaMaintenanceScreen } from './components/QuotaMaintenanceScreen';
+import {
+  applyDashboardStatsDelta,
+  flushApproxReadsToStatsDoc,
+  getCachedConfig,
+  isQuotaExceededError,
+  loadDashboardStatsDoc,
+  rebuildDashboardStats,
+  recordApproxReads,
+  setCachedConfig,
+  subscribeQuotaExceeded,
+  triggerQuotaExceeded,
+  type DashboardStatsDoc
+} from './utils/quotaCacheAndStats';
 import { AdminMemberDossierModal } from './components/AdminMemberDossierModal';
 import { NotificationService, NotificationPayload, EmailAutomationConfig, DEFAULT_EMAIL_AUTOMATION_CONFIG, generateBrandedEmailHtml, resolvePublicAppUrl } from './services/NotificationService';
 import {
@@ -155,7 +169,9 @@ import {
   deleteDoc,
   increment,
   getDocs,
-  limit
+  limit,
+  startAfter,
+  type QueryDocumentSnapshot
 } from 'firebase/firestore';
 import { 
   ref,
@@ -757,6 +773,15 @@ interface FirestoreErrorInfo {
 }
 
 function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  if (isQuotaExceededError(error)) {
+    triggerQuotaExceeded(error);
+    return {
+      error: 'RESOURCE_EXHAUSTED',
+      authInfo: { providerInfo: [] },
+      operationType,
+      path
+    } as FirestoreErrorInfo;
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -1783,6 +1808,16 @@ export default function App() {
   const [adminPin, setAdminPin] = useState('');
   const [adminError, setAdminError] = useState('');
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [dashboardStats, setDashboardStats] = useState<DashboardStatsDoc | null>(null);
+  const [adminPaginationState, setAdminPaginationState] = useState<
+    Partial<Record<'users' | 'transactions' | 'audit' | 'email' | 'savings', { loading?: boolean; hasMore?: boolean; loaded?: boolean }>>
+  >({});
+  const adminCursorsRef = useRef<Partial<Record<'users' | 'transactions' | 'audit' | 'email' | 'savings', QueryDocumentSnapshot | null>>>({});
+
+  useEffect(() => {
+    return subscribeQuotaExceeded(setQuotaExceeded);
+  }, []);
   
   // Edit Member State
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
@@ -2233,28 +2268,46 @@ export default function App() {
   }, [gmailNotificationsEnabled]);
 
   useEffect(() => {
-    const unsubAuto = onSnapshot(doc(db, 'system_controls', 'email_automation'), (snap) => {
-      if (snap.exists()) {
-        const d = snap.data() as any;
-        setEmailAutomationConfig({
-          ...DEFAULT_EMAIL_AUTOMATION_CONFIG,
-          ...d,
-          dueReminderLeadDays: typeof d.dueReminderLeadDays === 'number' ? d.dueReminderLeadDays : 3,
-          overdueRepeatDays: typeof d.overdueRepeatDays === 'number' ? d.overdueRepeatDays : 5,
-        });
-      } else if (isAdminLoggedIn && user) {
-        setDoc(doc(db, 'system_controls', 'email_automation'), {
-          ...DEFAULT_EMAIL_AUTOMATION_CONFIG,
-          updatedAt: new Date().toISOString(),
-          updatedBy: user.email || ADMIN_EMAIL,
-        }, { merge: true }).catch(() => {});
-      }
+    let active = true;
+    const cached = getCachedConfig<any>('email_automation', 'v1', 30 * 60 * 1000);
+    if (cached) {
+      setEmailAutomationConfig({
+        ...DEFAULT_EMAIL_AUTOMATION_CONFIG,
+        ...cached,
+        dueReminderLeadDays: typeof cached.dueReminderLeadDays === 'number' ? cached.dueReminderLeadDays : 3,
+        overdueRepeatDays: typeof cached.overdueRepeatDays === 'number' ? cached.overdueRepeatDays : 5,
+      });
       setEmailAutomationLoaded(true);
-    }, () => {
+      return;
+    }
+    if (!isAdminLoggedIn && !user) {
       setEmailAutomationLoaded(true);
-    });
-    return () => unsubAuto();
-  }, [isAdminLoggedIn, user]);
+      return;
+    }
+    getDoc(doc(db, 'system_controls', 'email_automation'))
+      .then((snap) => {
+        if (!active) return;
+        recordApproxReads(1);
+        if (snap.exists()) {
+          const d = snap.data() as any;
+          setCachedConfig('email_automation', 'v1', d);
+          setEmailAutomationConfig({
+            ...DEFAULT_EMAIL_AUTOMATION_CONFIG,
+            ...d,
+            dueReminderLeadDays: typeof d.dueReminderLeadDays === 'number' ? d.dueReminderLeadDays : 3,
+            overdueRepeatDays: typeof d.overdueRepeatDays === 'number' ? d.overdueRepeatDays : 5,
+          });
+        }
+        setEmailAutomationLoaded(true);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+        if (active) setEmailAutomationLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdminLoggedIn, user?.uid]);
 
   const handleToggleGmailNotifications = async (newValue: boolean) => {
     setGmailNotificationsEnabled(newValue);
@@ -4284,10 +4337,11 @@ export default function App() {
     const q = query(
       collection(db, 'transactions'),
       where('userId', '==', user.uid),
-      limit(500)
+      limit(20)
     );
 
     const unsub = onSnapshot(q, (snap) => {
+      recordApproxReads(Math.max(1, snap.size));
       const txs = snap.docs.map(d => ({ ...d.data() as any, id: d.id } as Transaction));
       
       // Sort client-side descending by timestamp (newest first) to prevent Firestore composite index issues
@@ -4330,50 +4384,39 @@ export default function App() {
     return unsub;
   }, [profile?.uid, profile?.status, user?.uid]);
 
-  // Member Real-Time Amanah Goal Savings Listeners
+  // Member Amanah Goal Savings — one-time bounded getDocs (zero continuous listener update overhead on Home)
   useEffect(() => {
     if (!profile || profile.status !== 'approved' || !user || !auth.currentUser) return;
+    let active = true;
 
-    const unsubPlans = onSnapshot(
-      query(collection(db, 'savings_plans'), where('userId', '==', user.uid), limit(100)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan));
+    Promise.all([
+      getDocs(query(collection(db, 'savings_plans'), where('userId', '==', user.uid), limit(20))).catch(() => null),
+      getDocs(query(collection(db, 'savings_installments'), where('userId', '==', user.uid), limit(20))).catch(() => null),
+      getDocs(query(collection(db, 'savings_emergency_requests'), where('userId', '==', user.uid), limit(10))).catch(() => null)
+    ]).then(([plansSnap, instSnap, emgSnap]) => {
+      if (!active) return;
+      if (plansSnap) {
+        recordApproxReads(plansSnap.size);
+        const list = plansSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan));
         list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         setSavingsPlans(list);
-      },
-      (err) => {
-        console.warn('Savings plans listener warning:', err?.message || err);
       }
-    );
-
-    const unsubInst = onSnapshot(
-      query(collection(db, 'savings_installments'), where('userId', '==', user.uid), limit(200)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment));
-        setSavingsInstallments(list);
-      },
-      (err) => {
-        console.warn('Savings installments listener warning:', err?.message || err);
+      if (instSnap) {
+        recordApproxReads(instSnap.size);
+        setSavingsInstallments(instSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment)));
       }
-    );
-
-    const unsubEmg = onSnapshot(
-      query(collection(db, 'savings_emergency_requests'), where('userId', '==', user.uid), limit(100)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest));
-        setSavingsEmergencyRequests(list);
-      },
-      (err) => {
-        console.warn('Savings emergency listener warning:', err?.message || err);
+      if (emgSnap) {
+        recordApproxReads(emgSnap.size);
+        setSavingsEmergencyRequests(emgSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest)));
       }
-    );
+    }).catch((err) => {
+      if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+    });
 
     return () => {
-      unsubPlans();
-      unsubInst();
-      unsubEmg();
+      active = false;
     };
-  }, [profile?.uid, profile?.status, user]);
+  }, [profile?.uid, profile?.status, user?.uid]);
 
   // 7-Day Auto-Move of Completed Goals & Quiet-Hours-Aware Due/Grace Reminders
   useEffect(() => {
@@ -4432,204 +4475,307 @@ export default function App() {
     });
   }, [profile?.uid, profile?.status, user?.uid, savingsPlans, savingsInstallments, notificationService]);
 
-  // Admin Data Listeners
+  // Admin Lazy Data Loading: ONLY 1 stats doc read + 2 small live pending queues (limit 25) on open.
+  // Full users, transactions, audit_logs, email_logs, and savings load strictly per-tab via cursor-paginated getDocs(limit 25).
+  const loadAdminDashboardStats = useCallback(async (forceFlush = false) => {
+    if (!isAdminLoggedIn || !user?.uid) return;
+    await flushApproxReadsToStatsDoc(db, forceFlush);
+    const stats = await loadDashboardStatsDoc(db);
+    setDashboardStats(stats);
+  }, [isAdminLoggedIn, user?.uid]);
+
+  const handleRebuildDashboardStats = useCallback(async () => {
+    if (!isAdminLoggedIn || !user?.uid) return;
+    const rebuilt = await rebuildDashboardStats(db, user.email || ADMIN_EMAIL);
+    setDashboardStats(rebuilt);
+    addToast('Stats Rebuilt', 'Dashboard aggregate totals have been recalculated from live records.', 'success');
+  }, [isAdminLoggedIn, user?.uid, user?.email]);
+
+  const normalizeAdminUser = useCallback((raw: UserProfile): UserProfile => {
+    const u = { ...raw };
+    const isPaid = u.subscriptionTier === 'silver' || u.subscriptionTier === 'gold';
+    if (isPaid && u.subscriptionStatus === 'active') {
+      const hasExpired = u.subscriptionExpiresAt && new Date(u.subscriptionExpiresAt) < new Date();
+      if (hasExpired) {
+        u.subscriptionTier = 'bronze';
+        u.borrowingLimit = 500;
+      } else {
+        u.borrowingLimit = u.borrowingLimit || (u.subscriptionTier === 'silver' ? 1500 : 2500);
+      }
+    } else if (!u.subscriptionTier) {
+      u.subscriptionTier = 'bronze';
+      u.subscriptionStatus = u.subscriptionStatus || 'active';
+      u.borrowingLimit = 500;
+    }
+    return u;
+  }, []);
+
+  const mergeById = useCallback(<T extends { id?: string; uid?: string }>(prev: T[], next: T[], key: 'id' | 'uid'): T[] => {
+    const map = new Map<string, T>();
+    prev.forEach((item) => {
+      const k = String((item as any)[key] || '');
+      if (k) map.set(k, item);
+    });
+    next.forEach((item) => {
+      const k = String((item as any)[key] || '');
+      if (k) map.set(k, item);
+    });
+    return Array.from(map.values());
+  }, []);
+
+  const loadAdminCollectionPage = useCallback(
+    async (
+      bucket: 'users' | 'transactions' | 'audit' | 'email' | 'savings',
+      opts?: { refresh?: boolean; loadMore?: boolean }
+    ) => {
+      if (!isAdminLoggedIn || !user?.uid) return;
+      const currentState = adminPaginationState[bucket];
+      if (currentState?.loading) return;
+      if (!opts?.refresh && !opts?.loadMore && currentState?.loaded) return;
+
+      setAdminPaginationState((prev) => ({
+        ...prev,
+        [bucket]: { ...prev[bucket], loading: true }
+      }));
+
+      const PAGE_SIZE = 25;
+      try {
+        const cursor = opts?.loadMore ? adminCursorsRef.current[bucket] || null : null;
+        if (bucket === 'users') {
+          const q = cursor
+            ? query(collection(db, 'users'), startAfter(cursor), limit(PAGE_SIZE))
+            : query(collection(db, 'users'), limit(PAGE_SIZE));
+          const snap = await getDocs(q);
+          recordApproxReads(snap.size);
+          const rows = snap.docs.map((d) => normalizeAdminUser(d.data() as UserProfile));
+          adminCursorsRef.current.users = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+          setAllUsers((prev) => (opts?.loadMore ? mergeById(prev, rows, 'uid') : rows));
+          setAdminPaginationState((prev) => ({
+            ...prev,
+            users: { loading: false, loaded: true, hasMore: snap.docs.length === PAGE_SIZE }
+          }));
+        } else if (bucket === 'transactions') {
+          const q = cursor
+            ? query(collection(db, 'transactions'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(PAGE_SIZE))
+            : query(collection(db, 'transactions'), orderBy('timestamp', 'desc'), limit(PAGE_SIZE));
+          const snap = await getDocs(q);
+          recordApproxReads(snap.size);
+          const rows = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as Transaction));
+          adminCursorsRef.current.transactions = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+          setAllTransactions((prev) => (opts?.loadMore ? mergeById(prev, rows, 'id') : rows));
+          setAdminPaginationState((prev) => ({
+            ...prev,
+            transactions: { loading: false, loaded: true, hasMore: snap.docs.length === PAGE_SIZE }
+          }));
+        } else if (bucket === 'audit') {
+          const q = cursor
+            ? query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(PAGE_SIZE))
+            : query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), limit(PAGE_SIZE));
+          const snap = await getDocs(q);
+          recordApproxReads(snap.size);
+          const rows = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id }));
+          adminCursorsRef.current.audit = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+          setAuditLogs((prev) => (opts?.loadMore ? mergeById(prev, rows, 'id') : rows));
+          setAdminPaginationState((prev) => ({
+            ...prev,
+            audit: { loading: false, loaded: true, hasMore: snap.docs.length === PAGE_SIZE }
+          }));
+        } else if (bucket === 'email') {
+          const q = cursor
+            ? query(collection(db, 'email_logs'), orderBy('timestamp', 'desc'), startAfter(cursor), limit(PAGE_SIZE))
+            : query(collection(db, 'email_logs'), orderBy('timestamp', 'desc'), limit(PAGE_SIZE));
+          const snap = await getDocs(q);
+          recordApproxReads(snap.size);
+          const rows = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id }));
+          adminCursorsRef.current.email = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+          setEmailLogs((prev) => (opts?.loadMore ? mergeById(prev, rows, 'id') : rows));
+          setAdminPaginationState((prev) => ({
+            ...prev,
+            email: { loading: false, loaded: true, hasMore: snap.docs.length === PAGE_SIZE }
+          }));
+        } else if (bucket === 'savings') {
+          const [pSnap, iSnap, eSnap, rSnap] = await Promise.all([
+            getDocs(query(collection(db, 'savings_plans'), limit(PAGE_SIZE))),
+            getDocs(query(collection(db, 'savings_installments'), limit(PAGE_SIZE))),
+            getDocs(query(collection(db, 'savings_emergency_requests'), limit(PAGE_SIZE))),
+            getDocs(query(collection(db, 'savings_rewards'), limit(PAGE_SIZE)))
+          ]);
+          recordApproxReads(pSnap.size + iSnap.size + eSnap.size + rSnap.size);
+          setSavingsPlans(pSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan)));
+          setSavingsInstallments(iSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment)));
+          setSavingsEmergencyRequests(eSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest)));
+          setSavingsRewardGrants(rSnap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsRewardGrant)));
+          setAdminPaginationState((prev) => ({
+            ...prev,
+            savings: { loading: false, loaded: true, hasMore: false }
+          }));
+        }
+      } catch (err) {
+        setAdminPaginationState((prev) => ({
+          ...prev,
+          [bucket]: { ...prev[bucket], loading: false }
+        }));
+        if (isQuotaExceededError(err)) {
+          triggerQuotaExceeded(err);
+        } else {
+          console.warn(`[AdminLazyLoad] ${bucket} load warning:`, (err as any)?.message || err);
+        }
+      }
+    },
+    [isAdminLoggedIn, user?.uid, adminPaginationState, normalizeAdminUser, mergeById]
+  );
+
+  const handleRequestAdminSectionData = useCallback(
+    async (section: string, opts?: { refresh?: boolean; loadMore?: boolean }) => {
+      if (section === 'members' || section === 'member_profile' || section === 'active_debts' || section === 'deposits' || section === 'contributions') {
+        await loadAdminCollectionPage('users', opts);
+        if (section === 'active_debts' || section === 'deposits' || section === 'contributions') {
+          await loadAdminCollectionPage('transactions', opts);
+        }
+      } else if (section === 'transactions' || section === 'reports') {
+        await loadAdminCollectionPage('transactions', opts);
+      } else if (section === 'audit') {
+        await loadAdminCollectionPage('audit', opts);
+      } else if (section === 'email_hub' || section === 'notifications') {
+        await loadAdminCollectionPage('email', opts);
+      } else if (section === 'savings') {
+        await loadAdminCollectionPage('savings', opts);
+      } else if (section === 'dashboard') {
+        await loadAdminDashboardStats(Boolean(opts?.refresh));
+      }
+    },
+    [loadAdminCollectionPage, loadAdminDashboardStats]
+  );
+
   useEffect(() => {
-    if (!isAdminLoggedIn || !user) return;
+    if (!isAdminLoggedIn || !user?.uid) return;
 
-    const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
-      console.log("Admin Users Snapshot received:", snap.size, "docs");
-      const users = snap.docs.map(d => {
-        const u = d.data() as UserProfile;
-        const isPaid = (u.subscriptionTier === 'silver' || u.subscriptionTier === 'gold');
-        if (isPaid && u.subscriptionStatus === 'active') {
-          const hasExpired = u.subscriptionExpiresAt && new Date(u.subscriptionExpiresAt) < new Date();
-          if (hasExpired) {
-            u.subscriptionTier = 'bronze';
-            u.borrowingLimit = 500;
-          } else {
-            u.borrowingLimit = u.borrowingLimit || (u.subscriptionTier === 'silver' ? 1500 : 2500);
-          }
-        } else if (!u.subscriptionTier) {
-          u.subscriptionTier = 'bronze';
-          u.subscriptionStatus = u.subscriptionStatus || 'active';
-          u.borrowingLimit = 500;
+    // 1. Read single aggregate stats doc (1 read!)
+    void loadAdminDashboardStats(false);
+
+    // 2. Keep ONLY small live pending queues (limit 25)
+    const unsubPendingUsers = onSnapshot(
+      query(collection(db, 'users'), where('status', '==', 'pending'), limit(25)),
+      (snap) => {
+        recordApproxReads(Math.max(1, snap.size));
+        const pendingRows = snap.docs.map((d) => normalizeAdminUser(d.data() as UserProfile));
+        if (lastUserCount.current !== null && pendingRows.length > lastUserCount.current) {
+          addToast('New Membership Request', `There are ${pendingRows.length} pending registrations awaiting review.`, 'info');
         }
-        return u;
-      });
-      const pendingCount = users.filter(u => u.status === 'pending').length;
-      
-      // Show lightweight foreground toast without duplicating notification history items
-      if (lastUserCount.current !== null && pendingCount > lastUserCount.current) {
-        addToast('New Membership Request', `There are ${pendingCount} pending registrations awaiting review.`, 'info');
+        lastUserCount.current = pendingRows.length;
+        setAllUsers((prev) => mergeById(prev, pendingRows, 'uid'));
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) {
+          triggerQuotaExceeded(err);
+          return;
+        }
+        handleFirestorePermissionOrTokenError(err, 'Admin Pending Users Listener');
       }
-      lastUserCount.current = pendingCount;
-      
-      setAllUsers(users);
-      // In-memory normalization above keeps UI accurate without triggering write -> snapshot -> write loops.
-    }, (err) => {
-      handleFirestorePermissionOrTokenError(err, 'Admin Users Listener').then((handled) => {
-        if (handled) return;
-        if (auth.currentUser) {
-          setGlobalError(`Admin Users Error: ${err.message}`);
-          handleFirestoreError(err, OperationType.LIST, 'users');
-        }
-      });
-    });
+    );
 
-    const unsubTx = onSnapshot(query(collection(db, 'transactions'), limit(500)), (snap) => {
-      console.log("Admin Transactions Snapshot received:", snap.size, "docs");
-      const txs = snap.docs.map(d => {
-        const data = d.data();
-        return { ...data as any, id: d.id } as Transaction;
-      });
-      
-      const pendingCount = txs.filter(t => t.status === 'pending').length;
-      // Show lightweight foreground toast without duplicating notification history items
-      if (lastTxCount.current !== null && pendingCount > lastTxCount.current) {
-        addToast('New Transaction Request', `There are ${pendingCount} pending transactions awaiting confirmation.`, 'info');
+    const unsubPendingTx = onSnapshot(
+      query(collection(db, 'transactions'), where('status', '==', 'pending'), limit(25)),
+      (snap) => {
+        recordApproxReads(Math.max(1, snap.size));
+        const pendingRows = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as Transaction));
+        if (lastTxCount.current !== null && pendingRows.length > lastTxCount.current) {
+          addToast('New Transaction Request', `There are ${pendingRows.length} pending transactions awaiting confirmation.`, 'info');
+        }
+        lastTxCount.current = pendingRows.length;
+        setAllTransactions((prev) => mergeById(prev, pendingRows, 'id'));
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) {
+          triggerQuotaExceeded(err);
+          return;
+        }
+        handleFirestorePermissionOrTokenError(err, 'Admin Pending Tx Listener');
       }
-      lastTxCount.current = pendingCount;
-
-      // Sort by timestamp desc in memory
-      txs.sort((a, b) => {
-        const tA = a.timestamp?.toMillis ? a.timestamp.toMillis() : 0;
-        const tB = b.timestamp?.toMillis ? b.timestamp.toMillis() : 0;
-        return tB - tA;
-      });
-      setAllTransactions(txs);
-    }, (err) => {
-      handleFirestorePermissionOrTokenError(err, 'Admin Transactions Listener').then((handled) => {
-        if (handled) return;
-        if (auth.currentUser) {
-          console.error("Admin Transactions Error:", err);
-          setGlobalError(`Admin Transactions Error: ${err.message}`);
-          handleFirestoreError(err, OperationType.LIST, 'transactions');
-        }
-      });
-    });
-
-    const unsubAuditLogs = onSnapshot(query(collection(db, 'audit_logs'), limit(200)), (snap) => {
-      console.log("Admin Audit Logs Snapshot received:", snap.size, "docs");
-      const logs = snap.docs.map(d => {
-        const data = d.data();
-        return { ...data as any, id: d.id };
-      });
-      logs.sort((a, b) => {
-        const tA = a.timestamp?.toMillis ? a.timestamp.toMillis() : 0;
-        const tB = b.timestamp?.toMillis ? b.timestamp.toMillis() : 0;
-        return tB - tA;
-      });
-      setAuditLogs(logs);
-    }, (err) => {
-      console.error("Admin Audit Logs error:", err);
-      handleFirestoreError(err, OperationType.LIST, 'audit_logs');
-    });
-
-    const unsubEmailLogs = onSnapshot(query(collection(db, 'email_logs'), limit(200)), (snap) => {
-      console.log("Admin Email Logs Snapshot received:", snap.size, "docs");
-      const logs = snap.docs.map(d => {
-        const data = d.data();
-        return { ...data as any, id: d.id };
-      });
-      logs.sort((a, b) => {
-        const tA = a.timestamp?.toMillis ? a.timestamp.toMillis() : 0;
-        const tB = b.timestamp?.toMillis ? b.timestamp.toMillis() : 0;
-        return tB - tA;
-      });
-      setEmailLogs(logs);
-    }, (err) => {
-      console.error("Admin Email Logs error:", err);
-      handleFirestoreError(err, OperationType.LIST, 'email_logs');
-    });
-
-    const unsubSavPlans = onSnapshot(
-      query(collection(db, 'savings_plans'), limit(300)),
-      (snap) => {
-        setSavingsPlans(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsPlan)));
-      },
-      (err) => console.warn('Admin savings_plans listener warning:', err?.message || err)
-    );
-
-    const unsubSavInst = onSnapshot(
-      query(collection(db, 'savings_installments'), limit(300)),
-      (snap) => {
-        setSavingsInstallments(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsInstallment)));
-      },
-      (err) => console.warn('Admin savings_installments listener warning:', err?.message || err)
-    );
-
-    const unsubSavEmg = onSnapshot(
-      query(collection(db, 'savings_emergency_requests'), limit(300)),
-      (snap) => {
-        setSavingsEmergencyRequests(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsEmergencyRequest)));
-      },
-      (err) => console.warn('Admin savings_emergency listener warning:', err?.message || err)
-    );
-
-    const unsubSavRew = onSnapshot(
-      query(collection(db, 'savings_rewards'), limit(300)),
-      (snap) => {
-        setSavingsRewardGrants(snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SavingsRewardGrant)));
-      },
-      (err) => console.warn('Admin savings_rewards listener warning:', err?.message || err)
     );
 
     return () => {
-      unsubUsers();
-      unsubTx();
-      unsubAuditLogs();
-      unsubEmailLogs();
-      unsubSavPlans();
-      unsubSavInst();
-      unsubSavEmg();
-      unsubSavRew();
+      unsubPendingUsers();
+      unsubPendingTx();
     };
-  }, [isAdminLoggedIn, user]);
+  }, [isAdminLoggedIn, user?.uid, loadAdminDashboardStats, normalizeAdminUser, mergeById]);
 
-  // Global Sponsorships Listener for public/admin views
+  // Cached public sponsorships fetch (limit 20, version/TTL cached in localStorage — 0 reads on repeat home opens)
   useEffect(() => {
-    const unsubSponsorships = onSnapshot(query(collection(db, 'sponsorships'), limit(100)), (snap) => {
-      console.log("Sponsorships Snapshot received:", snap.size, "docs");
-      const list = snap.docs.map(d => ({ ...d.data() as any, id: d.id } as SponsorshipCampaign));
-      setSponsorships(list);
-    }, (err) => {
-      console.error("Sponsorships Error (using fallback defaults):", err);
-      handleFirestorePermissionOrTokenError(err, 'Sponsorships Listener');
-    });
-    return unsubSponsorships;
+    let active = true;
+    const cached = getCachedConfig<SponsorshipCampaign[]>('sponsorships_list', 'v1', 30 * 60 * 1000);
+    if (cached && Array.isArray(cached)) {
+      setSponsorships(cached);
+      return;
+    }
+    getDocs(query(collection(db, 'sponsorships'), limit(20)))
+      .then((snap) => {
+        if (!active) return;
+        recordApproxReads(Math.max(1, snap.size));
+        const list = snap.docs.map((d) => ({ ...(d.data() as any), id: d.id } as SponsorshipCampaign));
+        setSponsorships(list);
+        setCachedConfig('sponsorships_list', 'v1', list);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+        else console.warn('Sponsorships fetch warning:', err?.message || err);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Real-time listener for system_controls/sponsorships_seeded to sync seeded state for ALL users
+  // Cached static control flag: sponsorships_seeded
   useEffect(() => {
-    const unsubSeeded = onSnapshot(doc(db, 'system_controls', 'sponsorships_seeded'), (docSnap) => {
-      if (docSnap.exists() && docSnap.data().seeded) {
-        setIsSponsorshipsSeeded(true);
-      } else {
-        setIsSponsorshipsSeeded(false);
-      }
-    }, (err) => {
-      console.warn("Notice listening to system_controls/sponsorships_seeded:", err?.message || err);
-    });
-    return unsubSeeded;
-  }, []);
+    const cached = getCachedConfig<boolean>('sponsorships_seeded', 'v1', 24 * 60 * 60 * 1000);
+    if (cached !== null) {
+      setIsSponsorshipsSeeded(cached);
+      return;
+    }
+    if (!isAdminLoggedIn) return;
+    getDoc(doc(db, 'system_controls', 'sponsorships_seeded'))
+      .then((docSnap) => {
+        recordApproxReads(1);
+        const seeded = docSnap.exists() && Boolean(docSnap.data().seeded);
+        setIsSponsorshipsSeeded(seeded);
+        setCachedConfig('sponsorships_seeded', 'v1', seeded);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+      });
+  }, [isAdminLoggedIn]);
 
-  // Real-time listener for system_controls/ad_settings
+  // Cached static config: ad_settings
   useEffect(() => {
-    const unsubAdSettings = onSnapshot(doc(db, 'system_controls', 'ad_settings'), (docSnap) => {
-      if (docSnap.exists()) {
-        const d = docSnap.data() as any;
-        setAdSettings({
-          entrancePopupEnabled: d.entrancePopupEnabled !== false,
-          globalCooldownHours: typeof d.globalCooldownHours === 'number' ? d.globalCooldownHours : 12,
-          allowHeroRotation: d.allowHeroRotation !== false,
-          updatedAt: d.updatedAt,
-          updatedBy: d.updatedBy
-        });
-      }
-    }, (err) => {
-      console.warn("Notice listening to system_controls/ad_settings:", err?.message || err);
-    });
-    return unsubAdSettings;
+    const cached = getCachedConfig<any>('ad_settings', 'v1', 30 * 60 * 1000);
+    if (cached) {
+      setAdSettings({
+        entrancePopupEnabled: cached.entrancePopupEnabled !== false,
+        globalCooldownHours: typeof cached.globalCooldownHours === 'number' ? cached.globalCooldownHours : 12,
+        allowHeroRotation: cached.allowHeroRotation !== false,
+        updatedAt: cached.updatedAt,
+        updatedBy: cached.updatedBy
+      });
+      return;
+    }
+    getDoc(doc(db, 'system_controls', 'ad_settings'))
+      .then((docSnap) => {
+        recordApproxReads(1);
+        if (docSnap.exists()) {
+          const d = docSnap.data() as any;
+          setCachedConfig('ad_settings', 'v1', d);
+          setAdSettings({
+            entrancePopupEnabled: d.entrancePopupEnabled !== false,
+            globalCooldownHours: typeof d.globalCooldownHours === 'number' ? d.globalCooldownHours : 12,
+            allowHeroRotation: d.allowHeroRotation !== false,
+            updatedAt: d.updatedAt,
+            updatedBy: d.updatedBy
+          });
+        }
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+      });
   }, []);
 
   // Entrance Dashboard Advertisement Popup — STRICT rules:
@@ -4746,38 +4892,47 @@ export default function App() {
     };
   }, [profile?.uid, profile?.status, profile?.subscriptionTier, profile?.remainingDebt, profile?.totalDeposit, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest, postPopupState]);
 
-  // Real-time Authority Capital Listener
+  // Authority Capital — cached static config (1 read per 30 min, zero continuous listener)
   useEffect(() => {
-    const unsubPersonalFund = onSnapshot(doc(db, 'system_controls', 'funds'), (snap) => {
-      console.log("Authority Fund setting received:", snap.exists() ? snap.data() : "No document");
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data) {
-          if (typeof data.personalFund === 'number') {
-            setAuthorityPersonalFund(data.personalFund);
-            setTempFundValue(data.personalFund.toString());
-          }
-          const baseFund = data.personalFund || 500000;
-          setLiquidReserve(data.liquidReserve ?? Math.floor(baseFund * 0.30));
-          setOperationalReserve(data.operationalReserve ?? Math.floor(baseFund * 0.15));
-          setEmergencyReserve(data.emergencyReserve ?? Math.floor(baseFund * 0.15));
-          setAvailableLendingFund(data.availableLendingFund ?? Math.floor(baseFund * 0.25));
-          setReservedCapital(data.reservedCapital ?? Math.floor(baseFund * 0.05));
-          setFrozenCapital(data.frozenCapital ?? Math.floor(baseFund * 0.05));
-          setExternalInvestmentReserve(data.externalInvestmentReserve ?? Math.floor(baseFund * 0.05));
-          if (data.gmailNotificationsEnabled !== undefined) {
-            setGmailNotificationsEnabled(data.gmailNotificationsEnabled);
-          } else {
-            setGmailNotificationsEnabled(true);
+    const applyFunds = (data: any) => {
+      if (typeof data.personalFund === 'number') {
+        setAuthorityPersonalFund(data.personalFund);
+        setTempFundValue(data.personalFund.toString());
+      }
+      const baseFund = data.personalFund || 500000;
+      setLiquidReserve(data.liquidReserve ?? Math.floor(baseFund * 0.30));
+      setOperationalReserve(data.operationalReserve ?? Math.floor(baseFund * 0.15));
+      setEmergencyReserve(data.emergencyReserve ?? Math.floor(baseFund * 0.15));
+      setAvailableLendingFund(data.availableLendingFund ?? Math.floor(baseFund * 0.25));
+      setReservedCapital(data.reservedCapital ?? Math.floor(baseFund * 0.05));
+      setFrozenCapital(data.frozenCapital ?? Math.floor(baseFund * 0.05));
+      setExternalInvestmentReserve(data.externalInvestmentReserve ?? Math.floor(baseFund * 0.05));
+      if (data.gmailNotificationsEnabled !== undefined) {
+        setGmailNotificationsEnabled(data.gmailNotificationsEnabled);
+      } else {
+        setGmailNotificationsEnabled(true);
+      }
+    };
+    const cached = getCachedConfig<any>('authority_funds', 'v1', 30 * 60 * 1000);
+    if (cached && !isAdminLoggedIn) {
+      applyFunds(cached);
+      return;
+    }
+    getDoc(doc(db, 'system_controls', 'funds'))
+      .then((snap) => {
+        recordApproxReads(1);
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data) {
+            setCachedConfig('authority_funds', 'v1', data);
+            applyFunds(data);
           }
         }
-      }
-    }, (err) => {
-      console.warn("Could not load authority fund setting real-time, using fallback defaults:", err.message);
-      handleFirestorePermissionOrTokenError(err, 'Authority Fund Listener');
-    });
-    return unsubPersonalFund;
-  }, []);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+      });
+  }, [isAdminLoggedIn]);
 
   const handleUpdateAuthorityFund = async (amountStr: string) => {
     const amount = Number(amountStr);
@@ -5896,6 +6051,7 @@ export default function App() {
         decidedBy: auth.currentUser?.email || 'admin',
         decidedAt: new Date().toISOString()
       });
+      void applyDashboardStatsDelta(db, { pendingUsersCount: -1 });
 
       // Send immediate notification to user
       const userSnap = await getDoc(doc(db, 'users', targetUid));
@@ -6042,6 +6198,13 @@ export default function App() {
         adminNotes: notes || '',
         decidedBy: auth.currentUser?.email || 'admin',
         decidedAt: new Date().toISOString()
+      });
+      void applyDashboardStatsDelta(db, {
+        pendingTransactionsCount: -1,
+        ...(tx.type === 'deposit' ? { totalDeposit: tx.amount } : {}),
+        ...(tx.type === 'refund' ? { totalDeposit: -tx.amount } : {}),
+        ...(tx.type === 'loan' ? { totalLoanOutstanding: tx.amount } : {}),
+        ...(tx.type === 'pay_due' ? { totalLoanOutstanding: -tx.amount } : {})
       });
 
       await logAuditEvent('Transaction Confirmed', `Confirmed ${tx.type} of ৳${tx.amount.toLocaleString()} with Memo ID: ${memoId} for ${tx.userName}`, 'info');
@@ -9587,6 +9750,10 @@ export default function App() {
     );
   };
 
+  if (quotaExceeded) {
+    return <QuotaMaintenanceScreen />;
+  }
+
   return (
     <div className="min-h-screen bg-[#040814] text-blue-50 font-sans selection:bg-[#DFC07C]/30">
       {/* Header — Sleek 3-Zone Banking Bar (Authenticated Session Only) */}
@@ -10640,6 +10807,11 @@ export default function App() {
               addToast={addToast}
               onCloseAdmin={() => setIsAdminLoggedIn(false)}
               initialNavTarget={adminNavTarget}
+              dashboardStats={dashboardStats}
+              onRebuildDashboardStats={handleRebuildDashboardStats}
+              onRefreshDashboardStats={() => loadAdminDashboardStats(true)}
+              onRequestAdminSectionData={handleRequestAdminSectionData}
+              adminPaginationState={adminPaginationState}
             />
           </div>
         )}

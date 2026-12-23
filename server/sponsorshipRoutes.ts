@@ -87,14 +87,18 @@ export function mountSponsorshipRoutes({
     encryptionSecret = validateAndResolveTokenEncryptionKey(rawTokenEncKey);
   } catch (err: any) {
     const msg = err?.message || 'TUT_TOKEN_ENCRYPTION_KEY is missing or shorter than 32 characters.';
+    const isBuildEsmCheck = process.env.TUT_BUILD_ESM_CHECK === '1';
     const isStrictRuntime =
       process.env.NODE_ENV === 'production' ||
       process.env.VERCEL === '1' ||
       process.env.VERCEL === 'true';
-    if (isStrictRuntime) {
+    if (isBuildEsmCheck) {
+      console.log('[ESM Check] Notice: TUT_TOKEN_ENCRYPTION_KEY is not set during build-time import check (enforced loudly at runtime startup).');
+    } else if (isStrictRuntime) {
       throw new Error(`[FATAL STARTUP ERROR] ${msg}`);
+    } else {
+      console.error(`[STARTUP ERROR] ${msg} Sponsor/merchant token encryption is DISABLED (no temporary key generated).`);
     }
-    console.error(`[STARTUP ERROR] ${msg} Sponsor/merchant token encryption is DISABLED (no temporary key generated).`);
   }
 
   mountMerchantRoutes({

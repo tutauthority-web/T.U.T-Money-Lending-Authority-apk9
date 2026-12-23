@@ -144,7 +144,7 @@ export const WorkforceManagement: React.FC<WorkforceManagementProps> = ({
 
   // 1. Sync & Seed exactly the 2 core AI agents in Firestore
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'employees'), async (snapshot) => {
+    const unsub = onSnapshot(query(collection(db, 'employees'), limit(10)), async (snapshot) => {
       let maleAgent: Employee = { ...TWO_CORE_AI_AGENTS[0] };
       let femaleAgent: Employee = { ...TWO_CORE_AI_AGENTS[1] };
       let foundMale = false;
@@ -229,50 +229,64 @@ export const WorkforceManagement: React.FC<WorkforceManagementProps> = ({
     return () => unsub();
   }, [isAdmin]);
 
-  // 2. Listen to Member Reported Issues (Noted down by AI Agents)
+  // 2. Load recent Member Reported Issues (one-time bounded fetch, limit 25)
   useEffect(() => {
+    let active = true;
     const q = query(
       collection(db, 'agent_reported_issues'),
-      orderBy('createdAt', 'desc')
+      orderBy('createdAt', 'desc'),
+      limit(25)
     );
 
-    const unsubIssues = onSnapshot(q, (snapshot) => {
-      const list: AgentReportedIssue[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data();
-        list.push({ 
-          ...data,
-          id: data.id || docSnap.id,
-          ticketId: data.ticketId || data.id || docSnap.id,
-          docId: docSnap.id
-        } as AgentReportedIssue);
+    getDocs(q)
+      .then((snapshot) => {
+        if (!active) return;
+        const list: AgentReportedIssue[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          list.push({
+            ...data,
+            id: data.id || docSnap.id,
+            ticketId: data.ticketId || data.id || docSnap.id,
+            docId: docSnap.id
+          } as AgentReportedIssue);
+        });
+        setIssues(list);
+      })
+      .catch((err) => {
+        console.warn("Could not load agent_reported_issues:", err);
       });
-      setIssues(list);
-    }, (err) => {
-      console.warn("Could not load agent_reported_issues:", err);
-    });
 
-    return () => unsubIssues();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // 3. Listen to Recent Member Chat Sessions for conversation inspector
+  // 3. Load recent Member Chat Sessions (one-time bounded fetch, limit 25)
   useEffect(() => {
+    let active = true;
     const q = query(
       collection(db, 'workforce_chats'),
-      orderBy('updatedAt', 'desc')
+      orderBy('updatedAt', 'desc'),
+      limit(25)
     );
 
-    const unsubChats = onSnapshot(q, (snapshot) => {
-      const list: any[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
+    getDocs(q)
+      .then((snapshot) => {
+        if (!active) return;
+        const list: any[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setRecentChatSessions(list);
+      })
+      .catch((err) => {
+        console.warn("Could not load workforce_chats:", err);
       });
-      setRecentChatSessions(list);
-    }, (err) => {
-      console.warn("Could not load workforce_chats:", err);
-    });
 
-    return () => unsubChats();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Load Admin Chat History when switching agent

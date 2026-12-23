@@ -1099,6 +1099,10 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /system_stats/{docId} {
+      allow read, write: if isAdmin();
+    }
+
     match /subscription_funds/{docId} {
       allow read, list: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
       allow create: if isAdmin() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);

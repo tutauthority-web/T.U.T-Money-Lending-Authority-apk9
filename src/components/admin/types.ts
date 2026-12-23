@@ -177,4 +177,9 @@ export interface AdminPortalV4Props {
   addToast: (title: string, body: string, type?: 'info' | 'success' | 'warning') => void;
   onCloseAdmin: () => void;
   initialNavTarget?: { section: AdminSection; requestId?: string; memberUid?: string; nonce?: number } | null;
+  dashboardStats?: import('../../utils/quotaCacheAndStats').DashboardStatsDoc | null;
+  onRebuildDashboardStats?: () => Promise<void>;
+  onRefreshDashboardStats?: () => Promise<void>;
+  onRequestAdminSectionData?: (section: AdminSection, opts?: { refresh?: boolean; loadMore?: boolean }) => Promise<void>;
+  adminPaginationState?: Partial<Record<'users' | 'transactions' | 'audit' | 'email' | 'savings', { loading?: boolean; hasMore?: boolean; loaded?: boolean }>>;
 }

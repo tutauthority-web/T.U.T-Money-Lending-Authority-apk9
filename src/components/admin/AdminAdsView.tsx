@@ -3,11 +3,20 @@ import {
   Firestore,
   collection,
   doc,
-  onSnapshot,
+  getDoc,
+  getDocs,
+  limit,
+  query,
   setDoc,
   updateDoc,
   deleteDoc
 } from 'firebase/firestore';
+import {
+  clearCachedConfig,
+  getCachedConfig,
+  recordApproxReads,
+  setCachedConfig
+} from '../../utils/quotaCacheAndStats';
 import {
   Megaphone,
   Plus,
@@ -78,6 +87,7 @@ interface AdminAdsViewProps {
   adminEmail: string;
   logAuditEvent: (action: string, details: string, severity?: 'info' | 'warning' | 'critical') => Promise<void>;
   addToast: (title: string, body: string, type?: 'info' | 'success' | 'warning') => void;
+  pendingSponsorAppsCount?: number;
 }
 
 const ACCENT_PRESETS = [
@@ -151,7 +161,8 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   adSettings,
   adminEmail,
   logAuditEvent,
-  addToast
+  addToast,
+  pendingSponsorAppsCount = 0
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused' | 'completed'>('all');
   const [placementFilter, setPlacementFilter] = useState<'all_filter' | AdPlacement>('all_filter');
@@ -212,42 +223,76 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
   const [clearAllConfirmText, setClearAllConfirmText] = useState('');
   const [isResettingStats, setIsResettingStats] = useState(false);
 
+  const [appsLoaded, setAppsLoaded] = useState(false);
+  const [ledgerLoaded, setLedgerLoaded] = useState(false);
+  const [loadingApps, setLoadingApps] = useState(false);
+  const [loadingLedger, setLoadingLedger] = useState(false);
+
+  const loadApplications = async () => {
+    setLoadingApps(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'sponsorship_applications'), limit(25)));
+      recordApproxReads(Math.max(1, snap.size));
+      setApplications(
+        snap.docs.map((d) => ({ ...(d.data() as SponsorshipApplicationDoc), id: d.id }))
+      );
+      setAppsLoaded(true);
+    } catch (err) {
+      console.warn('Could not load sponsorship_applications:', err);
+    } finally {
+      setLoadingApps(false);
+    }
+  };
+
+  const loadLedgerEntries = async () => {
+    setLoadingLedger(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'sponsorship_ledger'), limit(25)));
+      recordApproxReads(Math.max(1, snap.size));
+      setLedgerEntries(
+        snap.docs.map((d) => ({ ...(d.data() as SponsorLedgerEntryDoc), id: d.id }))
+      );
+      setLedgerLoaded(true);
+    } catch (err) {
+      console.warn('Could not load sponsorship_ledger:', err);
+    } finally {
+      setLoadingLedger(false);
+    }
+  };
+
   useEffect(() => {
-    const unsubApps = onSnapshot(
-      collection(db, 'sponsorship_applications'),
-      (snap) => {
-        setApplications(
-          snap.docs.map((d) => ({ ...(d.data() as SponsorshipApplicationDoc), id: d.id }))
-        );
-      },
-      (err) => console.warn('Could not listen to sponsorship_applications:', err)
-    );
-    const unsubLedger = onSnapshot(
-      collection(db, 'sponsorship_ledger'),
-      (snap) => {
-        setLedgerEntries(
-          snap.docs.map((d) => ({ ...(d.data() as SponsorLedgerEntryDoc), id: d.id }))
-        );
-      },
-      (err) => console.warn('Could not listen to sponsorship_ledger:', err)
-    );
-    const unsubCfg = onSnapshot(
-      doc(db, 'sponsorship_config', 'default'),
-      (snap) => {
-        if (snap.exists()) {
-          setSponsorConfig(mergeSponsorshipConfig(snap.data() as Partial<SponsorshipConfigDoc>));
-        }
-      },
-      (err) => console.warn('Could not listen to sponsorship_config/default:', err)
-    );
+    let active = true;
+    const cached = getCachedConfig<Partial<SponsorshipConfigDoc>>('sponsorship_config', 'default', 30 * 60 * 1000);
+    if (cached) {
+      setSponsorConfig(mergeSponsorshipConfig(cached));
+      return;
+    }
+    getDoc(doc(db, 'sponsorship_config', 'default'))
+      .then((snap) => {
+        recordApproxReads(1);
+        if (!active || !snap.exists()) return;
+        const data = snap.data() as Partial<SponsorshipConfigDoc>;
+        setCachedConfig('sponsorship_config', 'default', data);
+        setSponsorConfig(mergeSponsorshipConfig(data));
+      })
+      .catch((err) => console.warn('Could not load sponsorship_config/default:', err));
     return () => {
-      unsubApps();
-      unsubLedger();
-      unsubCfg();
+      active = false;
     };
   }, [db]);
 
+  useEffect(() => {
+    if (activeSubTab === 'applications' && !appsLoaded && !loadingApps) {
+      void loadApplications();
+    } else if (activeSubTab === 'ledger' && !ledgerLoaded && !loadingLedger) {
+      void loadLedgerEntries();
+    }
+  }, [activeSubTab, appsLoaded, ledgerLoaded]);
+
   const requestCounts = useMemo(() => {
+    if (!appsLoaded) {
+      return { pending: pendingSponsorAppsCount, approved: 0, rejected: 0 };
+    }
     let pending = 0;
     let approved = 0;
     let rejected = 0;
@@ -257,7 +302,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       else if (a.status === 'rejected') rejected++;
     }
     return { pending, approved, rejected };
-  }, [applications]);
+  }, [applications, appsLoaded, pendingSponsorAppsCount]);
 
   // Guarded delete states (permanent deletion audit log)
   const [deleteTargetCampaign, setDeleteTargetCampaign] = useState<SponsorshipCampaign | null>(null);
@@ -359,6 +404,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
         updatedAt: new Date().toISOString()
       };
       await setDoc(doc(db, 'system_controls', 'ad_settings'), nextSettings, { merge: true });
+      clearCachedConfig('ad_settings');
       await logAuditEvent(
         'AD_ENGINE_UPDATED',
         `Updated Global Ad Delivery Engine: popup=${nextSettings.entrancePopupEnabled ? 'ON' : 'OFF'}, cooldown=${nextSettings.globalCooldownHours}h`,
@@ -498,6 +544,7 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
 
       await setDoc(doc(db, 'sponsorships', targetId), docPayload, { merge: true });
       await setDoc(doc(db, 'system_controls', 'sponsorships_seeded'), { seeded: true, updatedAt: nowIso }, { merge: true });
+      clearCachedConfig('sponsorships_list');
 
       if (wantsActive) {
         try {
@@ -886,14 +933,26 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       </div>
 
       {activeSubTab === 'applications' && (
-        <AdminSponsorApplicationsTab
-          db={db}
-          applications={applications}
-          campaigns={campaigns}
-          adminEmail={adminEmail}
-          logAuditEvent={logAuditEvent}
-          addToast={addToast}
-        />
+        <div className="space-y-3">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void loadApplications()}
+              disabled={loadingApps}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[#0B1326] text-amber-300 border border-amber-500/30 hover:bg-amber-500/10 disabled:opacity-50"
+            >
+              {loadingApps ? 'Loading…' : 'Refresh Requests (25)'}
+            </button>
+          </div>
+          <AdminSponsorApplicationsTab
+            db={db}
+            applications={applications}
+            campaigns={campaigns}
+            adminEmail={adminEmail}
+            logAuditEvent={logAuditEvent}
+            addToast={addToast}
+          />
+        </div>
       )}
 
       {activeSubTab === 'creative_approvals' && (
@@ -912,14 +971,26 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
       )}
 
       {activeSubTab === 'ledger' && (
-        <AdminSponsorLedgerTab
-          db={db}
-          ledgerEntries={ledgerEntries}
-          campaigns={campaigns}
-          adminEmail={adminEmail}
-          logAuditEvent={logAuditEvent}
-          addToast={addToast}
-        />
+        <div className="space-y-3">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void loadLedgerEntries()}
+              disabled={loadingLedger}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-[#0B1326] text-amber-300 border border-amber-500/30 hover:bg-amber-500/10 disabled:opacity-50"
+            >
+              {loadingLedger ? 'Loading…' : 'Refresh Ledger (25)'}
+            </button>
+          </div>
+          <AdminSponsorLedgerTab
+            db={db}
+            ledgerEntries={ledgerEntries}
+            campaigns={campaigns}
+            adminEmail={adminEmail}
+            logAuditEvent={logAuditEvent}
+            addToast={addToast}
+          />
+        </div>
       )}
 
       {activeSubTab === 'packages' && (
@@ -927,7 +998,10 @@ export const AdminAdsView: React.FC<AdminAdsViewProps> = ({
           db={db}
           config={sponsorConfig}
           adminEmail={adminEmail}
-          onSaved={setSponsorConfig}
+          onSaved={(cfg) => {
+            setCachedConfig('sponsorship_config', 'default', cfg);
+            setSponsorConfig(cfg);
+          }}
           logAuditEvent={logAuditEvent}
           addToast={addToast}
         />

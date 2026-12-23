@@ -2,12 +2,20 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { 
   collection,
   doc, 
+  getDoc,
   updateDoc, 
   setDoc,
   increment,
   onSnapshot,
   serverTimestamp 
 } from 'firebase/firestore';
+import {
+  getCachedConfig,
+  QUOTA_WARNING_READS,
+  recordApproxReads,
+  setCachedConfig,
+  SPARK_DAILY_READ_LIMIT
+} from '../utils/quotaCacheAndStats';
 import { format, formatDistanceToNow } from 'date-fns';
 import { 
   AdminSection, 
@@ -46,7 +54,7 @@ import { calculateAuthorizedRepaymentWindow } from '../utils/repaymentTermEngine
 import { appendAdminNote, executeAtomicAdminApproval, executeAtomicLoanSettlement } from '../utils/bankingLedgerEngine';
 import { verifySubscriptionTransactionViaApi } from '../utils/contributionApi';
 import { UserProfile, Transaction, SponsorshipCampaign } from '../App';
-import { X, ExternalLink } from 'lucide-react';
+import { X, ExternalLink, RefreshCw, AlertTriangle, Database } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 /**
@@ -107,10 +115,21 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   logAuditEvent,
   addToast,
   onCloseAdmin,
-  initialNavTarget
+  initialNavTarget,
+  dashboardStats,
+  onRebuildDashboardStats,
+  onRefreshDashboardStats,
+  onRequestAdminSectionData,
+  adminPaginationState
 }) => {
   // Navigation State - STRICTLY ONE active section at a time
   const [activeSection, setActiveSection] = useState<AdminSection>(initialNavTarget?.section || 'dashboard');
+  const [isRebuildingStats, setIsRebuildingStats] = useState(false);
+  const [isRefreshingStats, setIsRefreshingStats] = useState(false);
+
+  useEffect(() => {
+    onRequestAdminSectionData?.(activeSection);
+  }, [activeSection]);
   const [selectedRequest, setSelectedRequest] = useState<UnifiedRequestItem | null>(null);
   const [selectedMember, setSelectedMember] = useState<UserProfile | null>(null);
   const inFlightRequestActionRef = React.useRef<Set<string>>(new Set());
@@ -130,21 +149,33 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   });
 
   useEffect(() => {
-    const unsubAds = onSnapshot(doc(db, 'system_controls', 'ad_settings'), (snap) => {
-      if (snap.exists()) {
+    let active = true;
+    const cached = getCachedConfig<AdDeliverySettings>('ad_settings', 'v1', 30 * 60 * 1000);
+    if (cached) {
+      setAdSettings(cached);
+      return;
+    }
+    getDoc(doc(db, 'system_controls', 'ad_settings'))
+      .then((snap) => {
+        recordApproxReads(1);
+        if (!active || !snap.exists()) return;
         const d = snap.data() as any;
-        setAdSettings({
+        const next: AdDeliverySettings = {
           entrancePopupEnabled: d.entrancePopupEnabled !== false,
           globalCooldownHours: typeof d.globalCooldownHours === 'number' ? d.globalCooldownHours : 12,
           allowHeroRotation: d.allowHeroRotation !== false,
           updatedAt: d.updatedAt,
           updatedBy: d.updatedBy
-        });
-      }
-    }, (err) => {
-      console.warn("Could not listen to system_controls/ad_settings:", err);
-    });
-    return () => unsubAds();
+        };
+        setCachedConfig('ad_settings', 'v1', next);
+        setAdSettings(next);
+      })
+      .catch((err) => {
+        console.warn("Could not load system_controls/ad_settings:", err);
+      });
+    return () => {
+      active = false;
+    };
   }, [db]);
 
   const liveCampaigns = useMemo<SponsorshipCampaign[]>(() => {
@@ -152,19 +183,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
     return sponsorships.filter(s => s.id !== 'config_seeded' && !legacyIds.has(s.id));
   }, [sponsorships]);
 
-  const [pendingSponsorAppsCount, setPendingSponsorAppsCount] = useState(0);
-
-  useEffect(() => {
-    const unsubSponsorApps = onSnapshot(
-      collection(db, 'sponsorship_applications'),
-      (snap) => {
-        const pending = snap.docs.filter((d) => (d.data() as any)?.status === 'pending').length;
-        setPendingSponsorAppsCount(pending);
-      },
-      () => {}
-    );
-    return () => unsubSponsorApps();
-  }, [db]);
+  const pendingSponsorAppsCount = dashboardStats?.pendingSponsorAppsCount ?? 0;
 
   const activeAdsCount = useMemo(
     () => pendingSponsorAppsCount + liveCampaigns.filter(c => c.status === 'active').length,
@@ -233,12 +252,18 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
   const activeDebtsCount = useMemo(() => allUsers.filter(u => (u.remainingDebt || 0) > 0).length, [allUsers]);
   
   const totalDeposits = useMemo(() => {
-    return allUsers.reduce((sum, u) => sum + (u.totalDeposit || 0), 0);
-  }, [allUsers]);
+    if (allUsers.length > 0 && adminPaginationState?.users?.loaded) {
+      return allUsers.reduce((sum, u) => sum + (u.totalDeposit || 0), 0);
+    }
+    return dashboardStats?.totalDeposit ?? allUsers.reduce((sum, u) => sum + (u.totalDeposit || 0), 0);
+  }, [allUsers, dashboardStats?.totalDeposit, adminPaginationState?.users?.loaded]);
 
   const totalOutstandingDebt = useMemo(() => {
-    return allUsers.reduce((sum, u) => sum + (u.remainingDebt || 0), 0);
-  }, [allUsers]);
+    if (allUsers.length > 0 && adminPaginationState?.users?.loaded) {
+      return allUsers.reduce((sum, u) => sum + (u.remainingDebt || 0), 0);
+    }
+    return dashboardStats?.totalLoanOutstanding ?? allUsers.reduce((sum, u) => sum + (u.remainingDebt || 0), 0);
+  }, [allUsers, dashboardStats?.totalLoanOutstanding, adminPaginationState?.users?.loaded]);
 
   // -------------------------------------------------------------
   // Dynamic Target Reserve & Available Reserve Synchronization
@@ -1221,32 +1246,109 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
             >
           {/* SCREEN 1: DASHBOARD HOME */}
           {activeSection === 'dashboard' && (
-            <AdminDashboardHome
-              onNavigate={handleNavigateSection}
-              onInspectRequest={(req) => {
-                setSelectedRequest(req);
-                setActiveSection('request_detail');
-              }}
-              pendingRequests={unifiedRequests.filter(r => ['pending', 'hold', 'info_requested'].includes(r.status?.toLowerCase()))}
-              pendingRequestsCount={pendingRequestsCount}
-              activeLoansCount={activeLoansCount}
-              reserveFund={reserveFund}
-              targetReserve={targetReserve}
-              availableReserve={availableReserve}
-              totalDeposits={totalDeposits}
-              totalOutstandingDebt={totalOutstandingDebt}
-              todayActivityCount={todayActivityCount}
-              recentActivities={recentActivities}
-              alerts={{
-                pendingApprovalCount: pendingRequestsCount,
-                overdueMembersCount,
-                reserveCoveragePercent,
-                newDepositsCount
-              }}
-              allUsers={allUsers}
-              allTransactions={allTransactions}
-              campaigns={liveCampaigns}
-            />
+            <div className="space-y-3">
+              {/* Compact Daily Read Quota & Aggregate Stats Control Strip */}
+              {(() => {
+                const approxReads = dashboardStats?.approxDailyReads ?? 0;
+                const pct = Math.min(100, Math.round((approxReads / SPARK_DAILY_READ_LIMIT) * 100));
+                const isWarning = approxReads >= QUOTA_WARNING_READS;
+                return (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+                      isWarning
+                        ? 'bg-rose-500/10 border-rose-500/40 text-rose-200'
+                        : 'bg-[#0B132B] border-[#182C58] text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {isWarning ? (
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      ) : (
+                        <Database className="w-4 h-4 text-amber-400 shrink-0" />
+                      )}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-bold text-white">
+                          Approx Reads Today: {approxReads.toLocaleString()} / {SPARK_DAILY_READ_LIMIT.toLocaleString()} ({pct}%)
+                        </span>
+                        {isWarning && (
+                          <span className="font-bold text-rose-300">
+                            ⚠ 70%+ Spark limit reached
+                          </span>
+                        )}
+                        {dashboardStats && (
+                          <span className="text-slate-400">
+                            • Stats doc: {dashboardStats.totalUsers} users, {dashboardStats.activeCampaignsCount} live ads
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {onRefreshDashboardStats && (
+                        <button
+                          type="button"
+                          disabled={isRefreshingStats}
+                          onClick={async () => {
+                            setIsRefreshingStats(true);
+                            try {
+                              await onRefreshDashboardStats();
+                            } finally {
+                              setIsRefreshingStats(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#132247] hover:bg-[#1A316B] border border-[#182C58] text-slate-200 font-semibold flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isRefreshingStats ? 'animate-spin' : ''}`} />
+                          Refresh
+                        </button>
+                      )}
+                      {onRebuildDashboardStats && (
+                        <button
+                          type="button"
+                          disabled={isRebuildingStats}
+                          onClick={async () => {
+                            setIsRebuildingStats(true);
+                            try {
+                              await onRebuildDashboardStats();
+                            } finally {
+                              setIsRebuildingStats(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold disabled:opacity-50"
+                        >
+                          {isRebuildingStats ? 'Rebuilding…' : 'Rebuild Stats'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+              <AdminDashboardHome
+                onNavigate={handleNavigateSection}
+                onInspectRequest={(req) => {
+                  setSelectedRequest(req);
+                  setActiveSection('request_detail');
+                }}
+                pendingRequests={unifiedRequests.filter(r => ['pending', 'hold', 'info_requested'].includes(r.status?.toLowerCase()))}
+                pendingRequestsCount={pendingRequestsCount}
+                activeLoansCount={activeLoansCount}
+                reserveFund={reserveFund}
+                targetReserve={targetReserve}
+                availableReserve={availableReserve}
+                totalDeposits={totalDeposits}
+                totalOutstandingDebt={totalOutstandingDebt}
+                todayActivityCount={todayActivityCount}
+                recentActivities={recentActivities}
+                alerts={{
+                  pendingApprovalCount: pendingRequestsCount,
+                  overdueMembersCount,
+                  reserveCoveragePercent,
+                  newDepositsCount
+                }}
+                allUsers={allUsers}
+                allTransactions={allTransactions}
+                campaigns={liveCampaigns}
+              />
+            </div>
           )}
 
           {/* SCREEN 2 & 3: REQUESTS & REQUEST DETAILS */}
@@ -1286,31 +1388,75 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
 
           {/* SCREEN 4 & 5: MEMBERS & MEMBER PROFILE */}
           {(activeSection === 'members' || activeSection === 'member_profile') && (
-            <AdminMembersView
-              allUsers={allUsers}
-              allTransactions={allTransactions}
-              selectedMember={liveSelectedMember}
-              onSelectMember={(member) => {
-                setSelectedMember(member);
-                setActiveSection(member ? 'member_profile' : 'members');
-              }}
-              onEditDossier={(userToEdit) => setEditingMember(userToEdit)}
-              onSettleLoan={handleSettleLoan}
-            />
+            <div className="space-y-3">
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(adminPaginationState?.users?.loading)}
+                  onClick={() => void onRequestAdminSectionData?.('members', { refresh: true })}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#132247] hover:bg-[#1A316B] border border-[#182C58] text-slate-200 disabled:opacity-50"
+                >
+                  {adminPaginationState?.users?.loading ? 'Loading…' : 'Refresh (25)'}
+                </button>
+                {adminPaginationState?.users?.hasMore && (
+                  <button
+                    type="button"
+                    disabled={Boolean(adminPaginationState?.users?.loading)}
+                    onClick={() => void onRequestAdminSectionData?.('members', { loadMore: true })}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 disabled:opacity-50"
+                  >
+                    Load More (25)
+                  </button>
+                )}
+              </div>
+              <AdminMembersView
+                allUsers={allUsers}
+                allTransactions={allTransactions}
+                selectedMember={liveSelectedMember}
+                onSelectMember={(member) => {
+                  setSelectedMember(member);
+                  setActiveSection(member ? 'member_profile' : 'members');
+                }}
+                onEditDossier={(userToEdit) => setEditingMember(userToEdit)}
+                onSettleLoan={handleSettleLoan}
+              />
+            </div>
           )}
 
           {/* SCREEN 6: TRANSACTIONS */}
           {activeSection === 'transactions' && (
-            <AdminTransactionsView
-              transactions={allTransactions}
-              onViewMember={(uid) => {
-                const found = allUsers.find(u => u.uid === uid);
-                if (found) {
-                  setSelectedMember(found);
-                  setActiveSection('member_profile');
-                }
-              }}
-            />
+            <div className="space-y-3">
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(adminPaginationState?.transactions?.loading)}
+                  onClick={() => void onRequestAdminSectionData?.('transactions', { refresh: true })}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#132247] hover:bg-[#1A316B] border border-[#182C58] text-slate-200 disabled:opacity-50"
+                >
+                  {adminPaginationState?.transactions?.loading ? 'Loading…' : 'Refresh (25)'}
+                </button>
+                {adminPaginationState?.transactions?.hasMore && (
+                  <button
+                    type="button"
+                    disabled={Boolean(adminPaginationState?.transactions?.loading)}
+                    onClick={() => void onRequestAdminSectionData?.('transactions', { loadMore: true })}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 disabled:opacity-50"
+                  >
+                    Load More (25)
+                  </button>
+                )}
+              </div>
+              <AdminTransactionsView
+                transactions={allTransactions}
+                onViewMember={(uid) => {
+                  const found = allUsers.find(u => u.uid === uid);
+                  if (found) {
+                    setSelectedMember(found);
+                    setActiveSection('member_profile');
+                  }
+                }}
+              />
+            </div>
           )}
 
           {/* SCREEN 7: RESERVE MANAGEMENT */}
@@ -1430,6 +1576,7 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
               adminEmail={profile?.email || user?.email || 'Administrator'}
               logAuditEvent={logAuditEvent}
               addToast={addToast}
+              pendingSponsorAppsCount={pendingSponsorAppsCount}
             />
           )}
 
@@ -1541,7 +1688,29 @@ export const AdminPortalV4: React.FC<AdminPortalV4Props> = ({
 
           {/* SYSTEM AUDIT LOGS */}
           {activeSection === 'audit' && (
-            <AdminAuditView auditLogs={auditLogs} />
+            <div className="space-y-3">
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(adminPaginationState?.audit?.loading)}
+                  onClick={() => void onRequestAdminSectionData?.('audit', { refresh: true })}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#132247] hover:bg-[#1A316B] border border-[#182C58] text-slate-200 disabled:opacity-50"
+                >
+                  {adminPaginationState?.audit?.loading ? 'Loading…' : 'Refresh (25)'}
+                </button>
+                {adminPaginationState?.audit?.hasMore && (
+                  <button
+                    type="button"
+                    disabled={Boolean(adminPaginationState?.audit?.loading)}
+                    onClick={() => void onRequestAdminSectionData?.('audit', { loadMore: true })}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 disabled:opacity-50"
+                  >
+                    Load More (25)
+                  </button>
+                )}
+              </div>
+              <AdminAuditView auditLogs={auditLogs} />
+            </div>
           )}
 
           {/* REPORTS & STATEMENTS */}

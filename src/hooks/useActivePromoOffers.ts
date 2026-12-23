@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
-import { collection, onSnapshot, type Firestore } from "firebase/firestore";
+import { collection, getDocs, limit, query, type Firestore } from "firebase/firestore";
 import type { PricingOfferLike } from "../utils/subscriptionPricing";
+import {
+  getCachedConfig,
+  isQuotaExceededError,
+  recordApproxReads,
+  setCachedConfig,
+  triggerQuotaExceeded
+} from "../utils/quotaCacheAndStats";
+
+const PROMO_OFFERS_CACHE_KEY = "promo_offers";
+const PROMO_OFFERS_TTL_MS = 30 * 60 * 1000;
 
 /**
- * Subscribes live to `promo_offers` so pricing across the Premium page,
- * checkout flows, and dashboard updates immediately when admin creates, edits,
- * pauses, or deletes an offer. Also ticks `nowMs` every 30s so expired offers
- * automatically revert prices to normal with no reload or manual action.
+ * Loads active `promo_offers` once with a 30-minute localStorage cache (limit 20)
+ * instead of holding an unbounded live onSnapshot listener on every user app open.
+ * Still ticks `nowMs` every 30s locally so expired offers revert with zero reads.
  */
 export function useActivePromoOffers(db: Firestore | null | undefined) {
   const [offers, setOffers] = useState<PricingOfferLike[]>([]);
@@ -20,23 +29,41 @@ export function useActivePromoOffers(db: Firestore | null | undefined) {
       return;
     }
 
-    const unsub = onSnapshot(
-      collection(db, "promo_offers"),
-      (snap) => {
+    const cached = getCachedConfig<PricingOfferLike[]>(
+      PROMO_OFFERS_CACHE_KEY,
+      "v1",
+      PROMO_OFFERS_TTL_MS
+    );
+    if (cached && Array.isArray(cached)) {
+      setOffers(cached);
+      setLoaded(true);
+      return;
+    }
+
+    let active = true;
+    getDocs(query(collection(db, "promo_offers"), limit(20)))
+      .then((snap) => {
+        if (!active) return;
+        recordApproxReads(Math.max(1, snap.size));
         const list = snap.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<PricingOfferLike, "id">)
         }));
         setOffers(list);
+        setCachedConfig(PROMO_OFFERS_CACHE_KEY, "v1", list);
         setLoaded(true);
-      },
-      () => {
-        setOffers([]);
-        setLoaded(true);
-      }
-    );
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) triggerQuotaExceeded(err);
+        if (active) {
+          setOffers([]);
+          setLoaded(true);
+        }
+      });
 
-    return () => unsub();
+    return () => {
+      active = false;
+    };
   }, [db]);
 
   useEffect(() => {

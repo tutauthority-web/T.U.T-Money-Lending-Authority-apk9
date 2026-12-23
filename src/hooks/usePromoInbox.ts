@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { collection, doc, onSnapshot, query, updateDoc, where, type Firestore } from "firebase/firestore";
+import { collection, doc, limit, onSnapshot, query, updateDoc, where, type Firestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import type { PromoInboxItem } from "../utils/promoNotificationEngine";
 
@@ -21,7 +21,8 @@ export function usePromoInbox(
 
     const q = query(
       collection(db, "promo_inbox"),
-      where("userId", "==", profile.uid)
+      where("userId", "==", profile.uid),
+      limit(20)
     );
 
     const unsub = onSnapshot(

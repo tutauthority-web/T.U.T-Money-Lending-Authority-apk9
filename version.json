@@ -1,7 +1,7 @@
 {
-  "version": "1.9.5",
-  "build": 21,
+  "version": "1.9.7",
+  "build": 23,
   "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Fixed Vercel ERR_REQUIRE_ESM crash across all API routes: removed static firebase-admin/auth import (jwks-rsa -> require('jose') pure ESM), unified both standalone (dist/server.mjs) and Vercel serverless (api/index.js) server builds on pure ESM (--format=esm), added a one-line startup self-check log, and added a strict Node 20-compatible --no-experimental-require-module ESM check to npm run build."
+  "whatsNew": "Fixed build-time check:esm failure in environments without runtime secrets: check:esm now sets TUT_BUILD_ESM_CHECK=1 prior to dynamically importing api/index.js so the ESM smoke test exits cleanly with zero stderr errors even under NODE_ENV=production/VERCEL=1, while real server and Vercel runtime startup continue to fail loudly if TUT_TOKEN_ENCRYPTION_KEY is missing or under 32 characters."
 }

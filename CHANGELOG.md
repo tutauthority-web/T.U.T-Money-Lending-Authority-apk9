@@ -2,6 +2,18 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.9.7] (Build 23) — 2026-12-23 · PATCH
+- Fixed build-time `check:esm` failure when run without runtime secrets (especially under `NODE_ENV=production` / `VERCEL=1`): `check:esm` now sets `TUT_BUILD_ESM_CHECK=1` inside `node -e` before importing `./api/index.js`, eliminating the build-time `[FATAL STARTUP ERROR]` / `stderr` failure while keeping strict zero-`require(esm)` verification.
+- Real runtime startup (`dist/server.mjs`, `server.ts`, and live Vercel serverless invocations without `TUT_BUILD_ESM_CHECK=1`) continues to fail loudly if `TUT_TOKEN_ENCRYPTION_KEY` is missing or shorter than 32 characters.
+
+## [1.9.6] (Build 22) — 2026-12-23 · PATCH
+- Added single aggregate stats document (`system_stats/dashboard`) and `/src/utils/quotaCacheAndStats.ts` with atomic `increment()` updates on member approval and transaction confirmation, plus a manual-only Admin **Rebuild Stats** button.
+- Replaced Admin eager 8-collection `onSnapshot` listeners with lazy cursor-paginated `getDocs(limit(25))` tabs (`members`, `transactions`, `audit`, `email`, `savings`) plus **Refresh** / **Load More (25)** controls, keeping only 2 bounded live pending queues (`limit(25)`).
+- Eliminated duplicate/unbounded listeners across `AdminPortalV4`, `AdminAdsView` (tab-scoped `sponsorship_applications` & `sponsorship_ledger`, cached `sponsorship_config/default`), `AdminPaymentGatewayView` (`merchant_apps` `limit(25)`), `ReserveManagement` (`subscription_funds` one-time `limit(25)`), `MemberDealsView` (`sponsorship_coupons` `limit(20)`), `MemberDashboard` (`wallets` & `cards` `limit(20)`), `useActivePromoOffers` (30-min cached `limit(20)`), `usePromoInbox` (`limit(20)`), and `WorkforceManagement` / `WorkforceSupportWidget` (`limit(10)` / `limit(25)`).
+- Added versioned `localStorage` caching for static configs (`ad_settings`, `sponsorships_list`, `sponsorship_config`, `email_automation`, `authority_funds`, `promo_offers`).
+- Added calm Bangla `QuotaMaintenanceScreen` (`RESOURCE_EXHAUSTED` circuit breaker halting retry loops) and an Admin daily approx read counter strip with warning at 70% of Spark's 50K limit (35,000 reads).
+- Added `match /system_stats/{docId} { allow read, write: if isAdmin(); }` to `firestore.rules`.
+
 ## [1.9.5] (Build 21) — 2026-12-23 · PATCH
 - Fixed production `ERR_REQUIRE_ESM` crash affecting all Vercel API routes (`/api/merchant/context/[token]`, `/api/push/public-key`, etc.): removed static `firebase-admin/auth` import in `server/merchantExtensionsRoutes.ts` (whose `jwks-rsa@4.1.0` dependency calls `require('jose')`, crashing Node 20) and switched owner email relink lookup to Firestore `users`.
 - Unified both server build targets on pure ESM (`--format=esm`, matching `"type": "module"`): `dist/server.mjs` (replacing CJS `dist/server.cjs`, which also triggered `require("web-push")` `ERR_REQUIRE_ESM`) and freshly rebuilt `api/index.js` without the `createRequire` banner.

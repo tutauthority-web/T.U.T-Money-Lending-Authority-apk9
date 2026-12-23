@@ -118,7 +118,8 @@ import {
   increment,
   onSnapshot,
   deleteDoc,
-  setDoc
+  setDoc,
+  limit
 } from 'firebase/firestore';
 
 // CopyButton component
@@ -582,8 +583,8 @@ export function MemberDashboard({
   useEffect(() => {
     if (!profile?.uid) return;
 
-    // Real-time listener for wallets subcollection
-    const walletsRef = collection(db, 'users', profile.uid, 'wallets');
+    // Real-time listener for wallets subcollection (bounded)
+    const walletsRef = query(collection(db, 'users', profile.uid, 'wallets'), limit(20));
     const unsubscribeWallets = onSnapshot(walletsRef, (snapshot) => {
       const walletsList = snapshot.docs.map(docSnapshot => {
         const data = docSnapshot.data();
@@ -608,8 +609,8 @@ export function MemberDashboard({
       setWalletLoading(false);
     });
 
-    // Real-time listener for Beta waitlist cards subcollection
-    const cardsRef = collection(db, 'users', profile.uid, 'cards');
+    // Real-time listener for Beta waitlist cards subcollection (bounded)
+    const cardsRef = query(collection(db, 'users', profile.uid, 'cards'), limit(20));
     const unsubscribeCards = onSnapshot(cardsRef, (snapshot) => {
       const cardsList = snapshot.docs.map(docSnapshot => ({
         id: docSnapshot.id,

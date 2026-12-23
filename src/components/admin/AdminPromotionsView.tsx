@@ -214,9 +214,9 @@ export const AdminPromotionsView: React.FC<AdminPromotionsViewProps> = ({
       const [settingsSnap, cronStatusSnap, offersSnap, statsSnap, logsSnap] = await Promise.all([
         getDoc(doc(db, "promo_settings", "default")).catch(() => null),
         getDoc(doc(db, "promo_settings", "cron_status")).catch(() => null),
-        getDocs(collection(db, "promo_offers")).catch(() => null),
-        getDocs(collection(db, "promo_stats")).catch(() => null),
-        getDocs(query(collection(db, "promo_sent_log"), orderBy("sentAt", "desc"), limit(50))).catch(() => null)
+        getDocs(query(collection(db, "promo_offers"), limit(25))).catch(() => null),
+        getDocs(query(collection(db, "promo_stats"), limit(50))).catch(() => null),
+        getDocs(query(collection(db, "promo_sent_log"), orderBy("sentAt", "desc"), limit(25))).catch(() => null)
       ]);
 
       if (cronStatusSnap && cronStatusSnap.exists()) {

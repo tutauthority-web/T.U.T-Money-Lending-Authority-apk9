@@ -1,12 +1,12 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.9.5",
+  "version": "1.9.7",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "test:tokens": "tsx tests/sponsorTokenService.test.ts",
-    "check:esm": "node --no-experimental-require-module -e \"import('./api/index.js').then(m => { if (typeof m.default !== 'function') throw new Error('api/index.js missing default export'); console.log('[ESM Check] OK: api/index.js loads with zero require(esm)'); process.exit(0); })\"",
+    "check:esm": "node --no-experimental-require-module -e \"process.env.TUT_BUILD_ESM_CHECK='1'; import('./api/index.js').then(m => { if (typeof m.default !== 'function') throw new Error('api/index.js missing default export'); console.log('[ESM Check] OK: api/index.js loads with zero require(esm)'); process.exit(0); })\"",
     "build": "npm run test:tokens && vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=dist/server.mjs && esbuild server/vercelHandler.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js && npm run check:esm",
     "start": "node dist/server.mjs",
     "preview": "vite preview",
