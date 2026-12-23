@@ -1,13 +1,14 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.9.4",
+  "version": "1.9.5",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "test:tokens": "tsx tests/sponsorTokenService.test.ts",
-    "build": "npm run test:tokens && vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs && esbuild server/vercelHandler.ts --bundle --platform=node --format=esm --packages=external --banner:js=\"import { createRequire as __createRequire } from 'module'; const require = __createRequire(import.meta.url);\" --outfile=api/index.js",
-    "start": "node dist/server.cjs",
+    "check:esm": "node --no-experimental-require-module -e \"import('./api/index.js').then(m => { if (typeof m.default !== 'function') throw new Error('api/index.js missing default export'); console.log('[ESM Check] OK: api/index.js loads with zero require(esm)'); process.exit(0); })\"",
+    "build": "npm run test:tokens && vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=dist/server.mjs && esbuild server/vercelHandler.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.js && npm run check:esm",
+    "start": "node dist/server.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"

@@ -1,7 +1,6 @@
 import type express from 'express';
 import crypto from 'crypto';
 import type { Firestore } from 'firebase-admin/firestore';
-import { getAuth } from 'firebase-admin/auth';
 import {
   getDhakaDateKey,
   isCampaignExpiredByDate,
@@ -1057,14 +1056,27 @@ export function mountMerchantExtensionsRoutes({
         let targetName = '';
 
         if (identifier.includes('@')) {
-          try {
-            const userRec = await getAuth().getUserByEmail(identifier.toLowerCase());
-            targetUid = userRec.uid;
-            targetEmail = userRec.email || identifier.toLowerCase();
-            targetName = userRec.displayName || '';
-          } catch {
-            throw new ExtApiError(404, 'USER_NOT_FOUND', 'No Firebase account found for that email.');
+          const emailLower = identifier.toLowerCase();
+          let userSnap = await adminDb
+            .collection('users')
+            .where('email', '==', emailLower)
+            .limit(1)
+            .get();
+          if (userSnap.empty && identifier !== emailLower) {
+            userSnap = await adminDb
+              .collection('users')
+              .where('email', '==', identifier)
+              .limit(1)
+              .get();
           }
+          if (userSnap.empty) {
+            throw new ExtApiError(404, 'USER_NOT_FOUND', 'No account found for that email.');
+          }
+          const matchedDoc = userSnap.docs[0];
+          const matchedData = (matchedDoc.data() || {}) as Record<string, any>;
+          targetUid = String(matchedData.uid || matchedDoc.id);
+          targetEmail = String(matchedData.email || emailLower).toLowerCase();
+          targetName = String(matchedData.name || matchedData.displayName || '');
         }
 
         const nowIso = new Date().toISOString();

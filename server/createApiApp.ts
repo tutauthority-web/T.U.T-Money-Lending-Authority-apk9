@@ -2521,6 +2521,11 @@ Tone: Concise, bank-grade, factual, strictly grounded in the numbers supplied. N
       timestamp: new Date().toISOString()
     });
   });
+
+  // One-line startup self-check confirming all ESM server modules loaded cleanly
+  console.log(
+    `[Startup Self-Check] OK: ESM modules loaded (mode=${options.serverless ? "vercel-serverless" : "node-server"}, node=${process.version})`
+  );
 }
 
 export function mountErrorHandler(app: express.Express): void {

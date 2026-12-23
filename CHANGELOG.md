@@ -2,6 +2,12 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.9.5] (Build 21) — 2026-12-23 · PATCH
+- Fixed production `ERR_REQUIRE_ESM` crash affecting all Vercel API routes (`/api/merchant/context/[token]`, `/api/push/public-key`, etc.): removed static `firebase-admin/auth` import in `server/merchantExtensionsRoutes.ts` (whose `jwks-rsa@4.1.0` dependency calls `require('jose')`, crashing Node 20) and switched owner email relink lookup to Firestore `users`.
+- Unified both server build targets on pure ESM (`--format=esm`, matching `"type": "module"`): `dist/server.mjs` (replacing CJS `dist/server.cjs`, which also triggered `require("web-push")` `ERR_REQUIRE_ESM`) and freshly rebuilt `api/index.js` without the `createRequire` banner.
+- Added a one-line `[Startup Self-Check]` boot log in `server/createApiApp.ts` confirming ESM module loading succeeded in both standalone and Vercel serverless modes.
+- Added `npm run check:esm` (`node --no-experimental-require-module`) into `npm run build` so any future CJS-requires-ESM regression fails the build immediately before deployment.
+
 ## [1.9.4] (Build 20) — 2026-12-23 · PATCH
 - Eliminated Firestore `onSnapshot` write-triggers-listener-triggers-write loops: removed the background `updateDoc` loop inside the Admin `users` listener (`src/App.tsx`), guarded single-user profile auto-healing per session, guarded `employees` auto-seeding/cleanup per admin session (`src/components/WorkforceManagement.tsx`), and removed blind deletes of nonexistent legacy sponsorship IDs.
 - Reduced read amplification: bounded unbounded `onSnapshot` listeners (`transactions` 500, `audit_logs` 200, `email_logs` 200, `sponsorships` 100, `subscription_funds` 300), removed the duplicate `system_controls/sponsorships_seeded` listener, narrowed `useEffect` dependencies from whole `profile`/`user` objects to primitive fields, and slowed Merchant Mode polling from 12s to 60s.

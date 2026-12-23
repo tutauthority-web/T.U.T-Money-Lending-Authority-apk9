@@ -1,7 +1,7 @@
 {
-  "version": "1.9.4",
-  "build": 20,
+  "version": "1.9.5",
+  "build": 21,
   "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Fixed Firestore read/write loops and background writers: removed snapshot-triggered write loops in Admin users, Workforce employees, and single-user auto-heal; removed blind legacy sponsorship deletes and duplicate listeners; bounded unbounded collection listeners; made sponsor token validation 100% read-only (zero Firestore writes) with in-memory redacted failure buffering; added 24h fingerprint caching for push token/subscription sync; slowed Merchant Mode live polling from 12s to 60s; switched promo stats to atomic FieldValue.increment and skipped idle/disabled cron_status writes."
+  "whatsNew": "Fixed Vercel ERR_REQUIRE_ESM crash across all API routes: removed static firebase-admin/auth import (jwks-rsa -> require('jose') pure ESM), unified both standalone (dist/server.mjs) and Vercel serverless (api/index.js) server builds on pure ESM (--format=esm), added a one-line startup self-check log, and added a strict Node 20-compatible --no-experimental-require-module ESM check to npm run build."
 }

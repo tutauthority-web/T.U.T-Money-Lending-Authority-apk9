@@ -56,8 +56,8 @@ async function startServer() {
   const distPath = resolveDistDir();
   const hasBuiltIndex = fs.existsSync(path.join(distPath, "index.html"));
   const runningCompiledServer =
-    (typeof __filename === "string" && __filename.endsWith("server.cjs")) ||
-    Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));
+    (typeof import.meta !== "undefined" && import.meta.url?.endsWith("server.mjs")) ||
+    Boolean(process.argv[1] && (process.argv[1].endsWith("server.mjs") || process.argv[1].endsWith("server.cjs")));
   const useStaticProduction =
     hasBuiltIndex && (process.env.NODE_ENV === "production" || runningCompiledServer);
 
