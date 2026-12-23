@@ -4,6 +4,7 @@ import {
   auditAndRepairWithStore,
   createFirestoreTokenStore,
   ensureTokensForCampaignWithStore,
+  getInMemoryRecentTokenFailures,
   reissueTokensForCampaignWithStore,
   testCampaignLinksWithStore,
   validateAndResolveTokenEncryptionKey,
@@ -77,7 +78,7 @@ export function mountSponsorTokenAdminRoutes({
         }
 
         const store = createFirestoreTokenStore(adminDb);
-        const [report, failures] = await Promise.all([
+        const [report, persistedFailures] = await Promise.all([
           auditAndRepairWithStore({
             store,
             encryptionSecret,
@@ -86,6 +87,10 @@ export function mountSponsorTokenAdminRoutes({
           }),
           store.listRecentFailures(100)
         ]);
+        const memFailures = getInMemoryRecentTokenFailures(100);
+        const failures = [...memFailures, ...persistedFailures]
+          .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+          .slice(0, 100);
 
         const nowMs = Date.now();
         const dayMs = 24 * 60 * 60 * 1000;

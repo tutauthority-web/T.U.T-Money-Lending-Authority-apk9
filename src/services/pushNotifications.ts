@@ -102,8 +102,33 @@ export function buildPushTag(title: string, body: string, timestampMs = Date.now
   return `tut-${(hash >>> 0).toString(36)}`;
 }
 
+const FCM_FP_KEY = "tut_fcm_tok_fp_v1";
+const WEBPUSH_FP_KEY = "tut_webpush_sub_fp_v1";
+const PUSH_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
+
+function shouldSkipPushWrite(storageKey: string, fingerprint: string): boolean {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { fp?: string; ts?: number };
+    return parsed?.fp === fingerprint && typeof parsed.ts === "number" && Date.now() - parsed.ts < PUSH_SYNC_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function markPushWriteDone(storageKey: string, fingerprint: string): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ fp: fingerprint, ts: Date.now() }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 async function saveTokenToFirestore(token: string, uid: string) {
   if (!token || !uid) return;
+  const fp = `${uid}:${token}`;
+  if (shouldSkipPushWrite(FCM_FP_KEY, fp)) return;
   try {
     const db = getFirestore(resolveFirebaseApp(), firebaseConfig.firestoreDatabaseId);
     await setDoc(doc(db, "fcmTokens", uid), {
@@ -111,6 +136,7 @@ async function saveTokenToFirestore(token: string, uid: string) {
       uid,
       updatedAt: new Date().toISOString(),
     }, { merge: true });
+    markPushWriteDone(FCM_FP_KEY, fp);
   } catch (e: any) {
     console.warn("[PushNotifications] Token sync skipped:", e?.code || "error");
   }
@@ -201,6 +227,9 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
   const authKey = typeof json.keys?.auth === "string" ? json.keys.auth.trim() : "";
   if (!endpoint.startsWith("https://") || !p256dh || !authKey) return;
 
+  const subFp = `${user.uid}:${endpoint}:${p256dh}:${authKey}`;
+  if (shouldSkipPushWrite(WEBPUSH_FP_KEY, subFp)) return;
+
   // Replace previous endpoint from this exact browser device (ensures max 1 active sub per user per device)
   let previousDeviceEndpoint: string | null = null;
   try {
@@ -288,6 +317,7 @@ async function saveWebPushSubscription(user: FirebaseUser, subscription: PushSub
       console.warn("[PushNotifications] Admin push relay sync skipped:", relayErr);
     }
   }
+  markPushWriteDone(WEBPUSH_FP_KEY, subFp);
 }
 
 export async function setupClosedAppWebPush(explicitUser?: FirebaseUser | null): Promise<boolean> {

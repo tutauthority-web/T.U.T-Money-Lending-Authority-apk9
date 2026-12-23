@@ -2527,6 +2527,8 @@ export default function App() {
   const lastProfileStatus = useRef<string | null>(null);
   const lastTxStatuses = useRef<Record<string, string>>({});
   const incrementedSponsorsRef = useRef<Set<string>>(new Set());
+  const userAutoHealDoneRef = useRef<Set<string>>(new Set());
+  const defaultSponsorshipCleanupDoneRef = useRef(false);
 
   const requestNotificationPermission = useCallback(async (options?: { isRetryCheck?: boolean }) => {
     if (isSubscribingPush) return;
@@ -4103,10 +4105,15 @@ export default function App() {
     const unsub = onSnapshot(doc(db, 'users', user.uid), (snap) => {
       if (snap.exists()) {
         const data = snap.data() as UserProfile;
+        const canAutoHeal = !userAutoHealDoneRef.current.has(user.uid);
+        let didHealWrite = false;
         if (user.email?.toLowerCase() === 'tahsinullahtusher999@gmail.com' && (data.role !== 'admin' || data.status !== 'approved')) {
           data.role = 'admin';
           data.status = 'approved';
-          setDoc(doc(db, 'users', user.uid), { ...data, role: 'admin', status: 'approved' }, { merge: true });
+          if (canAutoHeal) {
+            didHealWrite = true;
+            setDoc(doc(db, 'users', user.uid), { role: 'admin', status: 'approved', updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+          }
         }
 
         // Auto-update to Free Bronze Tier with ৳500 borrowing limit only for users who have no tier set, or truly expired paid subscriptions
@@ -4122,33 +4129,45 @@ export default function App() {
               data.subscriptionTier = 'bronze';
               data.subscriptionStatus = 'active';
               data.borrowingLimit = 500;
-              updateDoc(doc(db, 'users', user.uid), {
-                subscriptionTier: 'bronze',
-                subscriptionStatus: 'active',
-                borrowingLimit: 500,
-                subscriptionExpiresAt: '',
-                updatedAt: serverTimestamp()
-              }).catch(e => console.warn("Auto-demote expired tier:", e));
+              if (canAutoHeal) {
+                didHealWrite = true;
+                updateDoc(doc(db, 'users', user.uid), {
+                  subscriptionTier: 'bronze',
+                  subscriptionStatus: 'active',
+                  borrowingLimit: 500,
+                  subscriptionExpiresAt: '',
+                  updatedAt: serverTimestamp()
+                }).catch(e => console.warn("Auto-demote expired tier:", e));
+              }
             } else if (data.subscriptionStatus === 'active' && !data.subscriptionExpiresAt) {
               // Active paid tier without expiry date set: grant default 30 days
               const defaultExp = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
               data.subscriptionExpiresAt = defaultExp;
-              updateDoc(doc(db, 'users', user.uid), {
-                subscriptionExpiresAt: defaultExp
-              }).catch(() => {});
+              if (canAutoHeal) {
+                didHealWrite = true;
+                updateDoc(doc(db, 'users', user.uid), {
+                  subscriptionExpiresAt: defaultExp
+                }).catch(() => {});
+              }
             }
           } else if (!data.subscriptionTier) {
             // New user with no tier assigned yet: default to Bronze Free Tier
             data.subscriptionTier = 'bronze';
             data.subscriptionStatus = 'active';
             data.borrowingLimit = 500;
-            updateDoc(doc(db, 'users', user.uid), {
-              subscriptionTier: 'bronze',
-              subscriptionStatus: 'active',
-              borrowingLimit: 500,
-              updatedAt: serverTimestamp()
-            }).catch(() => {});
+            if (canAutoHeal) {
+              didHealWrite = true;
+              updateDoc(doc(db, 'users', user.uid), {
+                subscriptionTier: 'bronze',
+                subscriptionStatus: 'active',
+                borrowingLimit: 500,
+                updatedAt: serverTimestamp()
+              }).catch(() => {});
+            }
           }
+        }
+        if (didHealWrite) {
+          userAutoHealDoneRef.current.add(user.uid);
         }
 
         setProfile(data);
@@ -4264,7 +4283,8 @@ export default function App() {
 
     const q = query(
       collection(db, 'transactions'),
-      where('userId', '==', user.uid)
+      where('userId', '==', user.uid),
+      limit(500)
     );
 
     const unsub = onSnapshot(q, (snap) => {
@@ -4308,7 +4328,7 @@ export default function App() {
     });
 
     return unsub;
-  }, [profile, user]);
+  }, [profile?.uid, profile?.status, user?.uid]);
 
   // Member Real-Time Amanah Goal Savings Listeners
   useEffect(() => {
@@ -4410,7 +4430,7 @@ export default function App() {
         }
       }
     });
-  }, [profile, user, savingsPlans, savingsInstallments, notificationService]);
+  }, [profile?.uid, profile?.status, user?.uid, savingsPlans, savingsInstallments, notificationService]);
 
   // Admin Data Listeners
   useEffect(() => {
@@ -4445,36 +4465,7 @@ export default function App() {
       lastUserCount.current = pendingCount;
       
       setAllUsers(users);
-
-      // Auto-sync in background only for expired active paid subscriptions or users with no tier at all
-      if (user.email?.toLowerCase() === 'tahsinullahtusher999@gmail.com') {
-        snap.docs.forEach(docSnap => {
-          const raw = docSnap.data();
-          if (raw.subscriptionStatus === 'pending_approval') {
-            // NEVER overwrite pending approval subscriptions
-            return;
-          }
-          const isPaid = (raw.subscriptionTier === 'silver' || raw.subscriptionTier === 'gold');
-          if (isPaid && raw.subscriptionStatus === 'active' && raw.subscriptionExpiresAt) {
-            if (new Date(raw.subscriptionExpiresAt).getTime() < (Date.now() - 24 * 60 * 60 * 1000)) {
-              updateDoc(docSnap.ref, {
-                subscriptionTier: 'bronze',
-                subscriptionStatus: 'active',
-                borrowingLimit: 500,
-                subscriptionExpiresAt: '',
-                updatedAt: serverTimestamp()
-              }).catch(() => {});
-            }
-          } else if (!raw.subscriptionTier) {
-            updateDoc(docSnap.ref, {
-              subscriptionTier: 'bronze',
-              subscriptionStatus: 'active',
-              borrowingLimit: 500,
-              updatedAt: serverTimestamp()
-            }).catch(() => {});
-          }
-        });
-      }
+      // In-memory normalization above keeps UI accurate without triggering write -> snapshot -> write loops.
     }, (err) => {
       handleFirestorePermissionOrTokenError(err, 'Admin Users Listener').then((handled) => {
         if (handled) return;
@@ -4485,7 +4476,7 @@ export default function App() {
       });
     });
 
-    const unsubTx = onSnapshot(collection(db, 'transactions'), (snap) => {
+    const unsubTx = onSnapshot(query(collection(db, 'transactions'), limit(500)), (snap) => {
       console.log("Admin Transactions Snapshot received:", snap.size, "docs");
       const txs = snap.docs.map(d => {
         const data = d.data();
@@ -4517,7 +4508,7 @@ export default function App() {
       });
     });
 
-    const unsubAuditLogs = onSnapshot(collection(db, 'audit_logs'), (snap) => {
+    const unsubAuditLogs = onSnapshot(query(collection(db, 'audit_logs'), limit(200)), (snap) => {
       console.log("Admin Audit Logs Snapshot received:", snap.size, "docs");
       const logs = snap.docs.map(d => {
         const data = d.data();
@@ -4534,7 +4525,7 @@ export default function App() {
       handleFirestoreError(err, OperationType.LIST, 'audit_logs');
     });
 
-    const unsubEmailLogs = onSnapshot(collection(db, 'email_logs'), (snap) => {
+    const unsubEmailLogs = onSnapshot(query(collection(db, 'email_logs'), limit(200)), (snap) => {
       console.log("Admin Email Logs Snapshot received:", snap.size, "docs");
       const logs = snap.docs.map(d => {
         const data = d.data();
@@ -4597,7 +4588,7 @@ export default function App() {
 
   // Global Sponsorships Listener for public/admin views
   useEffect(() => {
-    const unsubSponsorships = onSnapshot(collection(db, 'sponsorships'), (snap) => {
+    const unsubSponsorships = onSnapshot(query(collection(db, 'sponsorships'), limit(100)), (snap) => {
       console.log("Sponsorships Snapshot received:", snap.size, "docs");
       const list = snap.docs.map(d => ({ ...d.data() as any, id: d.id } as SponsorshipCampaign));
       setSponsorships(list);
@@ -4753,7 +4744,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [profile, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest, postPopupState]);
+  }, [profile?.uid, profile?.status, profile?.subscriptionTier, profile?.remainingDebt, profile?.totalDeposit, activeSponsorships, hasAdBeenShown, adSettings, activeTransactionView, tutCheckoutRequest, postPopupState]);
 
   // Real-time Authority Capital Listener
   useEffect(() => {
@@ -4786,21 +4777,6 @@ export default function App() {
       handleFirestorePermissionOrTokenError(err, 'Authority Fund Listener');
     });
     return unsubPersonalFund;
-  }, []);
-
-  // Real-time Sponsorship Seed Status Listener
-  useEffect(() => {
-    const unsubSeeded = onSnapshot(doc(db, 'system_controls', 'sponsorships_seeded'), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data && data.seeded === true) {
-          setIsSponsorshipsSeeded(true);
-        }
-      }
-    }, (err) => {
-      console.warn("Could not check sponsorship seed status, using fallback:", err.message);
-    });
-    return unsubSeeded;
   }, []);
 
   const handleUpdateAuthorityFund = async (amountStr: string) => {
@@ -5250,10 +5226,9 @@ export default function App() {
     }
   };
 
-  // Run on-mount/auth to permanently delete default sponsorship campaigns from Firestore and set isSponsorshipsSeeded to true
+  // Run once per admin session to delete any lingering legacy default sponsorship campaigns and mark seeded
   useEffect(() => {
-    // Only proceed if auth is ready, user is signed in, and admin session is active
-    if (!isAuthReady || !user || !isAdminLoggedIn) return;
+    if (!isAuthReady || !user || !isAdminLoggedIn || defaultSponsorshipCleanupDoneRef.current) return;
 
     // Check if the authenticated user is an authorized admin
     const isAuthorizedAdmin = 
@@ -5264,6 +5239,10 @@ export default function App() {
       profile?.role === 'admin';
 
     if (!isAuthorizedAdmin) return;
+    // Wait until sponsorships list has actually loaded before running the one-time check
+    if (isSponsorshipsSeeded && sponsorships.length === 0) return;
+
+    defaultSponsorshipCleanupDoneRef.current = true;
 
     const deleteDefaultSponsorships = async () => {
       try {
@@ -5277,7 +5256,7 @@ export default function App() {
           return (matchesName || matchesId) && !deletedIdsThisSession.includes(s.id);
         });
 
-        // If already marked seeded and no lingering default sponsorships exist, skip work
+        // If already marked seeded and no lingering default sponsorships exist, zero writes
         if (isSponsorshipsSeeded && toDelete.length === 0) return;
 
         if (toDelete.length > 0) {
@@ -5294,18 +5273,7 @@ export default function App() {
           setDeletedIdsThisSession(newDeletedIds);
         }
 
-        // Also clean up standard hardcoded IDs if present
-        for (const id of defaultIds) {
-          if (!deletedIdsThisSession.includes(id)) {
-            try {
-              await deleteDoc(doc(db, 'sponsorships', id));
-            } catch {
-              // Ignore if already deleted or non-existent
-            }
-          }
-        }
-        
-        // Also ensure system_controls/sponsorships_seeded is updated/set if not already set
+        // Only write system_controls/sponsorships_seeded when not yet set
         if (!isSponsorshipsSeeded) {
           try {
             const seededDocRef = doc(db, 'system_controls', 'sponsorships_seeded');
@@ -5321,7 +5289,7 @@ export default function App() {
     };
     
     deleteDefaultSponsorships();
-  }, [isAuthReady, user, isAdminLoggedIn, profile?.role, isSponsorshipsSeeded, sponsorships, deletedIdsThisSession]);
+  }, [isAuthReady, user?.uid, isAdminLoggedIn, profile?.role, isSponsorshipsSeeded, sponsorships.length]);
 
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 

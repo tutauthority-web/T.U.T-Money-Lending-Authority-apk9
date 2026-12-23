@@ -354,15 +354,31 @@ function buildTokenRecord(params: {
   };
 }
 
+const MAX_IN_MEMORY_TOKEN_FAILURES = 100;
+const recentTokenFailures: SponsorTokenFailureLog[] = [];
+
+export function getInMemoryRecentTokenFailures(limitCount = 50): SponsorTokenFailureLog[] {
+  return recentTokenFailures.slice(-limitCount).reverse();
+}
+
 async function safeRecordFailure(
-  store: TokenStoreAdapter,
+  _store: TokenStoreAdapter,
   entry: Omit<SponsorTokenFailureLog, 'createdAt'>
 ): Promise<void> {
+  // Token validation MUST stay 100% read-only (zero Firestore writes per probe/typo).
+  // Keep redacted failure telemetry in a bounded in-memory ring buffer + structured warn log.
   try {
-    await store.logFailure({
+    const record: SponsorTokenFailureLog = {
       ...entry,
       createdAt: new Date().toISOString()
-    });
+    };
+    recentTokenFailures.push(record);
+    if (recentTokenFailures.length > MAX_IN_MEMORY_TOKEN_FAILURES) {
+      recentTokenFailures.splice(0, recentTokenFailures.length - MAX_IN_MEMORY_TOKEN_FAILURES);
+    }
+    console.warn(
+      `[sponsorTokenService] validation_failed reason=${record.reasonCode} type=${record.expectedType} endpoint=${record.endpoint} preview=${record.tokenPreview}`
+    );
   } catch {
     // Failure logging must never crash the primary response
   }
@@ -553,8 +569,8 @@ export async function validateTokenAgainstStore(params: {
           createdAt: legacy.createdAt,
           revokedAt: legacy.revokedAt
         });
-        // Best-effort lazy save into sponsor_tokens
-        await store.saveToken(migrated).catch(() => {});
+        // Read-only guarantee: validate legacy token in memory with zero Firestore writes.
+        // Permanent migration into sponsor_tokens happens exclusively via Admin Repair.
 
         if (!legacy.active) {
           await safeRecordFailure(store, {

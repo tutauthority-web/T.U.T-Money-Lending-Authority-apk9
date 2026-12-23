@@ -1,6 +1,6 @@
 import type express from "express";
 import crypto from "crypto";
-import type { Firestore as AdminFirestore } from "firebase-admin/firestore";
+import { FieldValue, type Firestore as AdminFirestore } from "firebase-admin/firestore";
 import { sendNotification as sendWebPushNotification, type PushSubscription as WebPushSubscription } from "web-push";
 import { getPromoAdminFirestore, isFirebaseServiceAccountConfigured } from "./firebaseAdmin";
 import {
@@ -58,6 +58,7 @@ export interface PromoRoutesDeps {
 }
 
 const CRON_SCHEDULE = "0 3 * * *";
+let lastEmptyCronStatusDateKey = "";
 
 function detectCronSource(req: express.Request, isAdminManual: boolean): string {
   if (isAdminManual) return "admin_manual";
@@ -296,19 +297,32 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
     field: "sent" | "clicked" | "purchased" | "renewed"
   ): Promise<void> => {
     const key = `${type}__${id}`;
-    const existing = await readAdminDoc(adminDb, "promo_stats", key);
     const nowIso = new Date().toISOString();
-    const next = {
-      key,
-      type,
-      id,
-      sent: Number(existing?.sent || 0) + (field === "sent" ? 1 : 0),
-      clicked: Number(existing?.clicked || 0) + (field === "clicked" ? 1 : 0),
-      purchased: Number(existing?.purchased || 0) + (field === "purchased" ? 1 : 0),
-      renewed: Number(existing?.renewed || 0) + (field === "renewed" ? 1 : 0),
-      updatedAt: nowIso
-    };
-    await writeAdminDoc(adminDb, "promo_stats", key, next);
+    try {
+      await adminDb.collection("promo_stats").doc(key).set(
+        {
+          key,
+          type,
+          id,
+          [field]: FieldValue.increment(1),
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+    } catch {
+      // Fallback for in-memory mock adapters that don't support FieldValue.increment
+      const existing = await readAdminDoc(adminDb, "promo_stats", key);
+      await writeAdminDoc(adminDb, "promo_stats", key, {
+        key,
+        type,
+        id,
+        sent: Number(existing?.sent || 0) + (field === "sent" ? 1 : 0),
+        clicked: Number(existing?.clicked || 0) + (field === "clicked" ? 1 : 0),
+        purchased: Number(existing?.purchased || 0) + (field === "purchased" ? 1 : 0),
+        renewed: Number(existing?.renewed || 0) + (field === "renewed" ? 1 : 0),
+        updatedAt: nowIso
+      });
+    }
   };
 
   const sendRichWebPush = async (
@@ -505,6 +519,15 @@ export function mountPromoRoutes(deps: PromoRoutesDeps): void {
       skipped?: string | null;
     }) => {
       if (dryRun) return;
+      // Avoid writing cron_status on every empty/disabled cron tick; only write when something
+      // was actually sent or at most once per Dhaka day for an idle non-disabled run.
+      const didSend = opts.sent > 0 || opts.inAppCreated > 0;
+      if (!didSend) {
+        if (opts.skipped === "global_disabled") return;
+        const idleKey = `${todayKey}:${opts.skipped || "ok"}`;
+        if (lastEmptyCronStatusDateKey === idleKey) return;
+        lastEmptyCronStatusDateKey = idleKey;
+      }
       await writeAdminDoc(adminDb, "promo_settings", "cron_status", {
         lastRunAt: nowIso,
         lastRunSource: runSource,

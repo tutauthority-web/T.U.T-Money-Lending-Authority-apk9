@@ -212,7 +212,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
     };
   }, [campaignToken, fbReady, retrySeq, getAuthHeaders, fetchHome, fetchOwnerDashboard]);
 
-  // Live refresh every 12 seconds when tab visible (no page reload!)
+  // Live refresh every 60 seconds when tab visible (no page reload!)
   useEffect(() => {
     if (!session) return;
     const t = setInterval(() => {
@@ -221,7 +221,7 @@ export const MerchantModePage: React.FC<MerchantModePageProps> = ({ campaignToke
       if (session.role === 'owner') {
         void fetchOwnerDashboard();
       }
-    }, 12000);
+    }, 60000);
     return () => clearInterval(t);
   }, [session, fetchHome, fetchOwnerDashboard]);
 

@@ -1,7 +1,7 @@
 {
-  "version": "1.9.3",
-  "build": 19,
+  "version": "1.9.4",
+  "build": 20,
   "bumpType": "PATCH",
   "minSupportedBuild": 0,
-  "whatsNew": "Hardened TUT_TOKEN_ENCRYPTION_KEY handling: derives the AES-256-GCM key via SHA-256 from any UTF-8 string of 32+ characters (hex, base64, or passphrase), removed all silent temporary/cross-secret key fallbacks, throws a fatal startup error in production/Vercel if missing or shorter than 32 characters, and returns explicit HTTP 503 ENCRYPTION_KEY_MISSING on Admin token endpoints in dev preview."
+  "whatsNew": "Fixed Firestore read/write loops and background writers: removed snapshot-triggered write loops in Admin users, Workforce employees, and single-user auto-heal; removed blind legacy sponsorship deletes and duplicate listeners; bounded unbounded collection listeners; made sponsor token validation 100% read-only (zero Firestore writes) with in-memory redacted failure buffering; added 24h fingerprint caching for push token/subscription sync; slowed Merchant Mode live polling from 12s to 60s; switched promo stats to atomic FieldValue.increment and skipped idle/disabled cron_status writes."
 }

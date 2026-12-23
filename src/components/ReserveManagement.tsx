@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Firestore, doc, setDoc, onSnapshot, collection } from 'firebase/firestore';
+import { Firestore, doc, setDoc, onSnapshot, collection, query, limit } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Building2, 
@@ -163,7 +163,7 @@ export const ReserveManagement: React.FC<ReserveManagementProps> = ({
   const [subTierFilter, setSubTierFilter] = useState<'all' | 'gold' | 'silver' | 'bronze'>('all');
 
   useEffect(() => {
-    const unsubSubFunds = onSnapshot(collection(db, 'subscription_funds'), (snap) => {
+    const unsubSubFunds = onSnapshot(query(collection(db, 'subscription_funds'), limit(300)), (snap) => {
       const records = snap.docs.map(d => ({ id: d.id, ...d.data() } as SubscriptionFundRecord));
       records.sort((a, b) => {
         const timeA = a.timestamp?.toMillis ? a.timestamp.toMillis() : new Date(a.createdAt || 0).getTime();

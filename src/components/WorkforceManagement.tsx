@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   collection, 
   getDocs, 
@@ -140,6 +140,8 @@ export const WorkforceManagement: React.FC<WorkforceManagementProps> = ({
   const [tuningTemp, setTuningTemp] = useState(0.3);
   const [savingTuning, setSavingTuning] = useState(false);
 
+  const hasAutoSeededEmployeesRef = useRef(false);
+
   // 1. Sync & Seed exactly the 2 core AI agents in Firestore
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'employees'), async (snapshot) => {
@@ -187,8 +189,9 @@ export const WorkforceManagement: React.FC<WorkforceManagementProps> = ({
       setEmployees([maleAgent, femaleAgent]);
       setLoading(false);
 
-      // Auto-seed or clean duplicates if admin
-      if (isAdmin) {
+      // Auto-seed or clean duplicates at most once per admin session to prevent snapshot write loops
+      if (isAdmin && !hasAutoSeededEmployeesRef.current && (!foundMale || !foundFemale || redundantDocIds.length > 0)) {
+        hasAutoSeededEmployeesRef.current = true;
         if (!foundMale) {
           try {
             await setDoc(doc(db, 'employees', 'EMP-00101'), TWO_CORE_AI_AGENTS[0], { merge: true });

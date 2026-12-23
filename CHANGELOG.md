@@ -2,6 +2,13 @@
 
 All notable releases for **T.U.T. Private Lending Authority** are recorded in this file.
 
+## [1.9.4] (Build 20) — 2026-12-23 · PATCH
+- Eliminated Firestore `onSnapshot` write-triggers-listener-triggers-write loops: removed the background `updateDoc` loop inside the Admin `users` listener (`src/App.tsx`), guarded single-user profile auto-healing per session, guarded `employees` auto-seeding/cleanup per admin session (`src/components/WorkforceManagement.tsx`), and removed blind deletes of nonexistent legacy sponsorship IDs.
+- Reduced read amplification: bounded unbounded `onSnapshot` listeners (`transactions` 500, `audit_logs` 200, `email_logs` 200, `sponsorships` 100, `subscription_funds` 300), removed the duplicate `system_controls/sponsorships_seeded` listener, narrowed `useEffect` dependencies from whole `profile`/`user` objects to primitive fields, and slowed Merchant Mode polling from 12s to 60s.
+- Made sponsor/merchant token validation 100% read-only (zero Firestore writes): removed read-time lazy migration from `validateTokenAgainstStore` (migration runs solely in Admin Repair) and moved failure tracking into a bounded in-memory ring buffer merged into Admin Link Health.
+- Throttled background push & promo writes: added 24-hour `localStorage` fingerprint caching for `fcmTokens`, `pushSubscriptions`, and `pushRelays/admin` sync; switched `promo_stats` updates to atomic `FieldValue.increment(1)` (no read-before-write); skipped `promo_settings/cron_status` writes on `global_disabled` and repeated idle runs.
+- Updated `tests/sponsorTokenService.test.ts` to assert zero Firestore writes during token validation.
+
 ## [1.9.3] (Build 19) — 2026-12-22 · PATCH
 - Enforced strict `TUT_TOKEN_ENCRYPTION_KEY` validation (`validateAndResolveTokenEncryptionKey`): accepts **any string format** (hex, base64, URL-safe random, or passphrase) of **32+ characters** and derives the 32-byte AES-256-GCM key via SHA-256.
 - Removed all silent temporary `crypto.randomBytes(32)` and cross-secret fallbacks in `server/sponsorshipRoutes.ts` and `server/merchantRoutes.ts`.

@@ -7,6 +7,7 @@ import {
   encryptToken,
   ensureTokensForCampaignWithStore,
   generateTypedToken,
+  getInMemoryRecentTokenFailures,
   hashToken,
   reissueTokensForCampaignWithStore,
   testCampaignLinksWithStore,
@@ -385,9 +386,13 @@ async function runTests() {
       assert.equal(outage.errorCode, 'SERVER_ERROR');
     }
 
-    // Failure log NEVER contains any full raw token
-    assert.ok(mem.failures.length >= 5, 'Failures must be logged');
-    for (const f of mem.failures) {
+    // Zero Firestore writes during token validation (read-only guarantee)
+    assert.equal(mem.failures.length, 0, 'Token validation must perform ZERO Firestore failure-log writes');
+
+    // In-memory failure ring buffer records redacted previews only (NEVER contains any full raw token)
+    const memFailures = getInMemoryRecentTokenFailures(50);
+    assert.ok(memFailures.length >= 5, 'Failures must be recorded in memory');
+    for (const f of memFailures) {
       assert.ok(f.tokenPreview.length <= 12, 'tokenPreview must be truncated');
       assert.ok(!f.tokenPreview.includes(ensured.recordToken));
       assert.ok(!f.tokenPreview.includes(ensured.merchantToken));
@@ -396,8 +401,8 @@ async function runTests() {
     }
   });
 
-  // 5. Lazy read-time migration for historical sponsor_record_tokens before audit runs
-  await check('Historical sponsor_record_tokens link works immediately on first logged-out hit before batch repair', async () => {
+  // 5. Read-only validation for historical sponsor_record_tokens before audit runs (migration happens only in Admin Repair)
+  await check('Historical sponsor_record_tokens link works immediately logged-out with ZERO Firestore writes before batch repair', async () => {
     const histTok = 'historicalPreAuditToken9876543210xyZ';
     const camp = makeCampaign('sp-hist-1');
     const mem = createMemoryStore({
@@ -415,7 +420,17 @@ async function runTests() {
     });
     assert.equal(res.ok, true);
     if (res.ok) assert.equal(res.matchedBy, 'legacy_token');
-    assert.ok(mem.tokens.has(hashToken(histTok)), 'Read-time hit should migrate into sponsor_tokens');
+    assert.equal(mem.tokens.size, 0, 'Read-time validation must NOT write to sponsor_tokens');
+
+    // Explicit Admin Repair migrates it permanently
+    const audit = await auditAndRepairWithStore({
+      store: mem.store,
+      encryptionSecret: TEST_SECRET,
+      actor: 'admin@test',
+      applyRepairs: true
+    });
+    assert.equal(audit.repaired, 1);
+    assert.ok(mem.tokens.has(hashToken(histTok)), 'Admin Repair must migrate legacy token into sponsor_tokens');
   });
 
   // 6. Encryption key format flexibility (SHA-256) & loud failure on missing/short key
